@@ -6,6 +6,57 @@ drop table if exists public.hands cascade;
 drop table if exists public.players cascade;
 drop table if exists public.rooms cascade;
 
+-- ========== 访问控制（密钥只存哈希；重复运行脚本不会清掉） ==========
+create table if not exists public.app_config (
+  id int primary key default 1 check (id = 1),
+  salt text not null default md5(random()::text || clock_timestamp()::text),
+  access_hash text,
+  admin_hash text
+);
+insert into public.app_config(id) values (1) on conflict (id) do nothing;
+create table if not exists public.allowed_users (
+  user_id uuid primary key,
+  created_at timestamptz not null default now()
+);
+create table if not exists public.auth_failures (
+  id bigserial primary key,
+  user_id uuid,
+  kind text not null,
+  at timestamptz not null default now()
+);
+alter table public.app_config enable row level security;
+alter table public.allowed_users enable row level security;
+alter table public.auth_failures enable row level security;
+revoke all on public.app_config, public.allowed_users, public.auth_failures from anon, authenticated;
+
+create or replace function public._hash(k text) returns text
+language sql stable security definer set search_path = public as $$
+  select encode(sha256(convert_to((select salt from app_config where id = 1) || coalesce(k, ''), 'UTF8')), 'hex')
+$$;
+
+create or replace function public._allowed() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from allowed_users where user_id = auth.uid())
+$$;
+
+-- 欢乐豆钱包（重复运行脚本不会清掉）
+create table if not exists public.wallets (
+  user_id uuid primary key,
+  name text,
+  beans int not null default 1000,
+  last_claim date,
+  updated_at timestamptz not null default now()
+);
+alter table public.wallets enable row level security;
+revoke all on public.wallets from anon, authenticated;
+
+create or replace function public._wallet(u uuid, nm text default null) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into wallets(user_id, name) values (u, nm)
+  on conflict (user_id) do update set name = coalesce(excluded.name, wallets.name);
+end $$;
+
 -- ========== 表 ==========
 create table public.rooms (
   id uuid primary key default gen_random_uuid(),
@@ -64,8 +115,8 @@ alter table public.players enable row level security;
 alter table public.hands enable row level security;
 alter table public.room_secrets enable row level security;
 
-create policy rooms_read on public.rooms for select using (true);
-create policy players_read on public.players for select using (true);
+create policy rooms_read on public.rooms for select using (public._allowed());
+create policy players_read on public.players for select using (public._allowed());
 create policy hands_read_own on public.hands for select using (user_id = auth.uid());
 
 grant usage on schema public to anon, authenticated;
@@ -93,6 +144,7 @@ language plpgsql stable as $$
 declare u uuid := auth.uid();
 begin
   if u is null then raise exception '请先登录'; end if;
+  if not public._allowed() then raise exception '请先输入访问密钥'; end if;
   return u;
 end $$;
 
@@ -259,6 +311,7 @@ create or replace function public._finish(rid uuid, winner int) returns void
 language plpgsql security definer set search_path = public as $$
 declare
   r rooms; n int; lwin boolean; spring boolean; mult int; unit int; deltas jsonb; reveal jsonb;
+  pl record; d int; oldb int; newb int; bd jsonb := '{}'::jsonb;
 begin
   select * into r from rooms where id = rid;
   select count(*) into n from players where room_id = rid;
@@ -284,11 +337,21 @@ begin
     from players p join hands h on h.room_id = p.room_id and h.user_id = p.user_id
     where p.room_id = rid;
 
+  -- 欢乐豆：1 分 = 10 豆，最多输光
+  for pl in select user_id, seat, name from players where room_id = rid loop
+    d := coalesce((deltas->>(pl.seat::text))::int, 0) * 10;
+    perform _wallet(pl.user_id, pl.name);
+    select beans into oldb from wallets where user_id = pl.user_id for update;
+    newb := greatest(0, oldb + d);
+    update wallets set beans = newb, updated_at = now() where user_id = pl.user_id;
+    bd := bd || jsonb_build_object(pl.seat::text, newb - oldb);
+  end loop;
+
   delete from hands where room_id = rid;
   update rooms set status = 'finished', turn_seat = null, multiplier = mult,
     result = jsonb_build_object('winner', case when lwin then 'landlord' else 'farmers' end,
       'winner_seat', winner, 'spring', spring, 'multiplier', mult, 'unit', unit,
-      'delta', deltas, 'hands', coalesce(reveal, '{}'::jsonb)),
+      'delta', deltas, 'beans', bd, 'hands', coalesce(reveal, '{}'::jsonb)),
     ver = ver + 1, updated_at = now()
   where id = rid;
 end $$;
@@ -299,6 +362,7 @@ language plpgsql security definer set search_path = public as $$
 declare uid uuid := _uid(); rid uuid; nm text := _clean_name(p_name); multi boolean := p_mode = 'multi';
 begin
   perform _leave_all(uid);
+  perform _wallet(uid, nm);
   delete from rooms where updated_at < now() - interval '6 hours';
   insert into rooms(name, host, decks, min_players, max_players)
   values (coalesce(nullif(left(btrim(coalesce(p_room_name, '')), 20), ''), nm || '的房间'), uid,
@@ -324,6 +388,7 @@ begin
   select min(g) into s from generate_series(0, r.max_players - 1) g
     where g not in (select seat from players where room_id = p_room);
   insert into players(room_id, user_id, seat, name) values (p_room, uid, s, _clean_name(p_name));
+  perform _wallet(uid, _clean_name(p_name));
   perform _touch(p_room);
 end $$;
 
@@ -347,6 +412,8 @@ create or replace function public.set_name(p_name text) returns void
 language plpgsql security definer set search_path = public as $$
 declare uid uuid := _uid(); x uuid;
 begin
+  perform _wallet(uid, _clean_name(p_name));
+  update wallets set name = _clean_name(p_name) where user_id = uid;
   for x in update players set name = _clean_name(p_name) where user_id = uid returning room_id loop
     perform _touch(x);
   end loop;
@@ -466,16 +533,213 @@ end $$;
 -- 一次性取得房间、玩家和自己的手牌
 create or replace function public.get_state(p_room uuid) returns jsonb
 language plpgsql security definer set search_path = public stable as $$
-declare uid uuid := auth.uid();
+declare uid uuid := _uid();
 begin
   return jsonb_build_object(
     'room', (select to_jsonb(r) from rooms r where r.id = p_room),
-    'players', coalesce((select jsonb_agg(to_jsonb(p) order by p.seat) from players p where p.room_id = p_room), '[]'::jsonb),
+    'players', coalesce((select jsonb_agg(to_jsonb(p) || jsonb_build_object('beans', coalesce(w.beans, 1000)) order by p.seat)
+                         from players p left join wallets w on w.user_id = p.user_id where p.room_id = p_room), '[]'::jsonb),
     'hand', (select to_jsonb(h.cards) from hands h where h.room_id = p_room and h.user_id = uid)
   );
+end $$;
+
+
+-- ========== 欢乐豆 ==========
+drop function if exists public.my_wallet();
+create or replace function public.my_wallet(p_name text default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := _uid();
+begin
+  perform _wallet(uid, case when p_name is null then null else _clean_name(p_name) end);
+  return (select jsonb_build_object('beans', beans,
+            'can_claim', last_claim is distinct from (now() at time zone 'Asia/Shanghai')::date)
+          from wallets where user_id = uid);
+end $$;
+
+create or replace function public.claim_beans() returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := _uid(); today date := (now() at time zone 'Asia/Shanghai')::date; b int;
+begin
+  perform _wallet(uid);
+  update wallets set beans = beans + 500, last_claim = today, updated_at = now()
+  where user_id = uid and last_claim is distinct from today
+  returning beans into b;
+  if b is null then raise exception '今天已经领过了，明天再来吧'; end if;
+  return jsonb_build_object('beans', b, 'added', 500);
+end $$;
+
+create or replace function public.bean_rank() returns jsonb
+language plpgsql security definer set search_path = public stable as $$
+begin
+  perform _uid();
+  return coalesce((select jsonb_agg(jsonb_build_object('name', coalesce(name, '玩家'), 'beans', beans, 'me', user_id = auth.uid()) order by beans desc)
+    from (select * from wallets order by beans desc limit 10) w), '[]'::jsonb);
+end $$;
+
+-- ========== 访问密钥 ==========
+-- 只能在 SQL Editor 里调用：select public.set_keys('访问密钥', '管理员密钥');
+create or replace function public.set_keys(p_access text, p_admin text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into app_config(id) values (1) on conflict (id) do nothing;
+  update app_config set
+    access_hash = case when p_access is not null then _hash(p_access) else access_hash end,
+    admin_hash = case when p_admin is not null then _hash(p_admin) else admin_hash end
+  where id = 1;
+end $$;
+
+create or replace function public._throttled(p_kind text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select (select count(*) from auth_failures where kind = p_kind and user_id = auth.uid() and at > now() - interval '10 minutes') >= 5
+      or (select count(*) from auth_failures where kind = p_kind and at > now() - interval '10 minutes') >= 30
+$$;
+
+create or replace function public.has_access() returns boolean
+language sql stable security definer set search_path = public as $$
+  select public._allowed()
+$$;
+
+create or replace function public.verify_access(p_key text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare u uuid := auth.uid(); h text;
+begin
+  if u is null then return jsonb_build_object('ok', false, 'msg', '请先登录'); end if;
+  delete from auth_failures where at < now() - interval '1 day';
+  if _throttled('access') then return jsonb_build_object('ok', false, 'msg', '尝试次数过多，请 10 分钟后再试'); end if;
+  select access_hash into h from app_config where id = 1;
+  if h is not null and h = _hash(p_key) then
+    insert into allowed_users(user_id) values (u) on conflict do nothing;
+    perform _wallet(u);
+    return jsonb_build_object('ok', true);
+  end if;
+  insert into auth_failures(user_id, kind) values (u, 'access');
+  return jsonb_build_object('ok', false, 'msg', case when h is null then '管理员还没有设置访问密钥' else '密钥错误' end);
+end $$;
+
+-- ========== 管理后台 ==========
+create or replace function public._admin_ok(p_key text) returns boolean
+language plpgsql security definer set search_path = public as $$
+begin
+  if _throttled('admin') then return false; end if;
+  if exists (select 1 from app_config where id = 1 and admin_hash is not null and admin_hash = _hash(p_key)) then
+    return true;
+  end if;
+  insert into auth_failures(user_id, kind) values (auth.uid(), 'admin');
+  return false;
+end $$;
+
+create or replace function public.admin_check(p_key text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  if _throttled('admin') then return jsonb_build_object('ok', false, 'msg', '尝试次数过多，请 10 分钟后再试'); end if;
+  if _admin_ok(p_key) then return jsonb_build_object('ok', true); end if;
+  return jsonb_build_object('ok', false, 'msg', '管理员密钥错误');
+end $$;
+
+create or replace function public.admin_overview(p_key text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  if not _admin_ok(p_key) then return jsonb_build_object('error', '管理员密钥错误'); end if;
+  return jsonb_build_object(
+    'stats', jsonb_build_object(
+      'rooms', (select count(*) from rooms),
+      'players', (select count(*) from players),
+      'playing', (select count(*) from rooms where status in ('bidding', 'playing')),
+      'allowed', (select count(*) from allowed_users),
+      'beans', (select coalesce(sum(beans), 0) from wallets),
+      'failures', (select count(*) from auth_failures where at > now() - interval '10 minutes')),
+    'rooms', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', r.id, 'name', r.name, 'decks', r.decks, 'status', r.status, 'round', r.round,
+        'host', r.host, 'max_players', r.max_players, 'created_at', r.created_at, 'updated_at', r.updated_at,
+        'players', coalesce((select jsonb_agg(jsonb_build_object('user_id', p.user_id, 'name', p.name, 'seat', p.seat,
+                    'score', p.score, 'card_count', p.card_count) order by p.seat) from players p where p.room_id = r.id), '[]'::jsonb)
+      ) order by r.updated_at desc) from rooms r), '[]'::jsonb)
+  );
+end $$;
+
+create or replace function public.admin_room_action(p_key text, p_room uuid, p_action text, p_user uuid default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  if not _admin_ok(p_key) then return jsonb_build_object('error', '管理员密钥错误'); end if;
+  if p_action = 'delete' then
+    delete from rooms where id = p_room;
+  elsif p_action = 'abort' then
+    perform _abort(p_room, '管理员重置了本局');
+  elsif p_action = 'reset_scores' then
+    update players set score = 0 where room_id = p_room;
+    perform _touch(p_room);
+  elsif p_action = 'kick' then
+    perform _leave(p_room, p_user);
+  else
+    return jsonb_build_object('error', '未知操作');
+  end if;
+  return jsonb_build_object('ok', true);
+end $$;
+
+create or replace function public.admin_cleanup(p_key text, p_hours int) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare n int;
+begin
+  if not _admin_ok(p_key) then return jsonb_build_object('error', '管理员密钥错误'); end if;
+  delete from rooms where p_hours <= 0 or updated_at < now() - make_interval(hours => p_hours);
+  get diagnostics n = row_count;
+  return jsonb_build_object('ok', true, 'deleted', n);
+end $$;
+
+create or replace function public.admin_revoke_access(p_key text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare n int;
+begin
+  if not _admin_ok(p_key) then return jsonb_build_object('error', '管理员密钥错误'); end if;
+  delete from allowed_users;
+  get diagnostics n = row_count;
+  return jsonb_build_object('ok', true, 'revoked', n);
+end $$;
+
+create or replace function public.admin_set_key(p_key text, p_which text, p_new text, p_reset boolean default false) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  if not _admin_ok(p_key) then return jsonb_build_object('error', '管理员密钥错误'); end if;
+  if p_new is null or length(p_new) < 6 then return jsonb_build_object('error', '新密钥至少 6 位'); end if;
+  if p_which = 'access' then
+    update app_config set access_hash = _hash(p_new) where id = 1;
+    if p_reset then delete from allowed_users; end if;
+  elsif p_which = 'admin' then
+    update app_config set admin_hash = _hash(p_new) where id = 1;
+  else
+    return jsonb_build_object('error', '未知密钥类型');
+  end if;
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- 管理员 SQL 控制台：以数据库所有者身份执行，SELECT 最多返回 500 行
+create or replace function public.admin_sql(p_key text, p_sql text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare q text; res jsonb; n bigint;
+begin
+  if not _admin_ok(p_key) then return jsonb_build_object('error', '管理员密钥错误'); end if;
+  q := regexp_replace(btrim(coalesce(p_sql, '')), ';\s*$', '');
+  if q = '' then return jsonb_build_object('error', 'SQL 为空'); end if;
+  begin
+    if q ~* '^\s*(select|with|values|table)\M' then
+      execute format('select coalesce(jsonb_agg(to_jsonb(t)), ''[]''::jsonb) from (select * from (%s) s limit 500) t', q) into res;
+      return jsonb_build_object('rows', res);
+    end if;
+    execute q;
+    get diagnostics n = row_count;
+    return jsonb_build_object('message', '执行成功，影响 ' || n || ' 行');
+  exception when others then
+    return jsonb_build_object('error', sqlerrm);
+  end;
 end $$;
 
 -- 前端可调用的函数；内部函数不允许前端直接调用
 grant execute on all functions in schema public to anon, authenticated;
 revoke execute on function public._deal(uuid), public._abort(uuid, text), public._leave(uuid, uuid),
-  public._leave_all(uuid), public._finish(uuid, int), public._touch(uuid) from public, anon, authenticated;
+  public._leave_all(uuid), public._finish(uuid, int), public._touch(uuid),
+  public._hash(text), public.set_keys(text, text), public._wallet(uuid, text), public._admin_ok(text), public._throttled(text)
+  from public, anon, authenticated;
+
+-- 最后设置密钥（换成你自己的密钥）：
+-- select public.set_keys('访问密钥', '管理员密钥');

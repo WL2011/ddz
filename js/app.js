@@ -5,12 +5,66 @@ import * as R from './rules.js';
 const $app = document.getElementById('app');
 const S = {
   sb: null, uid: null, name: localStorage.getItem('ddz_name') || '',
-  view: null, roomId: null, st: null, selected: new Set(),
+  access: false, adminKey: sessionStorage.getItem('ddz_admin') || '',
+  view: null, rendered: null, roomId: null, st: null, selected: new Set(),
   hints: null, hintIdx: 0, channel: null, poll: null, loadSeq: 0, busy: false, lobbyTimer: null,
+  lobby: null, filter: 'all', lobbyAnimated: false,
+  prevActs: {}, dealRound: null, dealAnim: false, bottomRound: null, resultRound: null,
+  adminTab: 'overview', wallet: null,
 };
 
 // ---------- 工具 ----------
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const initial = (n) => esc(String(n || '?').slice(0, 1));
+// 只在第一次渲染某个视图时播放入场动画
+function enterCls(key) {
+  const first = S.rendered !== key;
+  S.rendered = key;
+  return first ? ' enter' : '';
+}
+
+const ICON = {
+  pencil: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+  refresh: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>',
+  back: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>',
+  link: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>',
+  crown: '<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M3 7l4.5 4L12 4l4.5 7L21 7l-2 12H5z"/></svg>',
+  arrow: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>',
+  lock: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
+};
+
+// ---------- 欢乐豆 ----------
+const isDirk = () => localStorage.getItem('ddz_dirk') === '1';
+const fmt = (n) => Number(n || 0).toLocaleString('zh-CN');
+let beanSeq = 0;
+function bean(size = 16, cls = '') {
+  if (isDirk()) return `<img class="bean dirk ${cls}" src="img/dirk.jpg" width="${size}" height="${size}" alt="欢乐豆" draggable="false">`;
+  const id = 'bg' + beanSeq++;
+  return `<svg class="bean ${cls}" width="${size}" height="${size}" viewBox="0 0 32 32" role="img" aria-label="欢乐豆">
+    <defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFDC7E"/><stop offset=".55" stop-color="#F2A93B"/><stop offset="1" stop-color="#D97757"/></linearGradient></defs>
+    <path d="M10.5 4.5c4.2-2 9.6-.6 12.6 3.1 2.2 2.7 2.4 5.6 4.3 8.2 2.4 3.3 1.6 8.3-1.9 10.8-4.3 3.1-10.9 3-15.4-.3C5.3 23 2.6 16.8 4.4 11.4c1-3 3.3-5.6 6.1-6.9z" fill="url(#${id})" stroke="#B5582F" stroke-width="1.2"/>
+    <path d="M9.6 8.6c1.5-1.4 3.6-2 5.5-1.7" stroke="#FFF6DD" stroke-width="2" stroke-linecap="round" fill="none" opacity=".9"/>
+    <circle cx="12.6" cy="16" r="1.5" fill="#5A2E14"/><circle cx="19.6" cy="16" r="1.5" fill="#5A2E14"/>
+    <path d="M13.2 20.1c1.8 1.6 4.3 1.6 6 0" stroke="#5A2E14" stroke-width="1.5" stroke-linecap="round" fill="none"/>
+    <ellipse cx="10.4" cy="19" rx="1.6" ry="1" fill="#F07F5C" opacity=".55"/><ellipse cx="21.8" cy="19" rx="1.6" ry="1" fill="#F07F5C" opacity=".55"/>
+  </svg>`;
+}
+const beans = (n, size = 14) => `<span class="beans">${bean(size)}<span>${fmt(n)}</span></span>`;
+const beanDelta = (d, size = 14) => `<span class="beans ${d >= 0 ? 'plus' : 'minus'}">${d >= 0 ? '+' : ''}${fmt(d)}${bean(size)}</span>`;
+
+function countUp(el, to) {
+  const from = Number(el.dataset.v || 0);
+  el.dataset.v = to;
+  if (from === to) { el.textContent = fmt(to); return; }
+  const t0 = performance.now();
+  const step = (t) => {
+    const k = Math.min(1, (t - t0) / 700);
+    const e = 1 - Math.pow(1 - k, 3);
+    el.textContent = fmt(Math.round(from + (to - from) * e));
+    if (k < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
 
 let toastTimer;
 function toast(msg, err = false) {
@@ -30,35 +84,60 @@ async function rpc(fn, args) {
   return data;
 }
 
-function askName(initial = '') {
+function modal(inner, onMount) {
   return new Promise((resolve) => {
     const wrap = document.createElement('div');
     wrap.className = 'modal';
-    wrap.innerHTML = `
-      <div class="modal-box">
-        <h3>${initial ? '修改名字' : '给自己起个名字吧'}</h3>
-        <input id="nameInput" maxlength="12" placeholder="你的名字" value="${esc(initial)}">
-        <div class="row">
-          ${initial ? '<button class="btn ghost" data-x="cancel">取消</button>' : ''}
-          <button class="btn primary" data-x="ok">确定</button>
-        </div>
-      </div>`;
+    wrap.innerHTML = `<div class="modal-box">${inner}</div>`;
     document.body.appendChild(wrap);
-    const input = wrap.querySelector('input');
-    input.focus();
-    input.select();
-    const done = (val) => { wrap.remove(); resolve(val); };
+    const done = (val) => {
+      wrap.classList.add('closing');
+      setTimeout(() => wrap.remove(), 180);
+      resolve(val);
+    };
+    wrap.addEventListener('mousedown', (e) => { if (e.target === wrap) done(null); });
+    onMount(wrap, done);
+  });
+}
+
+function confirmBox(title, text, okText = '确定', danger = false) {
+  return modal(`
+    <h3 class="serif">${esc(title)}</h3>
+    <p class="muted">${esc(text)}</p>
+    <div class="modal-row">
+      <button class="btn ghost" data-x="no">取消</button>
+      <button class="btn ${danger ? 'danger' : 'primary'}" data-x="ok">${esc(okText)}</button>
+    </div>`, (w, done) => {
+    w.querySelector('[data-x=no]').onclick = () => done(false);
+    w.querySelector('[data-x=ok]').onclick = () => done(true);
+  });
+}
+
+function askName(initialName = '') {
+  return modal(`
+    <h3 class="serif">${initialName ? '修改名字' : '怎么称呼你？'}</h3>
+    <p class="muted">${initialName ? '其他玩家会看到新的名字' : '起一个名字，其他玩家会看到它'}</p>
+    <input id="nameInput" maxlength="12" placeholder="你的名字" value="${esc(initialName)}" autocomplete="off">
+    <div class="modal-row">
+      ${initialName ? '<button class="btn ghost" data-x="cancel">取消</button>' : ''}
+      <button class="btn primary" data-x="ok">确定</button>
+    </div>`, (w, done) => {
+    const input = w.querySelector('input');
+    setTimeout(() => { input.focus(); input.select(); }, 50);
     const ok = () => {
       const v = input.value.trim().slice(0, 12);
-      if (!v) { input.focus(); return; }
+      if (!v) { input.classList.remove('shake'); void input.offsetWidth; input.classList.add('shake'); input.focus(); return; }
       S.name = v;
       localStorage.setItem('ddz_name', v);
       done(v);
     };
-    wrap.querySelector('[data-x=ok]').onclick = ok;
-    const c = wrap.querySelector('[data-x=cancel]');
+    w.querySelector('[data-x=ok]').onclick = ok;
+    const c = w.querySelector('[data-x=cancel]');
     if (c) c.onclick = () => done(null);
     input.onkeydown = (e) => { if (e.key === 'Enter') ok(); };
+  }).then((v) => {
+    if (v === null && !S.name) return askName();
+    return v;
   });
 }
 
@@ -67,15 +146,34 @@ async function changeName() {
   if (!n) return;
   try { await rpc('set_name', { p_name: n }); } catch { return; }
   toast('名字已修改');
-  const el = document.getElementById('myname');
-  if (el) el.textContent = n;
+  document.querySelectorAll('.js-myname').forEach((el) => { el.textContent = n; });
+  document.querySelectorAll('.js-myinitial').forEach((el) => { el.textContent = n.slice(0, 1); });
   if (S.view === 'room') loadRoom();
 }
 
-// ---------- 启动 ----------
+const userChip = () => `
+  <button class="user-chip" id="rename" title="修改名字">
+    <span class="avatar xs js-myinitial">${initial(S.name)}</span>
+    <span class="uc-name js-myname">${esc(S.name)}</span>
+    <span class="uc-icon">${ICON.pencil}</span>
+  </button>`;
+
+function fatal(title, html) {
+  S.rendered = 'fatal';
+  $app.innerHTML = `
+    <div class="center-page">
+      <div class="panel fatal enter">
+        <div class="mark big">♠</div>
+        <h2 class="serif">${title}</h2>
+        <p class="muted">${html}</p>
+      </div>
+    </div>`;
+}
+
+// ---------- 启动与路由 ----------
 async function main() {
   if (!SUPABASE_URL || SUPABASE_URL.includes('YOUR-PROJECT')) {
-    $app.innerHTML = `<div class="setup panel"><h2>还没有配置 Supabase</h2><p>请在 <code>config.js</code> 中填写 SUPABASE_URL 和 SUPABASE_ANON_KEY。</p></div>`;
+    fatal('还没有配置 Supabase', '请在 <code>config.js</code> 中填写 SUPABASE_URL 和 SUPABASE_ANON_KEY。');
     return;
   }
   S.sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -83,20 +181,21 @@ async function main() {
   if (!session) {
     const { data, error } = await S.sb.auth.signInAnonymously();
     if (error) {
-      $app.innerHTML = `<div class="setup panel"><h2>登录失败</h2><p>${esc(error.message)}</p><p>请在 Supabase 控制台 Authentication → Sign In / Providers 中开启 <b>Allow anonymous sign-ins</b>。</p></div>`;
+      fatal('登录失败', `${esc(error.message)}<br>请在 Supabase 控制台 Authentication → Sign In / Providers 中开启 <b>Allow anonymous sign-ins</b>。`);
       return;
     }
     session = data.session;
   }
   S.uid = session.user.id;
-  if (!S.name) await askName();
   window.addEventListener('hashchange', route);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return;
     if (S.view === 'room') loadRoom();
     else if (S.view === 'lobby') loadLobby();
   });
-  window.addEventListener('resize', () => { if (S.view === 'room' && S.st && S.st.room.status !== 'waiting') renderHand(); });
+  window.addEventListener('resize', () => {
+    if (S.view === 'room' && S.st && S.st.room.status !== 'waiting') renderHand();
+  });
   route();
 }
 
@@ -107,62 +206,217 @@ function cleanup() {
   S.poll = null;
 }
 
-function route() {
+let routeSeq = 0;
+async function route() {
   cleanup();
-  const m = location.hash.match(/^#\/room\/([0-9a-f-]{36})/i);
+  const seq = ++routeSeq;
+  const h = location.hash;
+  if (h.startsWith('#/admin')) { showAdmin(); return; }
+  if (!S.access) {
+    const { data, error } = await S.sb.rpc('has_access');
+    if (seq !== routeSeq) return;
+    if (error) {
+      fatal('数据库还没有初始化', `${esc(error.message)}<br>请在 Supabase 的 SQL Editor 中运行 setup.sql。`);
+      return;
+    }
+    if (!data) { showGate(); return; }
+    S.access = true;
+  }
+  if (!S.name) {
+    $app.innerHTML = '';
+    await askName();
+    if (seq !== routeSeq) return;
+  }
+  const m = h.match(/^#\/room\/([0-9a-f-]{36})/i);
   if (m) enterRoom(m[1]);
   else showLobby();
 }
 
+// ---------- 访问密钥页 ----------
+function floatingSuits() {
+  const s = '♠♥♣♦';
+  let h = '';
+  for (let i = 0; i < 16; i++) {
+    h += `<span class="${i % 4 === 1 || i % 4 === 3 ? 'r' : ''}" style="--x:${(i * 37 + 7) % 100}%;--y:${(i * 53 + 11) % 100}%;--d:${(i % 8) * -1.7}s;--s:${0.7 + ((i * 13) % 10) / 9}">${s[i % 4]}</span>`;
+  }
+  return h;
+}
+
+function keyPage({ title, subtitle, placeholder, button, footer, onSubmit }) {
+  $app.innerHTML = `
+    <div class="gate">
+      <div class="gate-suits" aria-hidden="true">${floatingSuits()}</div>
+      <form class="gate-card enter" id="gateForm" autocomplete="off">
+        <div class="mark big">♠</div>
+        <h1 class="serif">${title}</h1>
+        <p class="muted">${subtitle}</p>
+        <div class="gate-field">
+          <span class="gf-icon">${ICON.lock}</span>
+          <input type="password" id="gateKey" placeholder="${placeholder}" autocomplete="off" spellcheck="false">
+          <button class="btn primary" type="submit">${button} ${ICON.arrow}</button>
+        </div>
+        <div class="gate-err" id="gateErr"></div>
+      </form>
+      ${footer || ''}
+    </div>`;
+  const form = document.getElementById('gateForm');
+  const input = document.getElementById('gateKey');
+  const err = document.getElementById('gateErr');
+  const btn = form.querySelector('button');
+  setTimeout(() => input.focus(), 100);
+  const shake = (msg) => {
+    err.textContent = msg;
+    form.classList.remove('shake');
+    void form.offsetWidth;
+    form.classList.add('shake');
+  };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const k = input.value.trim();
+    if (!k) { shake('请输入密钥'); return; }
+    btn.disabled = true;
+    err.textContent = '';
+    try {
+      const msg = await onSubmit(k);
+      if (msg) { shake(msg); input.select(); }
+      else form.classList.add('leave');
+    } finally {
+      btn.disabled = false;
+    }
+  };
+}
+
+function showGate() {
+  S.view = 'gate';
+  S.rendered = 'gate';
+  keyPage({
+    title: '斗地主',
+    subtitle: '这是一个私人牌局，请输入访问密钥',
+    placeholder: '访问密钥',
+    button: '进入',
+    footer: '<a class="gate-foot" href="#/admin">管理员入口</a>',
+    onSubmit: async (k) => {
+      const { data, error } = await S.sb.rpc('verify_access', { p_key: k });
+      if (error) return error.message;
+      if (!data?.ok) return data?.msg || '密钥错误';
+      S.access = true;
+      setTimeout(route, 260);
+      return null;
+    },
+  });
+}
+
 // ---------- 大厅 ----------
-const STATUS_TEXT = { waiting: '等待中', bidding: '游戏中', playing: '游戏中', finished: '等待下一局' };
-const modeText = (decks) => (decks === 2 ? '4-6人 · 2副牌' : '3人 · 1副牌');
+const STATUS = {
+  waiting: ['等待中', 'ok'], bidding: ['叫分中', 'live'], playing: ['游戏中', 'live'], finished: ['等待下一局', 'idle'],
+};
+const modeText = (decks) => (decks === 2 ? '4-6 人 · 2 副牌' : '3 人 · 1 副牌');
+function greet() {
+  const h = new Date().getHours();
+  if (h < 5) return '夜深了';
+  if (h < 11) return '早上好';
+  if (h < 13) return '中午好';
+  if (h < 18) return '下午好';
+  return '晚上好';
+}
+const fan = (cards) => `<div class="fan">${cards.map((c, i) => cardHtml(c, 'mini', `--i:${i};--n:${cards.length}`)).join('')}</div>`;
 
 function showLobby() {
   S.view = 'lobby';
   S.roomId = null;
   S.st = null;
+  S.lobbyAnimated = false;
   $app.innerHTML = `
-  <div class="lobby">
-    <header class="topbar">
-      <h1>🃏 斗地主</h1>
-      <div class="me">我是 <b id="myname">${esc(S.name)}</b> <button class="btn small ghost" id="rename">改名</button></div>
-    </header>
-    <div id="current"></div>
-    <section class="panel">
-      <h2>创建房间</h2>
-      <input id="roomname" maxlength="20" placeholder="房间名（可不填）">
-      <div class="modes">
-        <label class="mode"><input type="radio" name="mode" value="classic" checked>
-          <span><b>3 人</b><small>1 副牌 · 每人 17 张 · 底牌 3 张</small></span></label>
-        <label class="mode"><input type="radio" name="mode" value="multi">
-          <span><b>4 - 6 人</b><small>2 副牌 · 1 个地主对其余农民</small></span></label>
+  <div class="page lobby${enterCls('lobby')}">
+    <nav class="nav">
+      <div class="brand"><span class="mark">♠</span><span class="serif">斗地主</span></div>
+      <div class="nav-right">
+        <span class="bean-chip" id="navBeans">${bean(18)}<b class="js-beans">${fmt(S.wallet?.beans)}</b></span>
+        ${userChip()}
       </div>
-      <button class="btn primary wide" id="create">创建房间</button>
-    </section>
-    <section class="panel">
-      <h2>房间列表 <button class="btn small ghost" id="reload">刷新</button></h2>
-      <div id="rooms" class="rooms"><div class="empty">加载中…</div></div>
-    </section>
+    </nav>
+    <main class="lobby-main">
+      <div class="hero-row">
+        <section class="hero">
+          <h1 class="serif"><span class="spark">✻</span>${greet()}，<span class="js-myname">${esc(S.name)}</span></h1>
+          <p class="muted">创建一个房间，或者加入朋友的牌局。</p>
+        </section>
+        <section class="wallet${isDirk() ? ' dirk-on' : ''}" id="wallet">
+          <div class="wallet-top">
+            <div class="wallet-icon">${bean(44, 'float')}</div>
+            <div>
+              <div class="wallet-label">我的欢乐豆</div>
+              <div class="wallet-num serif js-beans" data-v="${S.wallet?.beans || 0}">${fmt(S.wallet?.beans)}</div>
+            </div>
+          </div>
+          <div class="wallet-actions">
+            <button class="btn primary sm" id="claim" ${S.wallet && !S.wallet.can_claim ? 'disabled' : ''}>${S.wallet && !S.wallet.can_claim ? '今日已领取' : '每日领取 +500'}</button>
+            <button class="btn sm dirk-btn" id="dirk">${isDirk() ? '关闭迪锐克模式' : '开启迪锐克模式'}</button>
+          </div>
+        </section>
+      </div>
+      <div id="current"></div>
+      <section class="quick">
+        <div class="sec-head">
+          <h2 class="serif">开一局</h2>
+          <input id="roomname" class="room-name" maxlength="20" placeholder="房间名（可选）" autocomplete="off">
+        </div>
+        <div class="tiles">
+          <button class="mode-tile" data-mode="classic">
+            ${fan([52, 47, 22])}
+            <div class="tile-body">
+              <div class="tile-title">经典三人</div>
+              <div class="tile-desc">1 副牌 · 每人 17 张 · 底牌 3 张</div>
+            </div>
+            <span class="tile-go">创建 ${ICON.arrow}</span>
+          </button>
+          <button class="mode-tile" data-mode="multi">
+            ${fan([53, 52, 45, 99, 18])}
+            <div class="tile-body">
+              <div class="tile-title">多人混战</div>
+              <div class="tile-desc">4-6 人 · 2 副牌 · 一个地主对其余农民</div>
+            </div>
+            <span class="tile-go">创建 ${ICON.arrow}</span>
+          </button>
+        </div>
+      </section>
+      <div class="lobby-grid">
+      <section class="rooms-sec">
+        <div class="sec-head">
+          <h2 class="serif">房间</h2>
+          <div class="tabs" id="tabs">
+            <button data-f="all">全部 <i id="c-all">0</i></button>
+            <button data-f="open">可加入 <i id="c-open">0</i></button>
+            <button data-f="live">游戏中 <i id="c-live">0</i></button>
+          </div>
+          <button class="icon-btn" id="reload" title="刷新">${ICON.refresh}</button>
+        </div>
+        <div id="rooms" class="rooms">${'<div class="room-card skeleton"></div>'.repeat(3)}</div>
+      </section>
+      <aside class="rank-sec">
+        <div class="sec-head"><h2 class="serif">欢乐豆排行</h2></div>
+        <div class="rank" id="rank"><div class="rank-row skeleton"></div><div class="rank-row skeleton"></div></div>
+      </aside>
+      </div>
+    </main>
+    <footer class="foot"><a href="#/admin">管理后台</a></footer>
   </div>`;
   document.getElementById('rename').onclick = changeName;
-  document.getElementById('reload').onclick = loadLobby;
-  document.getElementById('create').onclick = async (e) => {
-    if (S.busy) return;
-    S.busy = true;
-    e.target.disabled = true;
-    try {
-      const mode = document.querySelector('input[name=mode]:checked').value;
-      const id = await rpc('create_room', {
-        p_name: S.name, p_room_name: document.getElementById('roomname').value, p_mode: mode,
-      });
-      location.hash = `#/room/${id}`;
-    } catch {
-      e.target.disabled = false;
-    } finally {
-      S.busy = false;
-    }
+  document.getElementById('reload').onclick = (e) => {
+    const b = e.currentTarget;
+    b.classList.remove('spin');
+    void b.offsetWidth;
+    b.classList.add('spin');
+    loadLobby();
   };
+  document.querySelectorAll('.mode-tile').forEach((b) => { b.onclick = () => createRoom(b.dataset.mode, b); });
+  document.getElementById('claim').onclick = claimBeans;
+  document.getElementById('dirk').onclick = toggleDirk;
+  loadWallet();
+  loadRank();
+  document.querySelectorAll('#tabs button').forEach((b) => {
+    b.onclick = () => { S.filter = b.dataset.f; renderRooms(); };
+  });
   S.channel = S.sb
     .channel('lobby')
     .on('postgres_changes', { event: '*', schema: 'public', table: 'rooms' }, () => {
@@ -174,40 +428,162 @@ function showLobby() {
   loadLobby();
 }
 
+async function loadWallet() {
+  const { data, error } = await S.sb.rpc('my_wallet', { p_name: S.name });
+  if (error || !data) return;
+  S.wallet = data;
+  document.querySelectorAll('.js-beans').forEach((el) => countUp(el, data.beans));
+  const c = document.getElementById('claim');
+  if (c) { c.disabled = !data.can_claim; c.textContent = data.can_claim ? '每日领取 +500' : '今日已领取'; }
+}
+
+async function loadRank() {
+  const { data, error } = await S.sb.rpc('bean_rank');
+  const box = document.getElementById('rank');
+  if (!box || error) return;
+  if (!data.length) { box.innerHTML = '<div class="empty small"><p>还没有人上榜</p></div>'; return; }
+  box.innerHTML = data.map((r, i) => `
+    <div class="rank-row rise${r.me ? ' me' : ''}" style="--i:${i}">
+      <span class="rank-no n${i + 1}">${i + 1}</span>
+      <span class="avatar xs">${initial(r.name)}</span>
+      <span class="rank-name">${esc(r.name)}${r.me ? ' <span class="chip">我</span>' : ''}</span>
+      ${beans(r.beans)}
+    </div>`).join('');
+}
+
+async function claimBeans(e) {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  try {
+    const r = await rpc('claim_beans');
+    S.wallet = { beans: r.beans, can_claim: false };
+    document.querySelectorAll('.js-beans').forEach((el) => countUp(el, r.beans));
+    btn.textContent = '今日已领取';
+    const icon = document.querySelector('.wallet-icon');
+    if (icon) {
+      for (let i = 0; i < 8; i++) {
+        const b = document.createElement('span');
+        b.className = 'bean-burst';
+        b.style.cssText = `--a:${i * 45}deg;--d:${i * 30}ms`;
+        b.innerHTML = bean(18);
+        icon.appendChild(b);
+        setTimeout(() => b.remove(), 1000);
+      }
+    }
+    toast(`领取成功，+500 欢乐豆`);
+    loadRank();
+  } catch {
+    btn.disabled = false;
+  }
+}
+
+function toggleDirk() {
+  const on = !isDirk();
+  localStorage.setItem('ddz_dirk', on ? '1' : '0');
+  document.getElementById('dirk').textContent = on ? '关闭迪锐克模式' : '开启迪锐克模式';
+  document.getElementById('wallet').classList.toggle('dirk-on', on);
+  const icon = document.querySelector('.wallet-icon');
+  icon.classList.remove('swap');
+  void icon.offsetWidth;
+  icon.classList.add('swap');
+  setTimeout(() => { icon.innerHTML = bean(44, 'float'); }, 200);
+  const nav = document.getElementById('navBeans');
+  if (nav) nav.querySelector('.bean').outerHTML = bean(18);
+  if (S.lobby) renderRooms();
+  loadRank();
+  toast(on ? '迪锐克模式已开启' : '迪锐克模式已关闭');
+}
+
+async function createRoom(mode, btn) {
+  if (S.busy) return;
+  S.busy = true;
+  btn.classList.add('loading');
+  try {
+    const id = await rpc('create_room', {
+      p_name: S.name, p_room_name: document.getElementById('roomname').value, p_mode: mode,
+    });
+    location.hash = `#/room/${id}`;
+  } catch {
+    btn.classList.remove('loading');
+  } finally {
+    S.busy = false;
+  }
+}
+
 async function loadLobby() {
   const [rooms, mine] = await Promise.all([
     S.sb.from('rooms')
-      .select('id,name,decks,min_players,max_players,status,host,updated_at,players(count)')
+      .select('id,name,decks,min_players,max_players,status,host,updated_at,players(name,seat,user_id)')
       .order('created_at', { ascending: false }).limit(100),
     S.sb.from('players').select('room_id').eq('user_id', S.uid),
   ]);
   if (S.view !== 'lobby') return;
-  const box = document.getElementById('rooms');
-  if (rooms.error) { box.innerHTML = `<div class="empty">加载失败：${esc(rooms.error.message)}</div>`; return; }
-  const myRooms = new Set((mine.data || []).map((x) => x.room_id));
+  if (rooms.error) {
+    document.getElementById('rooms').innerHTML = `<div class="empty"><p>加载失败：${esc(rooms.error.message)}</p></div>`;
+    return;
+  }
   const fresh = Date.now() - 6 * 3600 * 1000;
-  const list = rooms.data.filter((r) => new Date(r.updated_at).getTime() > fresh);
+  S.lobby = {
+    rooms: rooms.data.filter((r) => new Date(r.updated_at).getTime() > fresh),
+    mine: new Set((mine.data || []).map((x) => x.room_id)),
+  };
+  renderRooms();
+}
 
-  const cur = list.find((r) => myRooms.has(r.id));
+function renderRooms() {
+  if (!S.lobby || S.view !== 'lobby') return;
+  const { rooms, mine } = S.lobby;
+  const isOpen = (r) => (r.status === 'waiting' || r.status === 'finished') && r.players.length < r.max_players;
+  const isLive = (r) => r.status === 'bidding' || r.status === 'playing';
+  document.getElementById('c-all').textContent = rooms.length;
+  document.getElementById('c-open').textContent = rooms.filter(isOpen).length;
+  document.getElementById('c-live').textContent = rooms.filter(isLive).length;
+  document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.f === S.filter));
+
+  const cur = rooms.find((r) => mine.has(r.id));
   document.getElementById('current').innerHTML = cur
-    ? `<div class="panel current">你正在房间「${esc(cur.name)}」中 <a class="btn small primary" href="#/room/${cur.id}">回到房间</a></div>`
+    ? `<a class="current-banner" href="#/room/${cur.id}">
+         <span class="pulse-dot"></span>
+         <span>你正在房间「<b>${esc(cur.name)}</b>」中</span>
+         <span class="cb-go">回到房间 ${ICON.arrow}</span>
+       </a>`
     : '';
 
-  if (!list.length) { box.innerHTML = '<div class="empty">还没有房间，创建一个吧</div>'; return; }
-  box.innerHTML = list.map((r) => {
-    const cnt = r.players?.[0]?.count ?? 0;
-    const inRoom = myRooms.has(r.id);
-    const canJoin = inRoom || ((r.status === 'waiting' || r.status === 'finished') && cnt < r.max_players);
-    const label = inRoom ? '回到房间' : cnt >= r.max_players ? '已满' : canJoin ? '加入' : '游戏中';
+  const list = rooms.filter((r) => (S.filter === 'open' ? isOpen(r) : S.filter === 'live' ? isLive(r) : true));
+  const box = document.getElementById('rooms');
+  const anim = !S.lobbyAnimated;
+  S.lobbyAnimated = true;
+  if (!list.length) {
+    box.innerHTML = `
+      <div class="empty${anim ? ' rise' : ''}">
+        <div class="empty-suits"><span>♠</span><span class="r">♥</span><span>♣</span><span class="r">♦</span></div>
+        <p>${S.filter === 'all' ? '还没有房间，在上面开一局吧' : '没有符合条件的房间'}</p>
+      </div>`;
+    return;
+  }
+  box.innerHTML = list.map((r, i) => {
+    const ps = [...r.players].sort((a, b) => a.seat - b.seat);
+    const cnt = ps.length;
+    const inRoom = mine.has(r.id);
+    const canJoin = inRoom || isOpen(r);
+    const label = inRoom ? '回到房间' : cnt >= r.max_players ? '已满' : canJoin ? '加入' : '进行中';
+    const [stText, stCls] = STATUS[r.status] || [r.status, 'idle'];
+    const avatars = Array.from({ length: r.max_players }, (_, k) => {
+      const p = ps[k];
+      return p ? `<span class="avatar xs" title="${esc(p.name)}">${initial(p.name)}</span>` : '<span class="avatar xs empty"></span>';
+    }).join('');
     return `
-      <div class="room-card ${r.status}">
-        <div class="rc-top"><span class="rc-name">${esc(r.name)}</span><span class="badge">${modeText(r.decks)}</span></div>
-        <div class="rc-mid">
-          <span class="dots">${Array.from({ length: r.max_players }, (_, i) => `<i class="${i < cnt ? 'on' : ''}"></i>`).join('')}</span>
-          <span>${cnt}/${r.max_players} 人</span>
-          <span class="st">${STATUS_TEXT[r.status] || r.status}</span>
+      <div class="room-card${anim ? ' rise' : ''}${inRoom ? ' mine' : ''}" style="--i:${i}">
+        <div class="rc-head">
+          <div class="rc-name">${esc(r.name)}</div>
+          <span class="status ${stCls}"><i></i>${stText}</span>
         </div>
-        <button class="btn ${canJoin ? 'primary' : ''}" ${canJoin ? '' : 'disabled'} data-join="${r.id}">${label}</button>
+        <div class="rc-mode">${modeText(r.decks)}</div>
+        <div class="rc-foot">
+          <div class="avatars">${avatars}</div>
+          <span class="rc-count">${cnt}/${r.max_players}</span>
+          <button class="btn sm ${canJoin ? 'primary' : ''}" ${canJoin ? '' : 'disabled'} data-join="${r.id}">${label}</button>
+        </div>
       </div>`;
   }).join('');
   box.querySelectorAll('[data-join]').forEach((b) => {
@@ -222,7 +598,9 @@ async function enterRoom(id) {
   S.st = null;
   S.selected.clear();
   S.hints = null;
-  $app.innerHTML = '<div class="loading">进入房间…</div>';
+  S.prevActs = {};
+  S.rendered = null;
+  $app.innerHTML = '<div class="center-page"><div class="spinner"></div></div>';
   try {
     await rpc('join_room', { p_room: id, p_name: S.name });
   } catch {
@@ -262,13 +640,13 @@ const isHost = () => S.st.room.host === S.uid;
 const inGame = () => ['bidding', 'playing'].includes(S.st.room.status);
 
 async function leave() {
-  if (inGame() && !confirm('现在离开会取消本局，确定离开吗？')) return;
+  if (inGame() && !(await confirmBox('离开房间？', '现在离开会取消本局，其他玩家需要重新开始。', '离开', true))) return;
   try { await rpc('leave_room', { p_room: S.roomId }); } catch { return; }
   location.hash = '#/';
 }
 
 async function act(fn, args) {
-  if (S.busy) return;
+  if (S.busy) return false;
   S.busy = true;
   try {
     await rpc(fn, { p_room: S.roomId, ...args });
@@ -286,17 +664,17 @@ function renderRoom() {
   else renderTable();
 }
 
-function topbar(extra = '') {
+function roomNav(extra = '') {
   const r = S.st.room;
   return `
-    <header class="topbar">
-      <button class="btn small ghost" id="leave">← 离开</button>
-      <div class="title"><b>${esc(r.name)}</b><span class="badge">${modeText(r.decks)}</span></div>
-      <div class="tb-right">${extra}<button class="btn small ghost" id="rename">改名</button></div>
-    </header>`;
+    <nav class="nav room-nav">
+      <button class="btn ghost sm" id="leave">${ICON.back}<span>离开</span></button>
+      <div class="nav-title"><span class="serif">${esc(r.name)}</span><span class="chip">${modeText(r.decks)}</span></div>
+      <div class="nav-right">${extra}${userChip()}</div>
+    </nav>`;
 }
 
-function bindTop() {
+function bindNav() {
   document.getElementById('leave').onclick = leave;
   document.getElementById('rename').onclick = changeName;
 }
@@ -307,40 +685,54 @@ function renderWaiting() {
   const seats = [];
   for (let s = 0; s < room.max_players; s++) {
     const p = players.find((x) => x.seat === s);
-    if (!p) { seats.push('<div class="seat empty"><div class="avatar">+</div><div>等待加入</div></div>'); continue; }
+    if (!p) {
+      seats.push(`<div class="seat empty" style="--i:${s}"><div class="avatar lg empty"></div><div class="seat-name">等待加入<span class="dots"><i></i><i></i><i></i></span></div></div>`);
+      continue;
+    }
+    const host = p.user_id === room.host;
+    const mine = p.user_id === S.uid;
     seats.push(`
-      <div class="seat ${p.user_id === S.uid ? 'mine' : ''}">
-        <div class="avatar">${esc(p.name.slice(0, 1))}</div>
-        <div class="nm">${esc(p.name)}</div>
-        <div class="tags">${p.user_id === room.host ? '<span class="tag host">房主</span>' : ''}${p.user_id === S.uid ? '<span class="tag">我</span>' : ''}</div>
-        ${p.score ? `<div class="score">积分 ${p.score}</div>` : ''}
-        ${isHost() && p.user_id !== S.uid ? `<button class="btn small ghost kick" data-kick="${p.user_id}">移出</button>` : ''}
+      <div class="seat${mine ? ' mine' : ''}" style="--i:${s}">
+        ${host ? `<span class="crown" title="房主">${ICON.crown}</span>` : ''}
+        <div class="avatar lg">${initial(p.name)}</div>
+        <div class="seat-name">${esc(p.name)}</div>
+        <div class="seat-tags">${host ? '<span class="chip accent">房主</span>' : ''}${mine ? '<span class="chip">我</span>' : ''}${p.score ? `<span class="chip">${p.score} 分</span>` : ''}</div>
+        <div class="seat-beans">${beans(p.beans)}</div>
+        ${isHost() && !mine ? `<button class="seat-kick" data-kick="${p.user_id}" title="移出房间">×</button>` : ''}
       </div>`);
   }
   const enough = n >= room.min_players && n <= room.max_players;
   const need = room.min_players === room.max_players ? `${room.min_players} 人` : `${room.min_players}-${room.max_players} 人`;
   $app.innerHTML = `
-    <div class="room">
-      ${topbar()}
-      ${room.message ? `<div class="notice">${esc(room.message)}</div>` : ''}
-      <div class="seats">${seats.join('')}</div>
-      <div class="wait-actions">
-        ${isHost()
-          ? `<button class="btn primary big" id="start" ${enough ? '' : 'disabled'}>开始游戏</button>
-             <div class="hint-text">${enough ? `当前 ${n} 人，可以开始` : `需要 ${need}，当前 ${n} 人`}</div>`
-          : `<div class="hint-text">等待房主开始游戏…（需要 ${need}）</div>`}
-        <button class="btn ghost" id="invite">复制邀请链接</button>
-      </div>
+    <div class="page room${enterCls('waiting:' + room.id)}">
+      ${roomNav(`<button class="btn sm" id="invite">${ICON.link}<span>邀请</span></button>`)}
+      <main class="room-main">
+        ${room.message ? `<div class="notice">${esc(room.message)}</div>` : ''}
+        <div class="room-head">
+          <h1 class="serif">等待玩家</h1>
+          <p class="muted">${n} / ${room.max_players} 人 · 需要 ${need}</p>
+        </div>
+        <div class="seats">${seats.join('')}</div>
+        <div class="room-actions">
+          ${isHost()
+            ? `<button class="btn primary lg" id="start" ${enough ? '' : 'disabled'}>开始游戏</button>
+               <p class="muted small">${enough ? '人数已够，随时可以开始' : `还差 ${room.min_players - n} 人`}</p>`
+            : '<div class="waiting-pill"><span class="pulse-dot"></span>等待房主开始游戏</div>'}
+        </div>
+      </main>
     </div>`;
-  bindTop();
+  bindNav();
   const st = document.getElementById('start');
   if (st) st.onclick = () => act('start_game', {});
   document.getElementById('invite').onclick = async () => {
-    try { await navigator.clipboard.writeText(location.href); toast('邀请链接已复制'); }
+    try { await navigator.clipboard.writeText(location.href); toast('邀请链接已复制，发给朋友吧'); }
     catch { prompt('复制这个链接发给朋友：', location.href); }
   };
   $app.querySelectorAll('[data-kick]').forEach((b) => {
-    b.onclick = () => { if (confirm('确定把这名玩家移出房间？')) act('kick_player', { p_user: b.dataset.kick }); };
+    b.onclick = async () => {
+      const p = players.find((x) => x.user_id === b.dataset.kick);
+      if (await confirmBox('移出玩家', `确定把「${p?.name || ''}」移出房间吗？`, '移出', true)) act('kick_player', { p_user: b.dataset.kick });
+    };
   });
 }
 
@@ -350,26 +742,43 @@ function cardHtml(c, cls = '', style = '') {
   const r = R.rank(c);
   const red = R.isRed(c) ? ' red' : '';
   if (r >= 16) {
-    return `<div class="card joker${red} ${cls}" data-c="${c}"${st}><span class="cr">${r === 17 ? '大<br>王' : '小<br>王'}</span><span class="cc">🃏</span></div>`;
+    return `<div class="card joker${red} ${cls}" data-c="${c}"${st}><span class="cr">${r === 17 ? '大<br>王' : '小<br>王'}</span><span class="cc">★</span></div>`;
   }
   const s = R.SUITS[R.suit(c)];
   return `<div class="card${red} ${cls}" data-c="${c}"${st}><span class="cr">${R.rankLabel(r)}<br>${s}</span><span class="cc">${s}</span></div>`;
 }
-const miniCards = (cards) => `<div class="mini-cards">${R.sortCards(cards).map((c) => cardHtml(c, 'mini')).join('')}</div>`;
+const miniCards = (cards, anim = false) =>
+  `<div class="mini-cards${anim ? ' pop' : ''}">${R.sortCards(cards).map((c, i) => cardHtml(c, 'mini', `--i:${i}`)).join('')}</div>`;
 
-function actionHtml(p) {
+function actionHtml(p, anim) {
   const a = p.last_action;
   if (!a) return '';
-  if (a.pass) return '<div class="say">不要</div>';
-  if (a.bid !== undefined) return `<div class="say">${a.bid ? a.bid + ' 分' : '不叫'}</div>`;
-  if (a.cards) return miniCards(a.cards) + (a.t ? `<div class="ptype">${R.TYPE_NAMES[a.t] || ''}</div>` : '');
+  if (a.pass) return `<div class="say${anim ? ' pop' : ''}">不要</div>`;
+  if (a.bid !== undefined) return `<div class="say${anim ? ' pop' : ''}${a.bid ? ' bid' : ''}">${a.bid ? a.bid + ' 分' : '不叫'}</div>`;
+  if (a.cards) {
+    const bomb = a.t === 'bomb' || a.t === 'rocket';
+    return miniCards(a.cards, anim) + (a.t ? `<div class="ptype${bomb ? ' boom' : ''}${anim && bomb ? ' pop' : ''}">${R.TYPE_NAMES[a.t] || ''}</div>` : '');
+  }
   return '';
 }
 
 function roleTag(p) {
   const r = S.st.room;
   if (r.landlord_seat === null || r.landlord_seat === undefined) return '';
-  return p.seat === r.landlord_seat ? '<span class="tag lord">地主</span>' : '<span class="tag farmer">农民</span>';
+  return p.seat === r.landlord_seat ? '<span class="role lord">地主</span>' : '<span class="role farmer">农民</span>';
+}
+
+function confetti() {
+  const box = document.createElement('div');
+  box.className = 'confetti';
+  const colors = ['#D97757', '#E8B04B', '#6A9B6E', '#5E86C4', '#C2412D', '#F2C9B6'];
+  for (let i = 0; i < 46; i++) {
+    const s = document.createElement('i');
+    s.style.cssText = `left:${Math.random() * 100}%;background:${colors[i % colors.length]};animation-delay:${Math.random() * 0.5}s;animation-duration:${1.8 + Math.random() * 1.4}s;--r:${Math.random() * 720 - 360}deg;--x:${Math.random() * 160 - 80}px`;
+    box.appendChild(s);
+  }
+  document.body.appendChild(box);
+  setTimeout(() => box.remove(), 3600);
 }
 
 // ---------- 牌桌 ----------
@@ -381,63 +790,85 @@ function renderTable() {
   const last = room.last_play && room.last_play.seat !== my.seat ? room.last_play : null;
   const result = room.status === 'finished' ? room.result : null;
 
+  // 新的一局：重置动画状态
+  if (room.status === 'bidding' && S.dealRound !== room.round) {
+    S.dealRound = room.round;
+    S.dealAnim = true;
+    S.prevActs = {};
+  }
+  const actChanged = (p) => {
+    const k = JSON.stringify(p.last_action || null);
+    const changed = S.prevActs[p.seat] !== undefined && S.prevActs[p.seat] !== k;
+    S.prevActs[p.seat] = k;
+    return changed;
+  };
+
   // 对手：上家在最左，下家在最右
   const opps = [];
   for (let i = n - 1; i >= 1; i--) opps.push(bySeat((my.seat + i) % n));
   const oppHtml = opps.map((p, idx) => {
-    const pos = n === 3 ? (idx === 0 ? '上家' : '下家') : idx === 0 ? '上家' : idx === opps.length - 1 ? '下家' : '';
+    const pos = idx === 0 ? '上家' : idx === opps.length - 1 ? '下家' : '';
     const turn = room.turn_seat === p.seat && !result;
-    let body = actionHtml(p);
+    const changed = actChanged(p);
+    let body = actionHtml(p, changed);
     if (result) {
       const left = result.hands?.[p.seat] || [];
-      const d = result.delta?.[p.seat] ?? 0;
-      body = `<div class="delta ${d >= 0 ? 'plus' : 'minus'}">${d >= 0 ? '+' : ''}${d}</div>` + (left.length ? miniCards(left) : '<div class="say">出完了</div>');
+      const d = result.beans?.[p.seat] ?? (result.delta?.[p.seat] ?? 0) * 10;
+      body = `<div class="delta">${beanDelta(d, 16)}</div>` + (left.length ? miniCards(left) : '<div class="say">出完了</div>');
     }
+    const warn = p.card_count > 0 && p.card_count <= 2 && room.status === 'playing';
     return `
-      <div class="opp ${turn ? 'turn' : ''}">
+      <div class="opp${turn ? ' turn' : ''}">
         <div class="opp-head">
-          <div class="avatar">${esc(p.name.slice(0, 1))}</div>
+          <div class="avatar sm">${initial(p.name)}</div>
           <div class="opp-info">
-            <div class="nm"><span class="nmt">${esc(p.name)}</span>${roleTag(p)}</div>
-            <div class="sub"><span class="cnt">🂠 ${p.card_count}</span> · ${p.score} 分${pos ? ` · ${pos}` : ''}</div>
+            <div class="opp-name"><span class="nmt">${esc(p.name)}</span>${roleTag(p)}</div>
+            <div class="opp-sub"><span class="cnt${warn ? ' warn' : ''}">${p.card_count} 张</span>${beans(p.beans, 12)}${pos ? `<span class="pos">${pos}</span>` : ''}</div>
           </div>
         </div>
-        <div class="opp-act">${turn ? '<div class="thinking">思考中…</div>' : body}</div>
+        <div class="opp-act">${turn ? '<div class="thinking"><i></i><i></i><i></i></div>' : body}</div>
       </div>`;
   }).join('');
 
   // 底牌
   const bcount = n === 3 ? 3 : n === 6 ? 6 : 8;
+  let flip = false;
+  if (room.bottom && S.bottomRound !== room.round) { S.bottomRound = room.round; flip = room.status === 'playing'; }
   const bottom = room.bottom
-    ? R.sortCards(room.bottom).map((c) => cardHtml(c, 'mini')).join('')
-    : Array.from({ length: bcount }, () => '<div class="card mini back"></div>').join('');
+    ? R.sortCards(room.bottom).map((c, i) => cardHtml(c, 'mini' + (flip ? ' flip' : ''), `--i:${i}`)).join('')
+    : Array.from({ length: bcount }, (_, i) => `<div class="card mini back" style="--i:${i}"></div>`).join('');
 
-  // 状态文字
+  // 状态
   let status = '';
   const turnName = room.turn_seat !== null ? esc(bySeat(room.turn_seat)?.name) : '';
   if (room.status === 'bidding') {
-    status = myTurn ? `轮到你叫分${room.bid ? `（当前 ${room.bid} 分）` : ''}` : `等待 ${turnName} 叫分…`;
+    status = myTurn ? `轮到你叫分${room.bid ? `<small>当前 ${room.bid} 分</small>` : ''}` : `等待 <b>${turnName}</b> 叫分`;
   } else if (room.status === 'playing') {
-    if (myTurn) status = last ? `轮到你：要大过 ${esc(bySeat(last.seat)?.name)} 的${R.TYPE_NAMES[last.t]}` : '轮到你出牌';
-    else status = `等待 ${turnName} 出牌…`;
+    if (myTurn) status = last ? `轮到你出牌<small>要大过 ${esc(bySeat(last.seat)?.name)} 的${R.TYPE_NAMES[last.t]}</small>` : '轮到你出牌<small>可以出任意牌型</small>';
+    else status = `等待 <b>${turnName}</b> 出牌`;
   }
 
   let resultHtml = '';
   if (result) {
     const iAmLord = my.seat === room.landlord_seat;
     const win = (result.winner === 'landlord') === iAmLord;
-    const d = result.delta?.[my.seat] ?? 0;
+    const d = result.beans?.[my.seat] ?? (result.delta?.[my.seat] ?? 0) * 10;
+    if (S.resultRound !== room.round) {
+      S.resultRound = room.round;
+      if (win) setTimeout(confetti, 150);
+    }
     resultHtml = `
       <div class="result ${win ? 'win' : 'lose'}">
-        <div class="rt">${win ? '🎉 你赢了！' : '😢 你输了'}</div>
-        <div class="rs">${result.winner === 'landlord' ? '地主' : '农民'}获胜${result.spring ? ' · 春天！' : ''} · 底分 ${room.bid} × ${result.multiplier} 倍 · 你 ${d >= 0 ? '+' : ''}${d}</div>
+        <div class="result-emoji">${win ? '🎉' : '🍂'}</div>
+        <div class="result-title serif">${win ? '你赢了' : '你输了'}</div>
+        <div class="result-sub">${result.winner === 'landlord' ? '地主' : '农民'}获胜${result.spring ? ' · <b>春天</b>' : ''} · 底分 ${room.bid} × ${result.multiplier} 倍</div>
+        <div class="result-delta">${beanDelta(d, 26)}</div>
         ${isHost()
-          ? `<button class="btn primary" id="again" ${n >= room.min_players ? '' : 'disabled'}>再来一局</button>${n < room.min_players ? `<div class="hint-text">人数不足 ${room.min_players} 人</div>` : ''}`
-          : '<div class="hint-text">等待房主开始下一局…</div>'}
+          ? `<button class="btn primary" id="again" ${n >= room.min_players ? '' : 'disabled'}>再来一局</button>${n < room.min_players ? `<p class="muted small">人数不足 ${room.min_players} 人</p>` : ''}`
+          : '<div class="waiting-pill"><span class="pulse-dot"></span>等待房主开始下一局</div>'}
       </div>`;
   }
 
-  // 我的操作区
   let controls = '';
   if (room.status === 'bidding' && myTurn) {
     controls = `<button class="btn" data-bid="0">不叫</button>` +
@@ -446,33 +877,39 @@ function renderTable() {
     controls = `
       <button class="btn" id="pass" ${last ? '' : 'disabled'}>不要</button>
       <button class="btn" id="hint">提示</button>
-      <button class="btn primary" id="play">出牌</button>
-      <span class="sel-info" id="selInfo"></span>`;
+      <button class="btn primary" id="play">出牌</button>`;
   }
-  let myAct = actionHtml(my);
+  const myChanged = actChanged(my);
+  let myAct = myTurn && !result ? '' : actionHtml(my, myChanged);
   if (result) {
     const left = result.hands?.[my.seat] || [];
     myAct = left.length ? miniCards(left) : '';
   }
 
   $app.innerHTML = `
-    <div class="table ${room.status}">
-      ${topbar(`<span class="mult">底分 <b>${room.bid || '-'}</b> · <b>${room.multiplier}</b> 倍</span>`)}
+    <div class="page game ${room.status}${enterCls('table:' + room.id)}">
+      ${roomNav(`<span class="mult-chip">底分 <b>${room.bid || '-'}</b><i></i><b>${room.multiplier}</b> 倍</span>`)}
       ${room.message ? `<div class="notice">${esc(room.message)}</div>` : ''}
       <div class="opps n${opps.length}">${oppHtml}</div>
-      <div class="center">
-        <div class="bottom-cards"><span class="lbl">底牌</span>${bottom}</div>
-        ${resultHtml || `<div class="status ${myTurn ? 'my-turn' : ''}">${status}</div>`}
+      <div class="felt">
+        <div class="bottom-cards"><span class="lbl">底牌</span><div class="bc-row">${bottom}</div></div>
+        ${resultHtml || `<div class="table-status${myTurn ? ' my-turn' : ''}">${status}</div>`}
       </div>
-      <div class="mine ${myTurn && !result ? 'turn' : ''}">
-        <div class="my-act">${myTurn && !result ? '' : myAct}</div>
-        <div class="controls">${controls}</div>
+      <div class="mine${myTurn && !result ? ' turn' : ''}">
+        <div class="my-act">${myAct}</div>
+        <div class="controls">${controls}<span class="sel-info" id="selInfo"></span></div>
         <div class="hand" id="hand"></div>
-        <div class="mybar"><span class="avatar sm">${esc(my.name.slice(0, 1))}</span><b>${esc(my.name)}</b> ${roleTag(my)} <span>🂠 ${my.card_count}</span> <span>${my.score} 分</span></div>
+        <div class="mybar">
+          <span class="avatar xs js-myinitial">${initial(my.name)}</span>
+          <b class="js-myname">${esc(my.name)}</b>${roleTag(my)}
+          <span class="mb-sep"></span><span>${my.card_count} 张</span>
+          <span class="mb-sep"></span>${beans(my.beans)}
+          <span class="mb-sep"></span><span>${my.score} 分</span>
+        </div>
       </div>
     </div>`;
 
-  bindTop();
+  bindNav();
   $app.querySelectorAll('[data-bid]').forEach((b) => { b.onclick = () => act('bid', { p_amount: +b.dataset.bid }); });
   const again = document.getElementById('again');
   if (again) again.onclick = () => act('start_game', {});
@@ -489,16 +926,16 @@ function renderTable() {
 function selInfo() {
   const el = document.getElementById('selInfo');
   const play = document.getElementById('play');
-  if (!el || !play) return;
+  if (!el) return;
+  if (!play) { el.textContent = ''; return; }
   const room = S.st.room;
   const my = me();
   const last = room.last_play && room.last_play.seat !== my.seat ? room.last_play : null;
   const cards = [...S.selected];
-  if (!cards.length) { el.textContent = ''; play.disabled = true; return; }
-  const cands = R.classify(cards, room.decks);
+  if (!cards.length) { el.textContent = ''; el.className = 'sel-info'; play.disabled = true; return; }
   const ok = R.choosePlay(cards, last, room.decks);
   if (ok) { el.textContent = R.TYPE_NAMES[ok.t]; el.className = 'sel-info ok'; play.disabled = false; }
-  else { el.textContent = cands.length ? '管不上' : '不是有效牌型'; el.className = 'sel-info bad'; play.disabled = true; }
+  else { el.textContent = R.classify(cards, room.decks).length ? '管不上' : '不是有效牌型'; el.className = 'sel-info bad'; play.disabled = true; }
 }
 
 function doHint(last) {
@@ -525,8 +962,8 @@ function renderHand() {
   if (!box) return;
   const cards = R.sortCards(S.st.hand || []);
   const n = cards.length;
-  const cw = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--cw')) || 56;
-  const W = (box.clientWidth || window.innerWidth) - 4;
+  const cw = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--cw')) || 60;
+  const W = Math.min(box.clientWidth || window.innerWidth, 1100) - 4;
   const minStep = Math.max(18, cw * 0.36);
   let rows = 1;
   while (rows < 3 && n > 1 && (W - cw) / (Math.ceil(n / rows) - 1) < minStep) rows++;
@@ -535,10 +972,15 @@ function renderHand() {
   let html = '';
   for (let r = 0; r * per < n; r++) {
     html += '<div class="hand-row">' + cards.slice(r * per, (r + 1) * per)
-      .map((c, i) => cardHtml(c, S.selected.has(c) ? 'sel' : '', i ? `margin-left:${(step - cw).toFixed(1)}px` : ''))
+      .map((c, i) => {
+        const style = `--i:${r * per + i};${i ? `margin-left:${(step - cw).toFixed(1)}px` : ''}`;
+        return cardHtml(c, S.selected.has(c) ? 'sel' : '', style);
+      })
       .join('') + '</div>';
   }
   box.innerHTML = html;
+  box.classList.toggle('deal', S.dealAnim);
+  if (S.dealAnim) setTimeout(() => { S.dealAnim = false; box.classList.remove('deal'); }, 1500);
   selInfo();
   bindHandDrag(box, cards);
 }
@@ -546,7 +988,6 @@ function renderHand() {
 function bindHandDrag(box, cards) {
   let start = null;
   let cur = null;
-  let moved = false;
   const idxOf = (el) => (el && el.dataset && el.dataset.c !== undefined ? cards.indexOf(+el.dataset.c) : -1);
   const at = (e) => {
     const el = document.elementFromPoint(e.clientX, e.clientY);
@@ -554,23 +995,25 @@ function bindHandDrag(box, cards) {
   };
   const paint = () => {
     const [a, b] = [Math.min(start, cur), Math.max(start, cur)];
-    box.querySelectorAll('.card').forEach((el, i) => el.classList.toggle('range', i >= a && i <= b));
+    box.querySelectorAll('.card').forEach((el) => {
+      const i = cards.indexOf(+el.dataset.c);
+      el.classList.toggle('range', i >= a && i <= b);
+    });
   };
   box.onpointerdown = (e) => {
     const i = at(e);
     if (i < 0) return;
     e.preventDefault();
     start = cur = i;
-    moved = false;
     paint();
     box.setPointerCapture?.(e.pointerId);
   };
   box.onpointermove = (e) => {
     if (start === null) return;
     const i = at(e);
-    if (i >= 0 && i !== cur) { cur = i; moved = true; paint(); }
+    if (i >= 0 && i !== cur) { cur = i; paint(); }
   };
-  const end = () => {
+  box.onpointerup = () => {
     if (start === null) return;
     const [a, b] = [Math.min(start, cur), Math.max(start, cur)];
     for (let i = a; i <= b; i++) {
@@ -579,13 +1022,331 @@ function bindHandDrag(box, cards) {
       else S.selected.add(c);
     }
     start = cur = null;
+    S.dealAnim = false;
     renderHand();
   };
-  box.onpointerup = end;
   box.onpointercancel = () => { start = cur = null; renderHand(); };
+}
+
+// ---------- 管理后台 ----------
+async function adminRpc(fn, args = {}) {
+  const { data, error } = await S.sb.rpc(fn, { p_key: S.adminKey, ...args });
+  if (error) { toast(error.message, true); return null; }
+  if (data && data.error) {
+    toast(data.error, true);
+    if (data.error === '管理员密钥错误') adminLogout();
+    return null;
+  }
+  return data;
+}
+
+function adminLogout() {
+  S.adminKey = '';
+  sessionStorage.removeItem('ddz_admin');
+  if (S.view === 'admin') adminLogin();
+}
+
+async function showAdmin() {
+  S.view = 'admin';
+  if (!S.adminKey) { adminLogin(); return; }
+  $app.innerHTML = '<div class="center-page"><div class="spinner"></div></div>';
+  const { data, error } = await S.sb.rpc('admin_check', { p_key: S.adminKey });
+  if (S.view !== 'admin') return;
+  if (error || !data?.ok) {
+    S.adminKey = '';
+    sessionStorage.removeItem('ddz_admin');
+    if (error) { fatal('数据库还没有初始化', `${esc(error.message)}<br>请在 Supabase 的 SQL Editor 中运行 setup.sql。`); return; }
+    adminLogin();
+    return;
+  }
+  renderAdminShell();
+}
+
+function adminLogin() {
+  S.rendered = 'admin-login';
+  keyPage({
+    title: '管理后台',
+    subtitle: '请输入管理员密钥',
+    placeholder: '管理员密钥',
+    button: '登录',
+    footer: '<a class="gate-foot" href="#/">返回</a>',
+    onSubmit: async (k) => {
+      const { data, error } = await S.sb.rpc('admin_check', { p_key: k });
+      if (error) return error.message;
+      if (!data?.ok) return data?.msg || '管理员密钥错误';
+      S.adminKey = k;
+      sessionStorage.setItem('ddz_admin', k);
+      setTimeout(renderAdminShell, 260);
+      return null;
+    },
+  });
+}
+
+function renderAdminShell() {
+  if (S.view !== 'admin') return;
+  $app.innerHTML = `
+  <div class="page admin${enterCls('admin')}">
+    <nav class="nav">
+      <div class="brand"><span class="mark">♠</span><span class="serif">管理后台</span></div>
+      <div class="nav-right">
+        <a class="btn ghost sm" href="#/">返回大厅</a>
+        <button class="btn ghost sm" id="adminOut">退出登录</button>
+      </div>
+    </nav>
+    <div class="admin-wrap">
+      <aside class="admin-side" id="adminTabs">
+        <button data-tab="overview"><span class="ic">▦</span>概览</button>
+        <button data-tab="sql"><span class="ic">›_</span>SQL 控制台</button>
+        <button data-tab="keys"><span class="ic">⚿</span>密钥设置</button>
+      </aside>
+      <main class="admin-main" id="adminMain"></main>
+    </div>
+  </div>`;
+  document.getElementById('adminOut').onclick = () => { adminLogout(); };
+  document.querySelectorAll('#adminTabs button').forEach((b) => {
+    b.onclick = () => { S.adminTab = b.dataset.tab; renderAdminTab(); };
+  });
+  renderAdminTab();
+}
+
+function renderAdminTab() {
+  document.querySelectorAll('#adminTabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === S.adminTab));
+  const main = document.getElementById('adminMain');
+  if (!main) return;
+  main.classList.remove('swap');
+  void main.offsetWidth;
+  main.classList.add('swap');
+  if (S.adminTab === 'sql') adminSql(main);
+  else if (S.adminTab === 'keys') adminKeys(main);
+  else adminOverview(main);
+}
+
+function ago(t) {
+  const s = Math.max(0, (Date.now() - new Date(t).getTime()) / 1000);
+  if (s < 60) return '刚刚';
+  if (s < 3600) return `${Math.floor(s / 60)} 分钟前`;
+  if (s < 86400) return `${Math.floor(s / 3600)} 小时前`;
+  return `${Math.floor(s / 86400)} 天前`;
+}
+
+async function adminOverview(main) {
+  main.innerHTML = '<div class="center-block"><div class="spinner"></div></div>';
+  const d = await adminRpc('admin_overview');
+  if (!d || S.adminTab !== 'overview') return;
+  const st = d.stats;
+  const stat = (label, val, i) => `<div class="stat rise" style="--i:${i}"><div class="stat-val serif">${val}</div><div class="stat-label">${label}</div></div>`;
+  main.innerHTML = `
+    <div class="admin-head">
+      <h1 class="serif">概览</h1>
+      <button class="icon-btn" id="ovReload" title="刷新">${ICON.refresh}</button>
+    </div>
+    <div class="stats">
+      ${stat('房间', st.rooms, 0)}${stat('房间内玩家', st.players, 1)}${stat('进行中的对局', st.playing, 2)}${stat('已授权设备', st.allowed, 3)}${stat('欢乐豆总量', fmt(st.beans), 4)}${stat('10 分钟内密钥错误', st.failures, 5)}
+    </div>
+    <div class="admin-card rise" style="--i:2">
+      <div class="card-title">快捷操作</div>
+      <div class="quick-actions">
+        <button class="btn" data-q="stale">清理 1 小时未活动的房间</button>
+        <button class="btn" data-q="revoke">让所有人重新输入访问密钥</button>
+        <button class="btn danger" data-q="all">解散全部房间</button>
+      </div>
+    </div>
+    <div class="admin-card rise" style="--i:3">
+      <div class="card-title">房间 <span class="muted">${d.rooms.length}</span></div>
+      ${d.rooms.length ? `<div class="admin-rooms">${d.rooms.map((r) => {
+        const [stText, stCls] = STATUS[r.status] || [r.status, 'idle'];
+        return `
+        <div class="ar">
+          <div class="ar-head">
+            <div class="ar-title"><b>${esc(r.name)}</b><span class="status ${stCls}"><i></i>${stText}</span></div>
+            <div class="ar-meta muted">${modeText(r.decks)} · ${r.players.length}/${r.max_players} 人 · 第 ${r.round} 局 · ${ago(r.updated_at)}活动</div>
+            <div class="ar-actions">
+              <button class="btn sm" data-ra="abort" data-room="${r.id}" ${['bidding', 'playing'].includes(r.status) ? '' : 'disabled'}>重置本局</button>
+              <button class="btn sm" data-ra="reset_scores" data-room="${r.id}">积分清零</button>
+              <button class="btn sm danger" data-ra="delete" data-room="${r.id}">解散</button>
+            </div>
+          </div>
+          <div class="ar-players">${r.players.map((p) => `
+            <span class="ap">
+              <span class="avatar xs">${initial(p.name)}</span>${esc(p.name)}${p.user_id === r.host ? ' <span class="chip accent">房主</span>' : ''}
+              <span class="muted">${p.score} 分</span>
+              <button class="ap-kick" data-ra="kick" data-room="${r.id}" data-user="${p.user_id}" title="移出">×</button>
+            </span>`).join('') || '<span class="muted">没有玩家</span>'}
+          </div>
+        </div>`;
+      }).join('')}</div>` : '<div class="empty small"><p>没有房间</p></div>'}
+    </div>`;
+  document.getElementById('ovReload').onclick = () => adminOverview(main);
+  main.querySelectorAll('[data-q]').forEach((b) => {
+    b.onclick = async () => {
+      const q = b.dataset.q;
+      if (q === 'stale') {
+        const r = await adminRpc('admin_cleanup', { p_hours: 1 });
+        if (r) toast(`已清理 ${r.deleted} 个房间`);
+      } else if (q === 'all') {
+        if (!(await confirmBox('解散全部房间', '所有房间和正在进行的对局都会被删除，无法恢复。', '全部解散', true))) return;
+        const r = await adminRpc('admin_cleanup', { p_hours: 0 });
+        if (r) toast(`已解散 ${r.deleted} 个房间`);
+      } else if (q === 'revoke') {
+        if (!(await confirmBox('撤销所有授权', '所有设备（包括你自己）下次进入都需要重新输入访问密钥。', '撤销', true))) return;
+        const r = await adminRpc('admin_revoke_access');
+        if (r) { toast(`已撤销 ${r.revoked} 个设备的授权`); S.access = false; }
+      }
+      adminOverview(main);
+    };
+  });
+  main.querySelectorAll('[data-ra]').forEach((b) => {
+    b.onclick = async () => {
+      const a = b.dataset.ra;
+      const names = {
+        delete: ['解散房间', '房间内的所有玩家都会被移出。', '解散'],
+        abort: ['重置本局', '当前对局会被取消，回到等待状态。', '重置'],
+        reset_scores: ['积分清零', '房间内所有玩家的积分都会变成 0。', '清零'],
+        kick: ['移出玩家', '如果正在对局，本局会被取消。', '移出'],
+      };
+      const [t, txt, ok] = names[a];
+      if (!(await confirmBox(t, txt, ok, a !== 'reset_scores'))) return;
+      const r = await adminRpc('admin_room_action', { p_room: b.dataset.room, p_action: a, p_user: b.dataset.user || null });
+      if (r) toast('操作成功');
+      adminOverview(main);
+    };
+  });
+}
+
+const SNIPPETS = [
+  ['所有房间', 'select id, name, status, decks, round, updated_at\nfrom rooms\norder by updated_at desc;'],
+  ['所有玩家', 'select p.name, p.score, p.seat, p.card_count, r.name as room\nfrom players p join rooms r on r.id = p.room_id\norder by r.name, p.seat;'],
+  ['积分榜', 'select name, sum(score) as total\nfrom players\ngroup by name\norder by total desc;'],
+  ['欢乐豆', 'select name, beans, last_claim, updated_at\nfrom wallets\norder by beans desc;'],
+  ['发欢乐豆', "update wallets set beans = beans + 1000\nwhere name = '玩家名字';"],
+  ['已授权设备', 'select * from allowed_users\norder by created_at desc;'],
+  ['密钥错误记录', 'select kind, count(*), max(at) as last_try\nfrom auth_failures\ngroup by kind;'],
+  ['清理闲置房间', "delete from rooms\nwhere updated_at < now() - interval '1 hour';"],
+];
+
+function cellHtml(v) {
+  if (v === null || v === undefined) return '<span class="null">NULL</span>';
+  if (typeof v === 'object') return `<code>${esc(JSON.stringify(v))}</code>`;
+  return esc(v);
+}
+
+function adminSql(main) {
+  main.innerHTML = `
+    <div class="admin-head">
+      <h1 class="serif">SQL 控制台</h1>
+      <span class="chip warn">以数据库所有者身份执行</span>
+    </div>
+    <div class="admin-card sql-card">
+      <div class="snippets">${SNIPPETS.map((s, i) => `<button class="chip-btn" data-s="${i}">${s[0]}</button>`).join('')}</div>
+      <textarea id="sqlInput" spellcheck="false" autocomplete="off">${esc(sessionStorage.getItem('ddz_sql') || SNIPPETS[0][1])}</textarea>
+      <div class="sql-bar">
+        <span class="muted small">⌘/Ctrl + Enter 运行 · SELECT 最多返回 500 行</span>
+        <button class="btn primary" id="runSql">运行 ${ICON.arrow}</button>
+      </div>
+    </div>
+    <div id="sqlOut"></div>`;
+  const ta = document.getElementById('sqlInput');
+  const out = document.getElementById('sqlOut');
+  ta.oninput = () => sessionStorage.setItem('ddz_sql', ta.value);
+  main.querySelectorAll('[data-s]').forEach((b) => {
+    b.onclick = () => { ta.value = SNIPPETS[+b.dataset.s][1]; ta.oninput(); ta.focus(); };
+  });
+  const run = async () => {
+    const sql = ta.value.trim();
+    if (!sql) return;
+    if (/^\s*(drop|truncate|delete|update|alter)\b/i.test(sql) && !(await confirmBox('确认执行', '这条语句会修改或删除数据，确定执行吗？', '执行', true))) return;
+    const btn = document.getElementById('runSql');
+    btn.disabled = true;
+    const t0 = performance.now();
+    const { data, error } = await S.sb.rpc('admin_sql', { p_key: S.adminKey, p_sql: sql });
+    btn.disabled = false;
+    const ms = Math.round(performance.now() - t0);
+    if (error) { out.innerHTML = `<div class="sql-msg err rise">${esc(error.message)}</div>`; return; }
+    if (data.error) {
+      out.innerHTML = `<div class="sql-msg err rise">${esc(data.error)}</div>`;
+      if (data.error === '管理员密钥错误') adminLogout();
+      return;
+    }
+    if (data.message) { out.innerHTML = `<div class="sql-msg ok rise">${esc(data.message)} <span class="muted">· ${ms} ms</span></div>`; return; }
+    const rows = data.rows || [];
+    if (!rows.length) { out.innerHTML = `<div class="sql-msg rise">查询成功，没有结果 <span class="muted">· ${ms} ms</span></div>`; return; }
+    const cols = [...new Set(rows.flatMap((r) => Object.keys(r)))];
+    out.innerHTML = `
+      <div class="admin-card rise">
+        <div class="card-title">${rows.length} 行 <span class="muted">· ${ms} ms</span></div>
+        <div class="table-wrap"><table class="data">
+          <thead><tr>${cols.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead>
+          <tbody>${rows.map((r) => `<tr>${cols.map((c) => `<td>${cellHtml(r[c])}</td>`).join('')}</tr>`).join('')}</tbody>
+        </table></div>
+      </div>`;
+  };
+  document.getElementById('runSql').onclick = run;
+  ta.onkeydown = (e) => {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); run(); }
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      const s = ta.selectionStart;
+      ta.value = ta.value.slice(0, s) + '  ' + ta.value.slice(ta.selectionEnd);
+      ta.selectionStart = ta.selectionEnd = s + 2;
+    }
+  };
+}
+
+function randomKey(len = 48) {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+  const a = crypto.getRandomValues(new Uint32Array(len));
+  return Array.from(a, (x) => chars[x % chars.length]).join('');
+}
+
+function adminKeys(main) {
+  main.innerHTML = `
+    <div class="admin-head"><h1 class="serif">密钥设置</h1></div>
+    <form class="admin-card key-form rise" id="fAccess">
+      <div class="card-title">访问密钥</div>
+      <p class="muted small">玩家进入网站前需要输入的密钥。服务器只保存它的哈希值。</p>
+      <div class="key-row">
+        <input id="kAccess" type="text" placeholder="新的访问密钥（至少 6 位）" autocomplete="off" spellcheck="false">
+        <button type="button" class="btn" id="genKey">随机生成</button>
+      </div>
+      <label class="check"><input type="checkbox" id="kReset" checked><span>同时撤销所有已授权的设备（需要重新输入新密钥）</span></label>
+      <div class="key-actions"><button class="btn primary" type="submit">保存访问密钥</button></div>
+    </form>
+    <form class="admin-card key-form rise" style="--i:1" id="fAdmin">
+      <div class="card-title">管理员密钥</div>
+      <p class="muted small">登录这个管理后台用的密钥。</p>
+      <div class="key-row">
+        <input id="kAdmin" type="password" placeholder="新的管理员密钥（至少 6 位）" autocomplete="new-password">
+        <input id="kAdmin2" type="password" placeholder="再输入一次" autocomplete="new-password">
+      </div>
+      <div class="key-actions"><button class="btn primary" type="submit">保存管理员密钥</button></div>
+    </form>`;
+  document.getElementById('genKey').onclick = () => { document.getElementById('kAccess').value = randomKey(); };
+  document.getElementById('fAccess').onsubmit = async (e) => {
+    e.preventDefault();
+    const v = document.getElementById('kAccess').value.trim();
+    if (v.length < 6) { toast('新密钥至少 6 位', true); return; }
+    const reset = document.getElementById('kReset').checked;
+    if (!(await confirmBox('修改访问密钥', reset ? '保存后所有设备都需要输入新密钥才能进入。请先把新密钥复制保存好。' : '保存后新玩家需要输入新密钥。', '保存'))) return;
+    const r = await adminRpc('admin_set_key', { p_which: 'access', p_new: v, p_reset: reset });
+    if (r) { toast('访问密钥已更新'); if (reset) S.access = false; }
+  };
+  document.getElementById('fAdmin').onsubmit = async (e) => {
+    e.preventDefault();
+    const a = document.getElementById('kAdmin').value;
+    const b = document.getElementById('kAdmin2').value;
+    if (a.length < 6) { toast('新密钥至少 6 位', true); return; }
+    if (a !== b) { toast('两次输入不一致', true); return; }
+    const r = await adminRpc('admin_set_key', { p_which: 'admin', p_new: a });
+    if (r) {
+      S.adminKey = a;
+      sessionStorage.setItem('ddz_admin', a);
+      toast('管理员密钥已更新');
+      e.target.reset();
+    }
+  };
 }
 
 main().catch((e) => {
   console.error(e);
-  $app.innerHTML = `<div class="setup panel"><h2>出错了</h2><p>${esc(e.message)}</p></div>`;
+  fatal('出错了', esc(e.message));
 });
