@@ -83,14 +83,16 @@ function toggleTheme() {
   if (next === 'night') root.dataset.theme = 'night';
   else delete root.dataset.theme;
   localStorage.setItem('ddz_theme', next);
-  document.querySelector('meta[name=theme-color]')?.setAttribute('content', next === 'night' ? '#0A100D' : '#FAF9F5');
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', next === 'night' ? '#0B1120' : '#FAF9F5');
   document.querySelectorAll('[data-theme-toggle]').forEach((b) => { b.innerHTML = themeBtnInner(); });
   clearTimeout(toggleTheme.t);
   toggleTheme.t = setTimeout(() => root.classList.remove('theme-anim'), 500);
   toast(next === 'night' ? '已切换到夜色风' : '已切换到 Claude 风');
 }
 document.addEventListener('click', (e) => {
-  if (e.target.closest && e.target.closest('[data-theme-toggle]')) toggleTheme();
+  if (!e.target.closest) return;
+  if (e.target.closest('[data-theme-toggle]')) toggleTheme();
+  if (e.target.closest('[data-chat-open]')) toggleChat(true);
 });
 
 let toastTimer;
@@ -904,12 +906,13 @@ function toggleChat(open) {
 }
 
 function updateBadge() {
-  const b = document.getElementById('chatBadge');
-  if (!b || !S.chat) return;
+  if (!S.chat) return;
   const n = S.chat.unread;
-  b.textContent = n > 99 ? '99+' : n;
-  b.classList.toggle('on', n > 0);
-  if (n > 0) { b.classList.remove('bump'); void b.offsetWidth; b.classList.add('bump'); }
+  document.querySelectorAll('.chat-badge').forEach((b) => {
+    b.textContent = n > 99 ? '99+' : n || '';
+    b.classList.toggle('on', n > 0);
+    if (n > 0) { b.classList.remove('bump'); void b.offsetWidth; b.classList.add('bump'); }
+  });
 }
 
 function scrollChat(force) {
@@ -1051,33 +1054,39 @@ function renderTable() {
     return changed;
   };
 
-  // 对手：上家在最左，下家在最右
+  // 对手围坐在牌桌四周：上家在左，下家在右，其余的在上方
   const opps = [];
   for (let i = n - 1; i >= 1; i--) opps.push(bySeat((my.seat + i) % n));
-  const oppHtml = opps.map((p, idx) => {
-    const pos = idx === 0 ? '上家' : idx === opps.length - 1 ? '下家' : '';
+  const k = opps.length;
+  const slots = ['left', ...Array(Math.max(0, k - 2)).fill('top'), 'right'];
+  const podHtml = (p, slot, idx) => {
     const turn = room.turn_seat === p.seat && !result;
     const changed = actChanged(p);
-    let body = actionHtml(p, changed);
+    let play = actionHtml(p, changed);
     if (result) {
       const left = result.hands?.[p.seat] || [];
       const d = result.beans?.[p.seat] ?? (result.delta?.[p.seat] ?? 0) * (room.bean_rate ?? 100);
-      body = `<div class="delta">${beanDelta(d, 16)}</div>` + (left.length ? miniCards(left) : '<div class="say">出完了</div>');
+      play = `<div class="delta">${beanDelta(d, 16)}</div>` + (left.length ? miniCards(left) : '<div class="say">出完了</div>');
     }
     const warn = p.card_count > 0 && p.card_count <= 2 && room.status === 'playing';
+    const pos = idx === 0 ? '上家' : idx === k - 1 ? '下家' : '';
     return `
-      <div class="opp${turn ? ' turn' : ''}">
-        ${bubbleFor(p.user_id)}
-        <div class="opp-head">
-          <div class="avatar sm">${initial(p.name)}</div>
-          <div class="opp-info">
-            <div class="opp-name"><span class="nmt">${esc(p.name)}</span>${roleTag(p)}</div>
-            <div class="opp-sub"><span class="cnt${warn ? ' warn' : ''}">${p.card_count} 张</span>${beans(p.beans, 12)}${pos ? `<span class="pos">${pos}</span>` : ''}</div>
+      <div class="pod pod-${slot}${turn ? ' turn' : ''}">
+        <div class="pod-info">
+          ${bubbleFor(p.user_id)}
+          <div class="pod-avatar"><div class="avatar">${initial(p.name)}</div><span class="pod-cnt${warn ? ' warn' : ''}" title="剩余手牌">${p.card_count}</span></div>
+          <div class="pod-text">
+            <div class="pod-name"><span class="nmt">${esc(p.name)}</span>${roleTag(p)}</div>
+            <div class="pod-sub">${beans(p.beans, 12)}${pos ? `<span class="pos">${pos}</span>` : ''}</div>
           </div>
         </div>
-        <div class="opp-act">${turn ? '<div class="thinking"><i></i><i></i><i></i></div>' : body}</div>
+        <div class="pod-play">${turn ? '<div class="thinking"><i></i><i></i><i></i></div>' : play}</div>
       </div>`;
-  }).join('');
+  };
+  const pods = opps.map((p, i) => ({ slot: slots[i], html: podHtml(p, slots[i], i) }));
+  const leftPod = pods.find((x) => x.slot === 'left')?.html || '';
+  const rightPod = pods.find((x) => x.slot === 'right')?.html || '';
+  const topPods = pods.filter((x) => x.slot === 'top').map((x) => x.html).join('');
 
   // 底牌
   const bcount = n === 3 ? 3 : n === 6 ? 6 : 8;
@@ -1140,14 +1149,20 @@ function renderTable() {
     <div class="page game ${room.status}${enterCls('table:' + room.id)}">
       ${roomNav(`<span class="mult-chip">底分 <b>${room.bid || '-'}</b><i></i><b>${room.multiplier}</b> 倍<i class="mc-rate"></i><span class="mc-rate"><b>${fmt(room.bean_rate ?? 100)}</b> 豆/分</span></span>`)}
       ${room.message ? `<div class="notice">${esc(room.message)}</div>` : ''}
-      <div class="opps n${opps.length}">${oppHtml}</div>
-      <div class="felt">
-        <div class="bottom-cards"><span class="lbl">底牌</span><div class="bc-row">${bottom}</div></div>
-        ${resultHtml || `<div class="table-status${myTurn ? ' my-turn' : ''}">${status}</div>`}
+      <div class="board n${k}">
+        <div class="b-top">
+          <div class="bottom-cards"><span class="lbl">底牌</span><div class="bc-row">${bottom}</div></div>
+          ${topPods ? `<div class="top-pods">${topPods}</div>` : ''}
+        </div>
+        <div class="b-left">${leftPod}</div>
+        <div class="b-center">${resultHtml || `<div class="table-status${myTurn ? ' my-turn' : ''}">${status}</div>`}</div>
+        <div class="b-right">${rightPod}</div>
+        <div class="b-mine"><div class="my-act">${myAct}</div></div>
       </div>
       <div class="mine${myTurn && !result ? ' turn' : ''}">
-        <div class="my-act">${myAct}</div>
-        <div class="controls">${controls}<span class="sel-info" id="selInfo"></span></div>
+        <div class="controls">${controls}<span class="sel-info" id="selInfo"></span>
+          <button class="chat-inline" data-chat-open title="聊天">${ICON.chat}<span class="chat-badge${S.chat?.unread ? ' on' : ''}">${S.chat?.unread || ''}</span></button>
+        </div>
         <div class="hand" id="hand"></div>
         <div class="mybar">
           ${bubbleFor(my.user_id)}
