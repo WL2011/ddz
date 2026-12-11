@@ -1067,7 +1067,7 @@ function funnyFx({ kind, name }) {
     const chars = [...formula].map((ch, i) =>
       `<span class="${ch === ' ' ? 'sp' : ''}" style="--i:${i}">${ch === ' ' ? '&nbsp;' : ch}</span>`).join('');
     el.innerHTML = `
-      <div class="fx-rain late">${flyers(['💯', '✏️', '📐', '📏'], 14)}</div>
+      <div class="fx-rain late nums">${flyers(['78'], 18)}</div>
       <div class="fx-board">
         <div class="fx-chalk">${chars}</div>
         <svg class="fx-check" viewBox="0 0 60 50" aria-hidden="true"><path d="M5 27 L22 43 L55 6" /></svg>
