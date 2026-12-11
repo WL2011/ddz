@@ -38,7 +38,7 @@ const isDirk = () => localStorage.getItem('ddz_dirk') === '1';
 const fmt = (n) => Number(n || 0).toLocaleString('zh-CN');
 let beanSeq = 0;
 function bean(size = 16, cls = '') {
-  if (isDirk()) return `<img class="bean dirk ${cls}" src="img/dirk.jpg" width="${size}" height="${size}" alt="欢乐豆" draggable="false">`;
+  if (isDirk()) return `<img class="bean dirk ${cls}" src="img/dirk.jpg?v=2" width="${size}" height="${size}" alt="欢乐豆" draggable="false">`;
   const id = 'bg' + beanSeq++;
   return `<svg class="bean ${cls}" width="${size}" height="${size}" viewBox="0 0 32 32" role="img" aria-label="欢乐豆">
     <defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFDC7E"/><stop offset=".55" stop-color="#F2A93B"/><stop offset="1" stop-color="#D97757"/></linearGradient></defs>
