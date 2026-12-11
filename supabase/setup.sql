@@ -11,14 +11,34 @@ drop table if exists public.rooms cascade;
 create table if not exists public.app_config (
   id int primary key default 1 check (id = 1),
   salt text not null default md5(random()::text || clock_timestamp()::text),
-  access_hash text,
-  admin_hash text
+  access_hash text
 );
+alter table public.app_config drop column if exists admin_hash;
 insert into public.app_config(id) values (1) on conflict (id) do nothing;
 create table if not exists public.allowed_users (
   user_id uuid primary key,
   created_at timestamptz not null default now()
 );
+-- 管理员名单（按 UID，重复运行脚本不会清掉）
+create table if not exists public.admins (
+  user_id uuid primary key,
+  created_at timestamptz not null default now()
+);
+alter table public.admins enable row level security;
+alter table public.allowed_users add column if not exists ip text;
+alter table public.allowed_users add column if not exists last_seen timestamptz;
+-- 封禁（重复运行脚本不会清掉）
+create table if not exists public.bans (
+  id bigserial primary key,
+  user_id uuid,
+  ip text,
+  name text,
+  reason text,
+  until timestamptz,                -- 为空表示永久
+  created_at timestamptz not null default now()
+);
+create index if not exists bans_user_idx on public.bans(user_id);
+create index if not exists bans_ip_idx on public.bans(ip);
 create table if not exists public.auth_failures (
   id bigserial primary key,
   user_id uuid,
@@ -28,16 +48,44 @@ create table if not exists public.auth_failures (
 alter table public.app_config enable row level security;
 alter table public.allowed_users enable row level security;
 alter table public.auth_failures enable row level security;
-revoke all on public.app_config, public.allowed_users, public.auth_failures from anon, authenticated;
+alter table public.bans enable row level security;
+revoke all on public.app_config, public.allowed_users, public.auth_failures, public.bans, public.admins from anon, authenticated;
 
 create or replace function public._hash(k text) returns text
 language sql stable security definer set search_path = public as $$
   select encode(sha256(convert_to((select salt from app_config where id = 1) || coalesce(k, ''), 'UTF8')), 'hex')
 $$;
 
+-- 请求者的 IP（Supabase 会把请求头传进来）
+create or replace function public._req_ip() returns text
+language plpgsql stable as $$
+declare h json;
+begin
+  h := nullif(current_setting('request.headers', true), '')::json;
+  if h is null then return null; end if;
+  return nullif(btrim(coalesce(h->>'cf-connecting-ip', split_part(h->>'x-forwarded-for', ',', 1), h->>'x-real-ip')), '');
+exception when others then
+  return null;
+end $$;
+
+-- 当前用户是否被封禁；被封返回提示文字，没被封返回 null
+create or replace function public._ban_msg() returns text
+language plpgsql stable security definer set search_path = public as $$
+declare b bans; v_ip text := public._req_ip();
+begin
+  select * into b from bans
+  where (bans.user_id = auth.uid() or (v_ip is not null and bans.ip = v_ip))
+    and (until is null or until > now())
+  order by until desc nulls first limit 1;
+  if not found or exists (select 1 from admins where user_id = auth.uid()) then return null; end if;
+  return '你已被封禁' || coalesce('，原因：' || nullif(b.reason, ''), '')
+    || case when b.until is null then '（永久）'
+            else '，解封时间：' || to_char(b.until at time zone 'Asia/Shanghai', 'MM-DD HH24:MI') end;
+end $$;
+
 create or replace function public._allowed() returns boolean
 language sql stable security definer set search_path = public as $$
-  select exists (select 1 from allowed_users where user_id = auth.uid())
+  select exists (select 1 from allowed_users where user_id = auth.uid()) and public._ban_msg() is null
 $$;
 
 -- 欢乐豆钱包（重复运行脚本不会清掉）
@@ -159,11 +207,13 @@ language sql immutable as $$
 $$;
 
 create or replace function public._uid() returns uuid
-language plpgsql stable as $$
-declare u uuid := auth.uid();
+language plpgsql stable security definer set search_path = public as $$
+declare u uuid := auth.uid(); m text;
 begin
   if u is null then raise exception '请先登录'; end if;
-  if not public._allowed() then raise exception '请先输入访问密钥'; end if;
+  m := public._ban_msg();
+  if m is not null then raise exception '%', m; end if;
+  if not exists (select 1 from public.allowed_users where user_id = u) then raise exception '请先输入访问密钥'; end if;
   return u;
 end $$;
 
@@ -601,6 +651,7 @@ language plpgsql security definer set search_path = public as $$
 declare uid uuid := _uid();
 begin
   perform _wallet(uid, case when p_name is null then null else _clean_name(p_name) end);
+  update allowed_users set ip = coalesce(_req_ip(), ip), last_seen = now() where user_id = uid;
   return (select jsonb_build_object('beans', beans,
             'can_claim', last_claim is distinct from (now() at time zone 'Asia/Shanghai')::date)
           from wallets where user_id = uid);
@@ -627,21 +678,46 @@ begin
 end $$;
 
 -- ========== 访问密钥 ==========
--- 只能在 SQL Editor 里调用：select public.set_keys('访问密钥', '管理员密钥');
-create or replace function public.set_keys(p_access text, p_admin text) returns void
+-- 旧版本留下的函数（管理员改成按 UID 认定后不再需要）
+drop function if exists public.set_keys(text, text);
+drop function if exists public._admin_ok(text);
+drop function if exists public.admin_check(text);
+drop function if exists public.admin_overview(text);
+drop function if exists public.admin_room_action(text, uuid, text, uuid);
+drop function if exists public.admin_cleanup(text, int);
+drop function if exists public.admin_revoke_access(text);
+drop function if exists public.admin_set_key(text, text, text, boolean);
+drop function if exists public.admin_users(text, text);
+drop function if exists public.admin_bans(text);
+drop function if exists public.admin_ban(text, uuid, text, int, boolean);
+drop function if exists public.admin_unban(text, bigint, uuid);
+drop function if exists public.admin_sql(text, text);
+
+-- 只能在 SQL Editor 里调用：select public.set_access_key('访问密钥');
+create or replace function public.set_access_key(p_key text) returns void
 language plpgsql security definer set search_path = public as $$
 begin
   insert into app_config(id) values (1) on conflict (id) do nothing;
-  update app_config set
-    access_hash = case when p_access is not null then _hash(p_access) else access_hash end,
-    admin_hash = case when p_admin is not null then _hash(p_admin) else admin_hash end
-  where id = 1;
+  update app_config set access_hash = _hash(p_key) where id = 1;
 end $$;
+
+-- 只能在 SQL Editor 里调用：select public.add_admin('用户 UID');
+create or replace function public.add_admin(p_user uuid) returns void
+language sql security definer set search_path = public as $$
+  insert into admins(user_id) values (p_user) on conflict do nothing
+$$;
 
 create or replace function public._throttled(p_kind text) returns boolean
 language sql stable security definer set search_path = public as $$
   select (select count(*) from auth_failures where kind = p_kind and user_id = auth.uid() and at > now() - interval '10 minutes') >= 5
       or (select count(*) from auth_failures where kind = p_kind and at > now() - interval '10 minutes') >= 30
+$$;
+
+create or replace function public.access_status() returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object(
+    'allowed', exists (select 1 from allowed_users where user_id = auth.uid()),
+    'ban', public._ban_msg())
 $$;
 
 create or replace function public.has_access() returns boolean
@@ -654,11 +730,13 @@ language plpgsql security definer set search_path = public as $$
 declare u uuid := auth.uid(); h text;
 begin
   if u is null then return jsonb_build_object('ok', false, 'msg', '请先登录'); end if;
+  if _ban_msg() is not null then return jsonb_build_object('ok', false, 'banned', true, 'msg', _ban_msg()); end if;
   delete from auth_failures where at < now() - interval '1 day';
   if _throttled('access') then return jsonb_build_object('ok', false, 'msg', '尝试次数过多，请 10 分钟后再试'); end if;
   select access_hash into h from app_config where id = 1;
   if h is not null and h = _hash(p_key) then
-    insert into allowed_users(user_id) values (u) on conflict do nothing;
+    insert into allowed_users(user_id, ip, last_seen) values (u, _req_ip(), now())
+      on conflict (user_id) do update set ip = coalesce(excluded.ip, allowed_users.ip), last_seen = now();
     perform _wallet(u);
     return jsonb_build_object('ok', true);
   end if;
@@ -667,35 +745,28 @@ begin
 end $$;
 
 -- ========== 管理后台 ==========
-create or replace function public._admin_ok(p_key text) returns boolean
-language plpgsql security definer set search_path = public as $$
-begin
-  if _throttled('admin') then return false; end if;
-  if exists (select 1 from app_config where id = 1 and admin_hash is not null and admin_hash = _hash(p_key)) then
-    return true;
-  end if;
-  insert into auth_failures(user_id, kind) values (auth.uid(), 'admin');
-  return false;
-end $$;
+create or replace function public._is_admin() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from admins where user_id = auth.uid())
+$$;
 
-create or replace function public.admin_check(p_key text) returns jsonb
-language plpgsql security definer set search_path = public as $$
-begin
-  if _throttled('admin') then return jsonb_build_object('ok', false, 'msg', '尝试次数过多，请 10 分钟后再试'); end if;
-  if _admin_ok(p_key) then return jsonb_build_object('ok', true); end if;
-  return jsonb_build_object('ok', false, 'msg', '管理员密钥错误');
-end $$;
+create or replace function public.am_admin() returns boolean
+language sql stable security definer set search_path = public as $$
+  select public._is_admin()
+$$;
 
-create or replace function public.admin_overview(p_key text) returns jsonb
+create or replace function public.admin_overview() returns jsonb
 language plpgsql security definer set search_path = public as $$
 begin
-  if not _admin_ok(p_key) then return jsonb_build_object('error', '管理员密钥错误'); end if;
+  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
   return jsonb_build_object(
     'stats', jsonb_build_object(
       'rooms', (select count(*) from rooms),
       'players', (select count(*) from players),
       'playing', (select count(*) from rooms where status in ('bidding', 'playing')),
       'allowed', (select count(*) from allowed_users),
+      'admins', (select count(*) from admins),
+      'banned', (select count(*) from bans where until is null or until > now()),
       'beans', (select coalesce(sum(beans), 0) from wallets),
       'failures', (select count(*) from auth_failures where at > now() - interval '10 minutes')),
     'rooms', coalesce((
@@ -708,10 +779,10 @@ begin
   );
 end $$;
 
-create or replace function public.admin_room_action(p_key text, p_room uuid, p_action text, p_user uuid default null) returns jsonb
+create or replace function public.admin_room_action(p_room uuid, p_action text, p_user uuid default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
 begin
-  if not _admin_ok(p_key) then return jsonb_build_object('error', '管理员密钥错误'); end if;
+  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
   if p_action = 'delete' then
     delete from rooms where id = p_room;
   elsif p_action = 'abort' then
@@ -727,48 +798,137 @@ begin
   return jsonb_build_object('ok', true);
 end $$;
 
-create or replace function public.admin_cleanup(p_key text, p_hours int) returns jsonb
+create or replace function public.admin_cleanup(p_hours int) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare n int;
 begin
-  if not _admin_ok(p_key) then return jsonb_build_object('error', '管理员密钥错误'); end if;
+  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
   delete from rooms where p_hours <= 0 or updated_at < now() - make_interval(hours => p_hours);
   get diagnostics n = row_count;
   return jsonb_build_object('ok', true, 'deleted', n);
 end $$;
 
-create or replace function public.admin_revoke_access(p_key text) returns jsonb
+create or replace function public.admin_revoke_access() returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare n int;
 begin
-  if not _admin_ok(p_key) then return jsonb_build_object('error', '管理员密钥错误'); end if;
-  delete from allowed_users;
+  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  delete from allowed_users where user_id not in (select user_id from admins);
   get diagnostics n = row_count;
   return jsonb_build_object('ok', true, 'revoked', n);
 end $$;
 
-create or replace function public.admin_set_key(p_key text, p_which text, p_new text, p_reset boolean default false) returns jsonb
+create or replace function public.admin_set_access_key(p_new text, p_reset boolean default false) returns jsonb
 language plpgsql security definer set search_path = public as $$
 begin
-  if not _admin_ok(p_key) then return jsonb_build_object('error', '管理员密钥错误'); end if;
+  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
   if p_new is null or length(p_new) < 6 then return jsonb_build_object('error', '新密钥至少 6 位'); end if;
-  if p_which = 'access' then
-    update app_config set access_hash = _hash(p_new) where id = 1;
-    if p_reset then delete from allowed_users; end if;
-  elsif p_which = 'admin' then
-    update app_config set admin_hash = _hash(p_new) where id = 1;
-  else
-    return jsonb_build_object('error', '未知密钥类型');
-  end if;
+  update app_config set access_hash = _hash(p_new) where id = 1;
+  -- 撤销授权时保留管理员自己的设备
+  if p_reset then delete from allowed_users where user_id not in (select user_id from admins); end if;
   return jsonb_build_object('ok', true);
 end $$;
 
+create or replace function public.admin_admins() returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  return jsonb_build_object('admins', coalesce((
+    select jsonb_agg(jsonb_build_object('user_id', a.user_id, 'name', coalesce(w.name, '玩家'), 'created_at', a.created_at,
+                                        'me', a.user_id = auth.uid()) order by a.created_at)
+    from admins a left join wallets w on w.user_id = a.user_id), '[]'::jsonb));
+end $$;
+
+create or replace function public.admin_add_admin(p_user uuid) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  if p_user is null then return jsonb_build_object('error', 'UID 不能为空'); end if;
+  insert into admins(user_id) values (p_user) on conflict do nothing;
+  delete from bans where user_id = p_user;
+  return jsonb_build_object('ok', true);
+end $$;
+
+create or replace function public.admin_remove_admin(p_user uuid) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  if (select count(*) from admins) <= 1 then return jsonb_build_object('error', '至少要保留一个管理员'); end if;
+  delete from admins where user_id = p_user;
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- ========== 封禁管理 ==========
+create or replace function public.admin_users(p_q text default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare q text := nullif(btrim(coalesce(p_q, '')), '');
+begin
+  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  return jsonb_build_object('users', coalesce((
+    select jsonb_agg(u order by u.last_seen desc nulls last) from (
+      select a.user_id, coalesce(w.name, '玩家') as name, a.ip, coalesce(a.last_seen, a.created_at) as last_seen,
+             coalesce(w.beans, 0) as beans,
+             exists (select 1 from admins ad where ad.user_id = a.user_id) as is_admin,
+             (select r.name from players p join rooms r on r.id = p.room_id where p.user_id = a.user_id limit 1) as room,
+             exists (select 1 from bans b where (b.user_id = a.user_id or (a.ip is not null and b.ip = a.ip))
+                     and (b.until is null or b.until > now())) as banned
+      from allowed_users a left join wallets w on w.user_id = a.user_id
+      where q is null or w.name ilike '%' || q || '%' or a.user_id::text ilike q || '%' or a.ip ilike '%' || q || '%'
+      order by coalesce(a.last_seen, a.created_at) desc nulls last
+      limit 200) u), '[]'::jsonb));
+end $$;
+
+create or replace function public.admin_bans() returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  return jsonb_build_object('bans', coalesce((
+    select jsonb_agg(to_jsonb(b) order by b.created_at desc) from bans b
+    where b.until is null or b.until > now()), '[]'::jsonb));
+end $$;
+
+create or replace function public.admin_ban(p_user uuid, p_reason text, p_hours int, p_ip boolean default false) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare v_ip text; v_name text; x uuid;
+begin
+  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  if exists (select 1 from admins where user_id = p_user) then return jsonb_build_object('error', '不能封禁管理员'); end if;
+  select ip into v_ip from allowed_users where user_id = p_user;
+  select name into v_name from wallets where user_id = p_user;
+  insert into bans(user_id, ip, name, reason, until)
+  values (p_user, case when p_ip then v_ip end, coalesce(v_name, '玩家'), left(nullif(btrim(coalesce(p_reason, '')), ''), 100),
+          case when p_hours is null or p_hours <= 0 then null else now() + make_interval(hours => p_hours) end);
+  -- 把被封的人踢出房间（封 IP 时，同 IP 的其他设备也一起）
+  perform _leave_all(p_user);
+  if p_ip and v_ip is not null then
+    for x in select user_id from allowed_users where ip = v_ip and user_id <> p_user loop
+      perform _leave_all(x);
+    end loop;
+  end if;
+  return jsonb_build_object('ok', true, 'ip', case when p_ip then v_ip end);
+end $$;
+
+create or replace function public.admin_unban(p_ban bigint default null, p_user uuid default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare v_ip text; n int;
+begin
+  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  if p_ban is not null then
+    delete from bans where id = p_ban;
+  else
+    select ip into v_ip from allowed_users where user_id = p_user;
+    delete from bans where user_id = p_user or (v_ip is not null and ip = v_ip);
+  end if;
+  get diagnostics n = row_count;
+  return jsonb_build_object('ok', true, 'removed', n);
+end $$;
+
 -- 管理员 SQL 控制台：以数据库所有者身份执行，SELECT 最多返回 500 行
-create or replace function public.admin_sql(p_key text, p_sql text) returns jsonb
+create or replace function public.admin_sql(p_sql text) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare q text; res jsonb; n bigint;
 begin
-  if not _admin_ok(p_key) then return jsonb_build_object('error', '管理员密钥错误'); end if;
+  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
   q := regexp_replace(btrim(coalesce(p_sql, '')), ';\s*$', '');
   if q = '' then return jsonb_build_object('error', 'SQL 为空'); end if;
   begin
@@ -788,8 +948,9 @@ end $$;
 grant execute on all functions in schema public to anon, authenticated;
 revoke execute on function public._deal(uuid), public._abort(uuid, text), public._leave(uuid, uuid),
   public._leave_all(uuid), public._finish(uuid, int), public._touch(uuid),
-  public._hash(text), public.set_keys(text, text), public._wallet(uuid, text), public._admin_ok(text), public._throttled(text)
+  public._hash(text), public.set_access_key(text), public.add_admin(uuid), public._wallet(uuid, text), public._throttled(text), public._req_ip()
   from public, anon, authenticated;
 
--- 最后设置密钥（换成你自己的密钥）：
--- select public.set_keys('访问密钥', '管理员密钥');
+-- 最后设置访问密钥和管理员（换成你自己的）：
+-- select public.set_access_key('访问密钥');
+-- select public.add_admin('你的 UID');

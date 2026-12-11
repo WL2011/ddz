@@ -5,7 +5,7 @@ import * as R from './rules.js';
 const $app = document.getElementById('app');
 const S = {
   sb: null, uid: null, name: localStorage.getItem('ddz_name') || '',
-  access: false, adminKey: sessionStorage.getItem('ddz_admin') || '',
+  access: false, isAdmin: false,
   view: null, rendered: null, roomId: null, st: null, selected: new Set(),
   hints: null, hintIdx: 0, channel: null, poll: null, loadSeq: 0, busy: false, lobbyTimer: null,
   lobby: null, filter: 'all', lobbyAnimated: false,
@@ -32,6 +32,8 @@ const ICON = {
   crown: '<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M3 7l4.5 4L12 4l4.5 7L21 7l-2 12H5z"/></svg>',
   arrow: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>',
   chat: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/></svg>',
+  ban: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="m5.7 5.7 12.6 12.6"/></svg>',
+  shield: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/></svg>',
   lock: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
 };
 
@@ -75,10 +77,13 @@ function toast(msg, err = false) {
   toastTimer = setTimeout(() => (t.className = ''), 2600);
 }
 
+const isBanErr = (msg) => typeof msg === 'string' && msg.includes('已被封禁');
+
 async function rpc(fn, args) {
   const { data, error } = await S.sb.rpc(fn, args);
   if (error) {
-    toast(error.message || '操作失败', true);
+    if (isBanErr(error.message)) showBanned(error.message);
+    else toast(error.message || '操作失败', true);
     throw error;
   }
   return data;
@@ -212,25 +217,51 @@ async function route() {
   cleanup();
   const seq = ++routeSeq;
   const h = location.hash;
-  if (h.startsWith('#/admin')) { showAdmin(); return; }
   if (!S.access) {
-    const { data, error } = await S.sb.rpc('has_access');
+    const { data, error } = await S.sb.rpc('access_status');
     if (seq !== routeSeq) return;
     if (error) {
       fatal('数据库还没有初始化', `${esc(error.message)}<br>请在 Supabase 的 SQL Editor 中运行 setup.sql。`);
       return;
     }
-    if (!data) { showGate(); return; }
+    if (data.ban) { showBanned(data.ban); return; }
+    if (!data.allowed) { showGate(); return; }
     S.access = true;
+    const { data: adm } = await S.sb.rpc('am_admin');
+    S.isAdmin = !!adm;
+    if (seq !== routeSeq) return;
   }
   if (!S.name) {
     $app.innerHTML = '';
     await askName();
     if (seq !== routeSeq) return;
   }
+  if (h.startsWith('#/admin')) { showAdmin(); return; }
   const m = h.match(/^#\/room\/([0-9a-f-]{36})/i);
   if (m) enterRoom(m[1]);
   else showLobby();
+}
+
+function showBanned(msg) {
+  cleanup();
+  S.view = 'banned';
+  S.access = false;
+  S.roomId = null;
+  S.st = null;
+  S.rendered = 'banned';
+  const text = String(msg || '你已被封禁').replace(/^你已被封禁[，,]?/, '');
+  $app.innerHTML = `
+    <div class="gate">
+      <div class="gate-suits" aria-hidden="true">${floatingSuits()}</div>
+      <div class="gate-card banned enter">
+        <div class="ban-mark">${ICON.ban}</div>
+        <h1 class="serif">你已被封禁</h1>
+        <p class="muted">${esc(text) || '如有疑问请联系管理员'}</p>
+        <button class="btn" id="banRetry">${ICON.refresh}重新检查</button>
+        <p class="muted small uid-line">我的 UID：<code>${esc(S.uid)}</code></p>
+      </div>
+    </div>`;
+  document.getElementById('banRetry').onclick = () => { S.access = false; route(); };
 }
 
 // ---------- 访问密钥页 ----------
@@ -295,10 +326,10 @@ function showGate() {
     subtitle: '这是一个私人牌局，请输入访问密钥',
     placeholder: '访问密钥',
     button: '进入',
-    footer: '<a class="gate-foot" href="#/admin">管理员入口</a>',
     onSubmit: async (k) => {
       const { data, error } = await S.sb.rpc('verify_access', { p_key: k });
       if (error) return error.message;
+      if (data?.banned) { setTimeout(() => showBanned(data.msg), 50); return null; }
       if (!data?.ok) return data?.msg || '密钥错误';
       S.access = true;
       setTimeout(route, 260);
@@ -332,6 +363,7 @@ function showLobby() {
     <nav class="nav">
       <div class="brand"><span class="mark">♠</span><span class="serif">斗地主</span></div>
       <div class="nav-right">
+        <span id="adminSlot">${S.isAdmin ? `<a class="btn sm admin-btn" href="#/admin">${ICON.shield}<span>管理员模式</span></a>` : ''}</span>
         <span class="bean-chip" id="navBeans">${bean(18)}<b class="js-beans">${fmt(S.wallet?.beans)}</b></span>
         ${userChip()}
       </div>
@@ -399,7 +431,7 @@ function showLobby() {
       </aside>
       </div>
     </main>
-    <footer class="foot"><a href="#/admin">管理后台</a></footer>
+    <footer class="foot"><button class="uid-chip" id="myUid" title="点击复制">我的 UID：<code>${esc(S.uid)}</code></button></footer>
   </div>`;
   document.getElementById('rename').onclick = changeName;
   document.getElementById('reload').onclick = (e) => {
@@ -411,6 +443,10 @@ function showLobby() {
   };
   document.querySelectorAll('.mode-tile').forEach((b) => { b.onclick = () => createRoom(b.dataset.mode, b); });
   document.getElementById('claim').onclick = claimBeans;
+  document.getElementById('myUid').onclick = async () => {
+    try { await navigator.clipboard.writeText(S.uid); toast('UID 已复制'); } catch { prompt('你的 UID：', S.uid); }
+  };
+  refreshAdmin();
   loadWallet();
   loadRank();
   document.querySelectorAll('#tabs button').forEach((b) => {
@@ -427,8 +463,16 @@ function showLobby() {
   loadLobby();
 }
 
+async function refreshAdmin() {
+  const { data } = await S.sb.rpc('am_admin');
+  S.isAdmin = !!data;
+  const slot = document.getElementById('adminSlot');
+  if (slot) slot.innerHTML = S.isAdmin ? `<a class="btn sm admin-btn" href="#/admin">${ICON.shield}<span>管理员模式</span></a>` : '';
+}
+
 async function loadWallet() {
   const { data, error } = await S.sb.rpc('my_wallet', { p_name: S.name });
+  if (error && isBanErr(error.message)) { showBanned(error.message); return; }
   if (error || !data) return;
   S.wallet = data;
   document.querySelectorAll('.js-beans').forEach((el) => countUp(el, data.beans));
@@ -608,7 +652,7 @@ async function loadRoom() {
   const seq = ++S.loadSeq;
   const { data, error } = await S.sb.rpc('get_state', { p_room: id });
   if (seq !== S.loadSeq || S.roomId !== id || S.view !== 'room') return;
-  if (error) { toast(error.message, true); return; }
+  if (error) { if (isBanErr(error.message)) showBanned(error.message); else toast(error.message, true); return; }
   if (!data.room) { toast('房间已解散'); location.hash = '#/'; return; }
   if (!data.players.some((p) => p.user_id === S.uid)) { toast('你已离开该房间'); location.hash = '#/'; return; }
   const prev = S.st;
@@ -1211,56 +1255,29 @@ function bindHandDrag(box, cards) {
 
 // ---------- 管理后台 ----------
 async function adminRpc(fn, args = {}) {
-  const { data, error } = await S.sb.rpc(fn, { p_key: S.adminKey, ...args });
-  if (error) { toast(error.message, true); return null; }
+  const { data, error } = await S.sb.rpc(fn, args);
+  if (error) {
+    if (isBanErr(error.message)) showBanned(error.message);
+    else toast(error.message, true);
+    return null;
+  }
   if (data && data.error) {
     toast(data.error, true);
-    if (data.error === '管理员密钥错误') adminLogout();
+    if (data.error === '你不是管理员') { S.isAdmin = false; location.hash = '#/'; }
     return null;
   }
   return data;
 }
 
-function adminLogout() {
-  S.adminKey = '';
-  sessionStorage.removeItem('ddz_admin');
-  if (S.view === 'admin') adminLogin();
-}
-
 async function showAdmin() {
   S.view = 'admin';
-  if (!S.adminKey) { adminLogin(); return; }
   $app.innerHTML = '<div class="center-page"><div class="spinner"></div></div>';
-  const { data, error } = await S.sb.rpc('admin_check', { p_key: S.adminKey });
+  const { data, error } = await S.sb.rpc('am_admin');
   if (S.view !== 'admin') return;
-  if (error || !data?.ok) {
-    S.adminKey = '';
-    sessionStorage.removeItem('ddz_admin');
-    if (error) { fatal('数据库还没有初始化', `${esc(error.message)}<br>请在 Supabase 的 SQL Editor 中运行 setup.sql。`); return; }
-    adminLogin();
-    return;
-  }
+  if (error) { fatal('数据库还没有初始化', `${esc(error.message)}<br>请在 Supabase 的 SQL Editor 中运行 setup.sql。`); return; }
+  S.isAdmin = !!data;
+  if (!S.isAdmin) { toast('你不是管理员', true); location.hash = '#/'; return; }
   renderAdminShell();
-}
-
-function adminLogin() {
-  S.rendered = 'admin-login';
-  keyPage({
-    title: '管理后台',
-    subtitle: '请输入管理员密钥',
-    placeholder: '管理员密钥',
-    button: '登录',
-    footer: '<a class="gate-foot" href="#/">返回</a>',
-    onSubmit: async (k) => {
-      const { data, error } = await S.sb.rpc('admin_check', { p_key: k });
-      if (error) return error.message;
-      if (!data?.ok) return data?.msg || '管理员密钥错误';
-      S.adminKey = k;
-      sessionStorage.setItem('ddz_admin', k);
-      setTimeout(renderAdminShell, 260);
-      return null;
-    },
-  });
 }
 
 function renderAdminShell() {
@@ -1268,22 +1285,21 @@ function renderAdminShell() {
   $app.innerHTML = `
   <div class="page admin${enterCls('admin')}">
     <nav class="nav">
-      <div class="brand"><span class="mark">♠</span><span class="serif">管理后台</span></div>
+      <div class="brand"><span class="mark">♠</span><span class="serif">管理员模式</span></div>
       <div class="nav-right">
-        <a class="btn ghost sm" href="#/">返回大厅</a>
-        <button class="btn ghost sm" id="adminOut">退出登录</button>
+        <a class="btn sm" href="#/">${ICON.back}<span>退出管理员模式</span></a>
       </div>
     </nav>
     <div class="admin-wrap">
       <aside class="admin-side" id="adminTabs">
         <button data-tab="overview"><span class="ic">▦</span>概览</button>
+        <button data-tab="bans"><span class="ic">⊘</span>封禁管理</button>
         <button data-tab="sql"><span class="ic">›_</span>SQL 控制台</button>
-        <button data-tab="keys"><span class="ic">⚿</span>密钥设置</button>
+        <button data-tab="settings"><span class="ic">⚙</span>设置</button>
       </aside>
       <main class="admin-main" id="adminMain"></main>
     </div>
   </div>`;
-  document.getElementById('adminOut').onclick = () => { adminLogout(); };
   document.querySelectorAll('#adminTabs button').forEach((b) => {
     b.onclick = () => { S.adminTab = b.dataset.tab; renderAdminTab(); };
   });
@@ -1298,7 +1314,8 @@ function renderAdminTab() {
   void main.offsetWidth;
   main.classList.add('swap');
   if (S.adminTab === 'sql') adminSql(main);
-  else if (S.adminTab === 'keys') adminKeys(main);
+  else if (S.adminTab === 'settings') adminSettings(main);
+  else if (S.adminTab === 'bans') adminBans(main);
   else adminOverview(main);
 }
 
@@ -1322,7 +1339,7 @@ async function adminOverview(main) {
       <button class="icon-btn" id="ovReload" title="刷新">${ICON.refresh}</button>
     </div>
     <div class="stats">
-      ${stat('房间', st.rooms, 0)}${stat('房间内玩家', st.players, 1)}${stat('进行中的对局', st.playing, 2)}${stat('已授权设备', st.allowed, 3)}${stat('欢乐豆总量', fmt(st.beans), 4)}${stat('10 分钟内密钥错误', st.failures, 5)}
+      ${stat('房间', st.rooms, 0)}${stat('房间内玩家', st.players, 1)}${stat('进行中的对局', st.playing, 2)}${stat('已授权设备', st.allowed, 3)}${stat('封禁中', st.banned, 4)}${stat('欢乐豆总量', fmt(st.beans), 5)}${stat('10 分钟内密钥错误', st.failures, 6)}
     </div>
     <div class="admin-card rise" style="--i:2">
       <div class="card-title">快捷操作</div>
@@ -1352,6 +1369,7 @@ async function adminOverview(main) {
               <span class="avatar xs">${initial(p.name)}</span>${esc(p.name)}${p.user_id === r.host ? ' <span class="chip accent">房主</span>' : ''}
               <span class="muted">${p.score} 分</span>
               <button class="ap-kick" data-ra="kick" data-room="${r.id}" data-user="${p.user_id}" title="移出">×</button>
+              <button class="ap-kick ban" data-ban="${p.user_id}" data-name="${esc(p.name)}" title="封禁">${ICON.ban}</button>
             </span>`).join('') || '<span class="muted">没有玩家</span>'}
           </div>
         </div>`;
@@ -1369,12 +1387,15 @@ async function adminOverview(main) {
         const r = await adminRpc('admin_cleanup', { p_hours: 0 });
         if (r) toast(`已解散 ${r.deleted} 个房间`);
       } else if (q === 'revoke') {
-        if (!(await confirmBox('撤销所有授权', '所有设备（包括你自己）下次进入都需要重新输入访问密钥。', '撤销', true))) return;
+        if (!(await confirmBox('撤销所有授权', '除管理员外，所有设备下次进入都需要重新输入访问密钥。', '撤销', true))) return;
         const r = await adminRpc('admin_revoke_access');
-        if (r) { toast(`已撤销 ${r.revoked} 个设备的授权`); S.access = false; }
+        if (r) toast(`已撤销 ${r.revoked} 个设备的授权`);
       }
       adminOverview(main);
     };
+  });
+  main.querySelectorAll('[data-ban]').forEach((b) => {
+    b.onclick = async () => { if (await banDialog({ user_id: b.dataset.ban, name: b.dataset.name })) adminOverview(main); };
   });
   main.querySelectorAll('[data-ra]').forEach((b) => {
     b.onclick = async () => {
@@ -1400,7 +1421,9 @@ const SNIPPETS = [
   ['积分榜', 'select name, sum(score) as total\nfrom players\ngroup by name\norder by total desc;'],
   ['欢乐豆', 'select name, beans, last_claim, updated_at\nfrom wallets\norder by beans desc;'],
   ['发欢乐豆', "update wallets set beans = beans + 1000\nwhere name = '玩家名字';"],
-  ['已授权设备', 'select * from allowed_users\norder by created_at desc;'],
+  ['已授权设备', 'select * from allowed_users\norder by last_seen desc nulls last;'],
+  ['封禁记录', 'select * from bans\norder by created_at desc;'],
+  ['管理员', 'select * from admins;'],
   ['密钥错误记录', 'select kind, count(*), max(at) as last_try\nfrom auth_failures\ngroup by kind;'],
   ['聊天记录', 'select m.created_at, r.name as room, m.name, m.text\nfrom messages m join rooms r on r.id = m.room_id\norder by m.id desc\nlimit 100;'],
   ['清理闲置房间', "delete from rooms\nwhere updated_at < now() - interval '1 hour';"],
@@ -1440,13 +1463,13 @@ function adminSql(main) {
     const btn = document.getElementById('runSql');
     btn.disabled = true;
     const t0 = performance.now();
-    const { data, error } = await S.sb.rpc('admin_sql', { p_key: S.adminKey, p_sql: sql });
+    const { data, error } = await S.sb.rpc('admin_sql', { p_sql: sql });
     btn.disabled = false;
     const ms = Math.round(performance.now() - t0);
     if (error) { out.innerHTML = `<div class="sql-msg err rise">${esc(error.message)}</div>`; return; }
     if (data.error) {
       out.innerHTML = `<div class="sql-msg err rise">${esc(data.error)}</div>`;
-      if (data.error === '管理员密钥错误') adminLogout();
+      if (data.error === '你不是管理员') location.hash = '#/';
       return;
     }
     if (data.message) { out.innerHTML = `<div class="sql-msg ok rise">${esc(data.message)} <span class="muted">· ${ms} ms</span></div>`; return; }
@@ -1474,15 +1497,108 @@ function adminSql(main) {
   };
 }
 
+
+const BAN_TIMES = [[1, '1 小时'], [24, '1 天'], [168, '7 天'], [720, '30 天'], [0, '永久']];
+
+function banDialog(u) {
+  return modal(`
+    <h3 class="serif">封禁「${esc(u.name || '玩家')}」</h3>
+    <p class="muted">被封禁的人会立刻被移出房间，期间无法进入网站。</p>
+    <input id="banReason" maxlength="100" placeholder="封禁原因（可选，对方能看到）" autocomplete="off">
+    <div class="ban-times">${BAN_TIMES.map(([h, t], i) => `<button type="button" class="${i === 1 ? 'on' : ''}" data-h="${h}">${t}</button>`).join('')}</div>
+    <label class="check"><input type="checkbox" id="banIp"><span>同时封禁 IP${u.ip ? `（${esc(u.ip)}）` : ''}：防止换浏览器继续进。注意同一个 Wi-Fi 下的其他人也会被封</span></label>
+    <div class="modal-row">
+      <button class="btn ghost" data-x="no">取消</button>
+      <button class="btn danger" data-x="ok">确认封禁</button>
+    </div>`, (w, done) => {
+    let hours = 24;
+    w.querySelectorAll('[data-h]').forEach((b) => {
+      b.onclick = () => {
+        hours = +b.dataset.h;
+        w.querySelectorAll('[data-h]').forEach((x) => x.classList.toggle('on', x === b));
+      };
+    });
+    w.querySelector('[data-x=no]').onclick = () => done(false);
+    w.querySelector('[data-x=ok]').onclick = async () => {
+      const r = await adminRpc('admin_ban', {
+        p_user: u.user_id, p_reason: w.querySelector('#banReason').value, p_hours: hours, p_ip: w.querySelector('#banIp').checked,
+      });
+      if (r) { toast(`已封禁「${u.name || '玩家'}」`); done(true); }
+    };
+    setTimeout(() => w.querySelector('#banReason').focus(), 50);
+  });
+}
+
+function banUntil(t) {
+  if (!t) return '永久';
+  const d = new Date(t);
+  return `${d.getMonth() + 1}月${d.getDate()}日 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')} 解封`;
+}
+
+async function adminBans(main, q = '') {
+  main.innerHTML = '<div class="center-block"><div class="spinner"></div></div>';
+  const [b, u] = await Promise.all([adminRpc('admin_bans'), adminRpc('admin_users', { p_q: q || null })]);
+  if (!b || !u || S.adminTab !== 'bans') return;
+  main.innerHTML = `
+    <div class="admin-head">
+      <h1 class="serif">封禁管理</h1>
+      <button class="icon-btn" id="banReload" title="刷新">${ICON.refresh}</button>
+    </div>
+    <div class="admin-card rise">
+      <div class="card-title">封禁中 <span class="muted">${b.bans.length}</span></div>
+      ${b.bans.length ? `<div class="ban-list">${b.bans.map((x) => `
+        <div class="ban-row">
+          <span class="avatar xs">${initial(x.name)}</span>
+          <div class="ban-info">
+            <div><b>${esc(x.name || '玩家')}</b>${x.ip ? ` <span class="chip">IP ${esc(x.ip)}</span>` : ''}</div>
+            <div class="muted small">${x.reason ? `原因：${esc(x.reason)} · ` : ''}${banUntil(x.until)} · ${ago(x.created_at)}封禁</div>
+          </div>
+          <button class="btn sm" data-unban="${x.id}">解封</button>
+        </div>`).join('')}</div>` : '<div class="empty small"><p>没有人被封禁</p></div>'}
+    </div>
+    <div class="admin-card rise" style="--i:1">
+      <div class="card-title">所有玩家 <span class="muted">${u.users.length}</span></div>
+      <form class="user-search" id="userSearch"><input id="userQ" placeholder="按名字、UID 或 IP 搜索" value="${esc(q)}" autocomplete="off"><button class="btn" type="submit">搜索</button></form>
+      ${u.users.length ? `<div class="table-wrap"><table class="data users">
+        <thead><tr><th>玩家</th><th>UID</th><th>IP</th><th>欢乐豆</th><th>所在房间</th><th>最近活跃</th><th></th></tr></thead>
+        <tbody>${u.users.map((x) => `
+          <tr class="${x.banned ? 'is-banned' : ''}">
+            <td><span class="avatar xs">${initial(x.name)}</span> ${esc(x.name)}${x.is_admin ? ' <span class="chip accent">管理员</span>' : ''}${x.user_id === S.uid ? ' <span class="chip">我</span>' : ''}${x.banned ? ' <span class="chip warn">封禁中</span>' : ''}</td>
+            <td><code title="${esc(x.user_id)}">${esc(x.user_id.slice(0, 8))}</code></td>
+            <td>${x.ip ? esc(x.ip) : '<span class="null">未知</span>'}</td>
+            <td>${fmt(x.beans)}</td>
+            <td>${x.room ? esc(x.room) : '<span class="null">-</span>'}</td>
+            <td>${x.last_seen ? ago(x.last_seen) : '-'}</td>
+            <td class="act">${x.is_admin ? '' : x.banned
+              ? `<button class="btn sm" data-unuser="${x.user_id}">解封</button>`
+              : `<button class="btn sm danger" data-ban="${x.user_id}" data-name="${esc(x.name)}" data-ip="${esc(x.ip || '')}">封禁</button>`}</td>
+          </tr>`).join('')}</tbody>
+      </table></div>` : '<div class="empty small"><p>没有找到玩家</p></div>'}
+    </div>`;
+  document.getElementById('banReload').onclick = () => adminBans(main, q);
+  document.getElementById('userSearch').onsubmit = (e) => { e.preventDefault(); adminBans(main, document.getElementById('userQ').value.trim()); };
+  main.querySelectorAll('[data-ban]').forEach((btn) => {
+    btn.onclick = async () => {
+      if (await banDialog({ user_id: btn.dataset.ban, name: btn.dataset.name, ip: btn.dataset.ip })) adminBans(main, q);
+    };
+  });
+  main.querySelectorAll('[data-unban]').forEach((btn) => {
+    btn.onclick = async () => { if (await adminRpc('admin_unban', { p_ban: +btn.dataset.unban })) { toast('已解封'); adminBans(main, q); } };
+  });
+  main.querySelectorAll('[data-unuser]').forEach((btn) => {
+    btn.onclick = async () => { if (await adminRpc('admin_unban', { p_user: btn.dataset.unuser })) { toast('已解封'); adminBans(main, q); } };
+  });
+}
+
 function randomKey(len = 48) {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
   const a = crypto.getRandomValues(new Uint32Array(len));
   return Array.from(a, (x) => chars[x % chars.length]).join('');
 }
 
-function adminKeys(main) {
+async function adminSettings(main) {
   main.innerHTML = `
-    <div class="admin-head"><h1 class="serif">密钥设置</h1></div>
+    <div class="admin-head"><h1 class="serif">设置</h1></div>
     <form class="admin-card key-form rise" id="fAccess">
       <div class="card-title">访问密钥</div>
       <p class="muted small">玩家进入网站前需要输入的密钥。服务器只保存它的哈希值。</p>
@@ -1490,42 +1606,59 @@ function adminKeys(main) {
         <input id="kAccess" type="text" placeholder="新的访问密钥（至少 6 位）" autocomplete="off" spellcheck="false">
         <button type="button" class="btn" id="genKey">随机生成</button>
       </div>
-      <label class="check"><input type="checkbox" id="kReset" checked><span>同时撤销所有已授权的设备（需要重新输入新密钥）</span></label>
+      <label class="check"><input type="checkbox" id="kReset" checked><span>同时撤销所有已授权的设备（管理员除外）</span></label>
       <div class="key-actions"><button class="btn primary" type="submit">保存访问密钥</button></div>
     </form>
-    <form class="admin-card key-form rise" style="--i:1" id="fAdmin">
-      <div class="card-title">管理员密钥</div>
-      <p class="muted small">登录这个管理后台用的密钥。</p>
-      <div class="key-row">
-        <input id="kAdmin" type="password" placeholder="新的管理员密钥（至少 6 位）" autocomplete="new-password">
-        <input id="kAdmin2" type="password" placeholder="再输入一次" autocomplete="new-password">
-      </div>
-      <div class="key-actions"><button class="btn primary" type="submit">保存管理员密钥</button></div>
-    </form>`;
+    <div class="admin-card rise" style="--i:1">
+      <div class="card-title">管理员</div>
+      <p class="muted small">管理员按 UID 认定。每个浏览器的 UID 不同，在大厅页面最底下可以看到并复制。</p>
+      <div class="admin-list" id="adminList"><div class="center-block"><div class="spinner"></div></div></div>
+      <form class="key-row" id="fAddAdmin">
+        <input id="newAdmin" placeholder="要添加的管理员 UID" autocomplete="off" spellcheck="false">
+        <button class="btn primary" type="submit">添加管理员</button>
+      </form>
+    </div>`;
   document.getElementById('genKey').onclick = () => { document.getElementById('kAccess').value = randomKey(); };
   document.getElementById('fAccess').onsubmit = async (e) => {
     e.preventDefault();
     const v = document.getElementById('kAccess').value.trim();
     if (v.length < 6) { toast('新密钥至少 6 位', true); return; }
     const reset = document.getElementById('kReset').checked;
-    if (!(await confirmBox('修改访问密钥', reset ? '保存后所有设备都需要输入新密钥才能进入。请先把新密钥复制保存好。' : '保存后新玩家需要输入新密钥。', '保存'))) return;
-    const r = await adminRpc('admin_set_key', { p_which: 'access', p_new: v, p_reset: reset });
-    if (r) { toast('访问密钥已更新'); if (reset) S.access = false; }
+    if (!(await confirmBox('修改访问密钥', reset ? '保存后除管理员外，所有设备都需要输入新密钥才能进入。请先把新密钥复制保存好。' : '保存后新玩家需要输入新密钥。', '保存'))) return;
+    const r = await adminRpc('admin_set_access_key', { p_new: v, p_reset: reset });
+    if (r) toast('访问密钥已更新');
   };
-  document.getElementById('fAdmin').onsubmit = async (e) => {
+  const loadAdmins = async () => {
+    const d = await adminRpc('admin_admins');
+    const box = document.getElementById('adminList');
+    if (!d || !box) return;
+    box.innerHTML = d.admins.map((a) => `
+      <div class="ban-row">
+        <span class="avatar xs">${initial(a.name)}</span>
+        <div class="ban-info">
+          <div><b>${esc(a.name)}</b>${a.me ? ' <span class="chip">我</span>' : ''}</div>
+          <div class="muted small"><code>${esc(a.user_id)}</code></div>
+        </div>
+        ${d.admins.length > 1 ? `<button class="btn sm danger" data-rm="${a.user_id}">移除</button>` : ''}
+      </div>`).join('');
+    box.querySelectorAll('[data-rm]').forEach((b) => {
+      b.onclick = async () => {
+        const self = b.dataset.rm === S.uid;
+        if (!(await confirmBox('移除管理员', self ? '移除自己后，你将无法再进入管理员模式。' : '对方将无法再进入管理员模式。', '移除', true))) return;
+        if (await adminRpc('admin_remove_admin', { p_user: b.dataset.rm })) {
+          toast('已移除');
+          if (self) { S.isAdmin = false; location.hash = '#/'; } else loadAdmins();
+        }
+      };
+    });
+  };
+  document.getElementById('fAddAdmin').onsubmit = async (e) => {
     e.preventDefault();
-    const a = document.getElementById('kAdmin').value;
-    const b = document.getElementById('kAdmin2').value;
-    if (a.length < 6) { toast('新密钥至少 6 位', true); return; }
-    if (a !== b) { toast('两次输入不一致', true); return; }
-    const r = await adminRpc('admin_set_key', { p_which: 'admin', p_new: a });
-    if (r) {
-      S.adminKey = a;
-      sessionStorage.setItem('ddz_admin', a);
-      toast('管理员密钥已更新');
-      e.target.reset();
-    }
+    const v = document.getElementById('newAdmin').value.trim();
+    if (!/^[0-9a-f-]{36}$/i.test(v)) { toast('UID 格式不对，应该像 ac67859e-f3ae-…', true); return; }
+    if (await adminRpc('admin_add_admin', { p_user: v })) { toast('已添加管理员'); e.target.reset(); loadAdmins(); }
   };
+  loadAdmins();
 }
 
 main().catch((e) => {
