@@ -707,11 +707,8 @@ language sql security definer set search_path = public as $$
   insert into admins(user_id) values (p_user) on conflict do nothing
 $$;
 
-create or replace function public._throttled(p_kind text) returns boolean
-language sql stable security definer set search_path = public as $$
-  select (select count(*) from auth_failures where kind = p_kind and user_id = auth.uid() and at > now() - interval '10 minutes') >= 5
-      or (select count(*) from auth_failures where kind = p_kind and at > now() - interval '10 minutes') >= 30
-$$;
+-- 不再限制密钥尝试次数（错误记录仍保存在 auth_failures，用于后台统计）
+drop function if exists public._throttled(text);
 
 create or replace function public.access_status() returns jsonb
 language sql stable security definer set search_path = public as $$
@@ -732,7 +729,6 @@ begin
   if u is null then return jsonb_build_object('ok', false, 'msg', '请先登录'); end if;
   if _ban_msg() is not null then return jsonb_build_object('ok', false, 'banned', true, 'msg', _ban_msg()); end if;
   delete from auth_failures where at < now() - interval '1 day';
-  if _throttled('access') then return jsonb_build_object('ok', false, 'msg', '尝试次数过多，请 10 分钟后再试'); end if;
   select access_hash into h from app_config where id = 1;
   if h is not null and h = _hash(p_key) then
     insert into allowed_users(user_id, ip, last_seen) values (u, _req_ip(), now())
@@ -1083,7 +1079,7 @@ end $$;
 grant execute on all functions in schema public to anon, authenticated;
 revoke execute on function public._deal(uuid), public._abort(uuid, text), public._leave(uuid, uuid),
   public._leave_all(uuid), public._finish(uuid, int), public._touch(uuid),
-  public._hash(text), public.set_access_key(text), public.add_admin(uuid), public._wallet(uuid, text), public._throttled(text), public._req_ip()
+  public._hash(text), public.set_access_key(text), public.add_admin(uuid), public._wallet(uuid, text), public._req_ip()
   from public, anon, authenticated;
 
 -- 最后设置访问密钥和管理员（换成你自己的）：
