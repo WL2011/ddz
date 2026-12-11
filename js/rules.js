@@ -1,0 +1,186 @@
+// 牌：整数 id，0..53 为一副牌，两副牌为 0..107
+// 点数：3..15 对应 3..2，16 小王，17 大王
+export const rank = (c) => {
+  const x = c % 54;
+  if (x === 52) return 16;
+  if (x === 53) return 17;
+  return Math.floor(x / 4) + 3;
+};
+export const suit = (c) => (c % 54) % 4; // 0♠ 1♥ 2♣ 3♦
+export const SUITS = ['♠', '♥', '♣', '♦'];
+export const rankLabel = (r) =>
+  ({ 11: 'J', 12: 'Q', 13: 'K', 14: 'A', 15: '2', 16: '小王', 17: '大王' }[r] || String(r));
+export const isRed = (c) => {
+  const r = rank(c);
+  if (r === 17) return true;
+  if (r === 16) return false;
+  return suit(c) === 1 || suit(c) === 3;
+};
+
+export const TYPE_NAMES = {
+  single: '单张', pair: '对子', triple: '三张', triple1: '三带一', triple2: '三带二',
+  straight: '顺子', pairs: '连对', plane: '飞机', plane1: '飞机带翅膀', plane2: '飞机带翅膀',
+  four2: '四带二', four22: '四带两对', bomb: '炸弹', rocket: '王炸',
+};
+
+export const sortCards = (cards) =>
+  [...cards].sort((a, b) => rank(b) - rank(a) || suit(a) - suit(b) || a - b);
+
+export function counts(cards) {
+  const c = new Array(18).fill(0);
+  for (const x of cards) c[rank(x)]++;
+  return c;
+}
+
+// 返回这组牌所有可能的牌型解释 [{t,r,n,len}]
+export function classify(cards, decks) {
+  const L = cards.length;
+  const c = counts(cards);
+  const out = [];
+  if (!L) return out;
+  const ranks = [];
+  for (let r = 3; r <= 17; r++) if (c[r]) ranks.push(r);
+  const add = (t, r, n = 1) => out.push({ t, r, n, len: L });
+
+  if ((decks === 1 && L === 2 && c[16] === 1 && c[17] === 1) ||
+      (decks === 2 && L === 4 && c[16] === 2 && c[17] === 2)) add('rocket', 17);
+
+  if (ranks.length === 1) {
+    const r = ranks[0];
+    if (L === 1) add('single', r);
+    else if (L === 2) add('pair', r);
+    else if (L === 3) add('triple', r);
+    else if (L >= 4 && r <= 15) add('bomb', r);
+  }
+
+  const seq = (t, w, minN, per) => {
+    if (L % per) return;
+    const n = L / per;
+    if (n < minN) return;
+    for (let r = 14; r - n + 1 >= 3; r--) {
+      let ok = true;
+      for (let i = r - n + 1; i <= r; i++) if (c[i] !== w) { ok = false; break; }
+      if (!ok) continue;
+      if (t === 'plane2') {
+        for (let s = 3; s <= 17; s++) if ((s < r - n + 1 || s > r) && c[s] % 2) ok = false;
+        if (!ok) continue;
+      }
+      add(t, r, n);
+    }
+  };
+  seq('straight', 1, 5, 1);
+  seq('pairs', 2, 3, 2);
+  seq('plane', 3, 2, 3);
+
+  for (const r of ranks) {
+    if (L === 4 && c[r] === 3) add('triple1', r);
+    if (L === 5 && c[r] === 3 && ranks.some((s) => c[s] === 2)) add('triple2', r);
+  }
+  seq('plane1', 3, 2, 4);
+  seq('plane2', 3, 2, 5);
+
+  if (decks === 1) {
+    for (const r of ranks) {
+      if (L === 6 && c[r] === 4) add('four2', r);
+      if (L === 8 && c[r] === 4 && ranks.every((s) => c[s] % 2 === 0)) add('four22', r);
+    }
+  }
+  return out;
+}
+
+export function beats(a, b) {
+  if (!b) return true;
+  if (a.t === 'rocket') return true;
+  if (b.t === 'rocket') return false;
+  if (a.t === 'bomb') {
+    if (b.t !== 'bomb') return true;
+    return a.len > b.len || (a.len === b.len && a.r > b.r);
+  }
+  if (b.t === 'bomb') return false;
+  return a.t === b.t && a.n === b.n && a.len === b.len && a.r > b.r;
+}
+
+// 选出一个合法且能压过 last 的牌型解释；last 为 null 表示自由出牌
+export function choosePlay(cards, last, decks) {
+  const cands = classify(cards, decks);
+  if (!last) return cands[0] || null;
+  return cands.find((x) => beats(x, last)) || null;
+}
+
+// 提示：返回若干组可出的牌
+export function hints(hand, last, decks) {
+  const by = {};
+  for (const x of sortCards(hand).reverse()) (by[rank(x)] ||= []).push(x);
+  const cnt = (r) => (by[r] ? by[r].length : 0);
+  const asc = Object.keys(by).map(Number).sort((a, b) => a - b);
+  const res = [];
+
+  if (!last) {
+    for (const r of asc) res.push(cnt(r) >= 4 && r <= 15 ? by[r].slice() : by[r].slice(0, Math.min(3, cnt(r))));
+    return res.filter((h) => choosePlay(h, null, decks));
+  }
+
+  // 按"不拆牌优先"排序候选点数
+  const pick = (w, minR, exclude = []) =>
+    asc.filter((r) => r > minR && cnt(r) >= w && !exclude.includes(r))
+       .sort((a, b) => (cnt(a) >= 4) - (cnt(b) >= 4) || (cnt(a) > w) - (cnt(b) > w) || a - b);
+  const wings = (need, w, exclude) => {
+    const out = [];
+    for (const r of pick(w, 2, exclude)) {
+      if (r >= 16 && w === 1 && cnt(16) && cnt(17) && decks === 1) continue; // 不拆王炸
+      out.push(...by[r].slice(0, w));
+      if (out.length >= need * w) return out.slice(0, need * w);
+    }
+    return null;
+  };
+
+  const t = last.t;
+  if (t === 'single' || t === 'pair' || t === 'triple') {
+    const w = { single: 1, pair: 2, triple: 3 }[t];
+    for (const r of pick(w, last.r)) res.push(by[r].slice(0, w));
+  } else if (t === 'triple1' || t === 'triple2') {
+    const w = t === 'triple1' ? 1 : 2;
+    for (const r of pick(3, last.r)) {
+      const wg = wings(1, w, [r]);
+      if (wg) res.push([...by[r].slice(0, 3), ...wg]);
+    }
+  } else if (['straight', 'pairs', 'plane', 'plane1', 'plane2'].includes(t)) {
+    const w = t === 'straight' ? 1 : t === 'pairs' ? 2 : 3;
+    const n = last.n;
+    for (let top = last.r + 1; top <= 14; top++) {
+      const body = [];
+      let ok = true;
+      for (let i = top - n + 1; i <= top; i++) {
+        if (cnt(i) < w) { ok = false; break; }
+        body.push(...by[i].slice(0, w));
+      }
+      if (!ok) continue;
+      if (t === 'plane1' || t === 'plane2') {
+        const bodyRanks = [];
+        for (let i = top - n + 1; i <= top; i++) bodyRanks.push(i);
+        const wg = wings(n, t === 'plane1' ? 1 : 2, bodyRanks);
+        if (!wg) continue;
+        body.push(...wg);
+      }
+      res.push(body);
+    }
+  }
+
+  // 炸弹
+  const bombs = [];
+  for (const r of asc) {
+    if (r > 15 || cnt(r) < 4) continue;
+    let size = 4;
+    if (last.t === 'bomb') {
+      size = r > last.r ? last.len : last.len + 1;
+      if (size < 4) size = 4;
+    }
+    if (cnt(r) >= size) bombs.push(by[r].slice(0, size));
+  }
+  bombs.sort((a, b) => a.length - b.length || rank(a[0]) - rank(b[0]));
+  res.push(...bombs);
+  if (decks === 1 && cnt(16) === 1 && cnt(17) === 1) res.push([...by[16], ...by[17]]);
+  if (decks === 2 && cnt(16) === 2 && cnt(17) === 2) res.push([...by[16], ...by[17]]);
+
+  return res.filter((h) => choosePlay(h, last, decks));
+}
