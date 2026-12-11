@@ -11,6 +11,7 @@ const S = {
   lobby: null, filter: 'all', lobbyAnimated: false,
   prevActs: {}, dealRound: null, dealAnim: false, bottomRound: null, resultRound: null,
   adminTab: 'overview', wallet: null,
+  chat: null, bubbles: {},
 };
 
 // ---------- 工具 ----------
@@ -30,6 +31,7 @@ const ICON = {
   link: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>',
   crown: '<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M3 7l4.5 4L12 4l4.5 7L21 7l-2 12H5z"/></svg>',
   arrow: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>',
+  chat: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/></svg>',
   lock: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
 };
 
@@ -198,6 +200,7 @@ async function main() {
 }
 
 function cleanup() {
+  unmountChat();
   if (S.channel) S.sb.removeChannel(S.channel);
   S.channel = null;
   clearInterval(S.poll);
@@ -587,11 +590,15 @@ async function enterRoom(id) {
     return;
   }
   if (S.roomId !== id) return;
+  mountChat();
   S.channel = S.sb
     .channel('room-' + id)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'rooms', filter: `id=eq.${id}` }, () => loadRoom())
-    .subscribe((status) => { if (status === 'SUBSCRIBED') loadRoom(); });
-  S.poll = setInterval(loadRoom, 8000);
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `room_id=eq.${id}` },
+      (payload) => (payload && payload.new ? addMsgs([payload.new], true) : syncChat()))
+    .subscribe((status) => { if (status === 'SUBSCRIBED') { loadRoom(); syncChat(); } });
+  S.poll = setInterval(() => { loadRoom(); syncChat(); }, 8000);
+  loadChat();
   await loadRoom();
 }
 
@@ -639,6 +646,7 @@ async function act(fn, args) {
 }
 
 function renderRoom() {
+  document.getElementById('chat')?.classList.toggle('in-game', S.st.room.status !== 'waiting');
   if (S.st.room.status === 'waiting') renderWaiting();
   else renderTable();
 }
@@ -722,6 +730,7 @@ function renderWaiting() {
     const mine = p.user_id === S.uid;
     seats.push(`
       <div class="seat${mine ? ' mine' : ''}" style="--i:${s}">
+        ${bubbleFor(p.user_id)}
         ${host ? `<span class="crown" title="房主">${ICON.crown}</span>` : ''}
         <div class="avatar lg">${initial(p.name)}</div>
         <div class="seat-name">${esc(p.name)}</div>
@@ -768,6 +777,140 @@ function renderWaiting() {
       if (await confirmBox('移出玩家', `确定把「${p?.name || ''}」移出房间吗？`, '移出', true)) act('kick_player', { p_user: b.dataset.kick });
     };
   });
+}
+
+// ---------- 聊天 ----------
+const QUICK = ['快点呀～', '这把稳了', '好牌！', '手滑了…', '让我想想', '再来一局！', '哈哈哈哈', '厉害厉害'];
+const hhmm = (t) => { const d = new Date(t); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+
+function mountChat() {
+  unmountChat();
+  S.chat = { msgs: [], ids: new Set(), lastId: 0, unread: 0, open: false };
+  S.bubbles = {};
+  const el = document.createElement('div');
+  el.id = 'chat';
+  el.className = 'chat';
+  el.innerHTML = `
+    <button class="chat-fab" id="chatFab" title="聊天">${ICON.chat}<span class="chat-badge" id="chatBadge"></span></button>
+    <div class="chat-panel" id="chatPanel">
+      <div class="chat-head"><b class="serif">房间聊天</b><button class="icon-btn" id="chatClose" title="收起">✕</button></div>
+      <div class="chat-list" id="chatList"><div class="chat-empty">还没有消息，打个招呼吧 👋</div></div>
+      <div class="chat-quick">${QUICK.map((q) => `<button type="button" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>
+      <form class="chat-form" id="chatForm" autocomplete="off">
+        <input id="chatInput" maxlength="100" placeholder="说点什么…" enterkeyhint="send">
+        <button class="btn primary sm" type="submit">发送</button>
+      </form>
+    </div>`;
+  document.body.appendChild(el);
+  document.getElementById('chatFab').onclick = () => toggleChat();
+  document.getElementById('chatClose').onclick = () => toggleChat(false);
+  el.querySelectorAll('[data-q]').forEach((b) => { b.onclick = () => sendChat(b.dataset.q); });
+  document.getElementById('chatForm').onsubmit = (e) => {
+    e.preventDefault();
+    const input = document.getElementById('chatInput');
+    const v = input.value;
+    if (!v.trim()) return;
+    input.value = '';
+    sendChat(v);
+  };
+}
+
+function unmountChat() {
+  document.getElementById('chat')?.remove();
+  S.chat = null;
+}
+
+function toggleChat(open) {
+  if (!S.chat) return;
+  S.chat.open = open === undefined ? !S.chat.open : open;
+  document.getElementById('chat').classList.toggle('open', S.chat.open);
+  if (S.chat.open) {
+    S.chat.unread = 0;
+    updateBadge();
+    scrollChat(true);
+    if (window.matchMedia('(hover: hover)').matches) setTimeout(() => document.getElementById('chatInput')?.focus(), 150);
+  }
+}
+
+function updateBadge() {
+  const b = document.getElementById('chatBadge');
+  if (!b || !S.chat) return;
+  const n = S.chat.unread;
+  b.textContent = n > 99 ? '99+' : n;
+  b.classList.toggle('on', n > 0);
+  if (n > 0) { b.classList.remove('bump'); void b.offsetWidth; b.classList.add('bump'); }
+}
+
+function scrollChat(force) {
+  const list = document.getElementById('chatList');
+  if (!list) return;
+  const near = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
+  if (force || near) list.scrollTop = list.scrollHeight;
+}
+
+async function loadChat() {
+  const id = S.roomId;
+  const { data } = await S.sb.from('messages').select('*').eq('room_id', id).order('id', { ascending: false }).limit(50);
+  if (data && S.roomId === id) addMsgs(data, false);
+}
+
+async function syncChat() {
+  if (!S.chat || !S.roomId) return;
+  const id = S.roomId;
+  const { data } = await S.sb.from('messages').select('*').eq('room_id', id).gt('id', S.chat.lastId).order('id', { ascending: true }).limit(50);
+  if (data && data.length && S.roomId === id) addMsgs(data, true);
+}
+
+function msgHtml(m) {
+  const mine = m.user_id === S.uid;
+  return `
+    <div class="msg${mine ? ' me' : ''}">
+      <span class="avatar xs">${initial(m.name)}</span>
+      <div class="msg-body">
+        <div class="msg-meta">${mine ? '' : `<b>${esc(m.name)}</b>`}<time>${hhmm(m.created_at)}</time></div>
+        <div class="msg-text">${esc(m.text)}</div>
+      </div>
+    </div>`;
+}
+
+function addMsgs(list, live) {
+  if (!S.chat) return;
+  const fresh = list.filter((m) => m && !S.chat.ids.has(m.id)).sort((a, b) => a.id - b.id);
+  if (!fresh.length) return;
+  const box = document.getElementById('chatList');
+  box?.querySelector('.chat-empty')?.remove();
+  for (const m of fresh) {
+    S.chat.ids.add(m.id);
+    S.chat.lastId = Math.max(S.chat.lastId, m.id);
+    S.chat.msgs.push(m);
+    if (box) box.insertAdjacentHTML('beforeend', msgHtml(m));
+  }
+  scrollChat(!live || fresh.some((m) => m.user_id === S.uid));
+  if (!live) return;
+  const now = Date.now();
+  for (const m of fresh) {
+    if (now - new Date(m.created_at).getTime() > 30000) continue;
+    S.bubbles[m.user_id] = { text: m.text, until: now + 4500, id: m.id };
+    if (m.user_id !== S.uid && !S.chat.open) S.chat.unread++;
+  }
+  updateBadge();
+  if (S.st && S.view === 'room') renderRoom();
+  setTimeout(() => { if (S.st && S.view === 'room') renderRoom(); }, 4600);
+}
+
+async function sendChat(text) {
+  const t = String(text || '').trim().slice(0, 100);
+  if (!t || !S.roomId) return;
+  try {
+    const m = await rpc('send_message', { p_room: S.roomId, p_text: t });
+    if (m) addMsgs([m], true);
+  } catch { /* 已提示 */ }
+}
+
+function bubbleFor(uid) {
+  const b = S.bubbles[uid];
+  if (!b || b.until < Date.now()) return '';
+  return `<div class="bubble" data-b="${b.id}">${esc(b.text)}</div>`;
 }
 
 // ---------- 牌面 ----------
@@ -853,6 +996,7 @@ function renderTable() {
     const warn = p.card_count > 0 && p.card_count <= 2 && room.status === 'playing';
     return `
       <div class="opp${turn ? ' turn' : ''}">
+        ${bubbleFor(p.user_id)}
         <div class="opp-head">
           <div class="avatar sm">${initial(p.name)}</div>
           <div class="opp-info">
@@ -935,6 +1079,7 @@ function renderTable() {
         <div class="controls">${controls}<span class="sel-info" id="selInfo"></span></div>
         <div class="hand" id="hand"></div>
         <div class="mybar">
+          ${bubbleFor(my.user_id)}
           <span class="avatar xs js-myinitial">${initial(my.name)}</span>
           <b class="js-myname">${esc(my.name)}</b>${roleTag(my)}
           <span class="mb-sep"></span><span>${my.card_count} 张</span>
@@ -1257,6 +1402,7 @@ const SNIPPETS = [
   ['发欢乐豆', "update wallets set beans = beans + 1000\nwhere name = '玩家名字';"],
   ['已授权设备', 'select * from allowed_users\norder by created_at desc;'],
   ['密钥错误记录', 'select kind, count(*), max(at) as last_try\nfrom auth_failures\ngroup by kind;'],
+  ['聊天记录', 'select m.created_at, r.name as room, m.name, m.text\nfrom messages m join rooms r on r.id = m.room_id\norder by m.id desc\nlimit 100;'],
   ['清理闲置房间', "delete from rooms\nwhere updated_at < now() - interval '1 hour';"],
 ];
 

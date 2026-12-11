@@ -1,6 +1,7 @@
 -- 斗地主 Supabase 初始化脚本
 -- 在 Supabase 控制台 SQL Editor 中整段运行即可（可重复运行，会清空旧的房间数据）
 
+drop table if exists public.messages cascade;
 drop table if exists public.room_secrets cascade;
 drop table if exists public.hands cascade;
 drop table if exists public.players cascade;
@@ -105,6 +106,16 @@ create table public.hands (
   foreign key (room_id, user_id) references public.players(room_id, user_id) on delete cascade
 );
 
+create table public.messages (
+  id bigserial primary key,
+  room_id uuid not null references public.rooms(id) on delete cascade,
+  user_id uuid not null,
+  name text not null,
+  text text not null,
+  created_at timestamptz not null default now()
+);
+create index messages_room_idx on public.messages(room_id, id);
+
 create table public.room_secrets (
   room_id uuid primary key references public.rooms(id) on delete cascade,
   bottom int[]
@@ -119,9 +130,12 @@ alter table public.room_secrets enable row level security;
 create policy rooms_read on public.rooms for select using (public._allowed());
 create policy players_read on public.players for select using (public._allowed());
 create policy hands_read_own on public.hands for select using (user_id = auth.uid());
+alter table public.messages enable row level security;
+create policy messages_read on public.messages for select using (public._allowed());
 
 grant usage on schema public to anon, authenticated;
-grant select on public.rooms, public.players, public.hands to anon, authenticated;
+grant select on public.rooms, public.players, public.hands, public.messages to anon, authenticated;
+revoke insert, update, delete on public.messages from anon, authenticated;
 revoke insert, update, delete on public.rooms, public.players, public.hands, public.room_secrets from anon, authenticated;
 revoke select on public.room_secrets from anon, authenticated;
 
@@ -131,6 +145,10 @@ begin
   if not exists (select 1 from pg_publication_tables
                  where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'rooms') then
     alter publication supabase_realtime add table public.rooms;
+  end if;
+  if not exists (select 1 from pg_publication_tables
+                 where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'messages') then
+    alter publication supabase_realtime add table public.messages;
   end if;
 end $$;
 
@@ -556,6 +574,25 @@ begin
   );
 end $$;
 
+
+-- ========== 聊天 ==========
+create or replace function public.send_message(p_room uuid, p_text text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := _uid(); nm text; t text := btrim(coalesce(p_text, '')); m messages;
+begin
+  select name into nm from players where room_id = p_room and user_id = uid;
+  if nm is null then raise exception '你不在这个房间'; end if;
+  if t = '' then raise exception '消息不能为空'; end if;
+  if length(t) > 100 then raise exception '消息最多 100 个字'; end if;
+  if (select count(*) from messages where user_id = uid and created_at > now() - interval '10 seconds') >= 5 then
+    raise exception '发太快了，歇一会儿';
+  end if;
+  insert into messages(room_id, user_id, name, text) values (p_room, uid, nm, t) returning * into m;
+  -- 每个房间只保留最近 200 条
+  delete from messages where room_id = p_room
+    and id < (select id from messages where room_id = p_room order by id desc offset 199 limit 1);
+  return to_jsonb(m);
+end $$;
 
 -- ========== 欢乐豆 ==========
 drop function if exists public.my_wallet();
