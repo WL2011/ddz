@@ -618,7 +618,8 @@ declare uid uuid := _uid();
 begin
   return jsonb_build_object(
     'room', (select to_jsonb(r) from rooms r where r.id = p_room),
-    'players', coalesce((select jsonb_agg(to_jsonb(p) || jsonb_build_object('beans', coalesce(w.beans, 1000)) order by p.seat)
+    'players', coalesce((select jsonb_agg(to_jsonb(p) || jsonb_build_object('beans', coalesce(w.beans, 1000),
+                           'is_admin', exists (select 1 from admins ad where ad.user_id = p.user_id)) order by p.seat)
                          from players p left join wallets w on w.user_id = p.user_id where p.room_id = p_room), '[]'::jsonb),
     'hand', (select to_jsonb(h.cards) from hands h where h.room_id = p_room and h.user_id = uid)
   );
@@ -673,7 +674,8 @@ create or replace function public.bean_rank() returns jsonb
 language plpgsql security definer set search_path = public stable as $$
 begin
   perform _uid();
-  return coalesce((select jsonb_agg(jsonb_build_object('name', coalesce(name, '玩家'), 'beans', beans, 'me', user_id = auth.uid()) order by beans desc)
+  return coalesce((select jsonb_agg(jsonb_build_object('name', coalesce(name, '玩家'), 'beans', beans, 'me', user_id = auth.uid(),
+                                       'admin', exists (select 1 from admins ad where ad.user_id = w.user_id)) order by beans desc)
     from (select * from wallets order by beans desc limit 10) w), '[]'::jsonb);
 end $$;
 

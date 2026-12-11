@@ -56,6 +56,12 @@ function bean(size = 16, cls = '') {
 const beans = (n, size = 14) => `<span class="beans">${bean(size)}<span>${fmt(n)}</span></span>`;
 const beanDelta = (d, size = 14) => `<span class="beans ${d >= 0 ? 'plus' : 'minus'}">${d >= 0 ? '+' : ''}${fmt(d)}${bean(size)}</span>`;
 
+// 管理员：名字流光 + 头像光环 + 「管理员」标签
+const adminTag = (compact = false) => `<span class="admin-tag${compact ? ' compact' : ''}" title="管理员">${ICON.shield}${compact ? '' : '<b>管理员</b>'}</span>`;
+const nameHtml = (name, isAdmin, cls = '') => `<span class="${cls}${isAdmin ? ' admin-name' : ''}">${esc(name)}</span>`;
+const adminIds = new Set();
+const isAdminUid = (uid) => adminIds.has(uid);
+
 function countUp(el, to) {
   const from = Number(el.dataset.v || 0);
   el.dataset.v = to;
@@ -517,8 +523,8 @@ async function loadRank() {
   box.innerHTML = data.map((r, i) => `
     <div class="rank-row rise${r.me ? ' me' : ''}" style="--i:${i}">
       <span class="rank-no n${i + 1}">${i + 1}</span>
-      <span class="avatar xs">${initial(r.name)}</span>
-      <span class="rank-name">${esc(r.name)}${r.me ? ' <span class="chip">我</span>' : ''}</span>
+      <span class="avatar xs${r.admin ? ' is-admin' : ''}">${initial(r.name)}</span>
+      <span class="rank-name">${nameHtml(r.name, r.admin)}${r.admin ? adminTag(true) : ''}${r.me ? ' <span class="chip">我</span>' : ''}</span>
       ${beans(r.beans)}
     </div>`).join('');
 }
@@ -687,6 +693,9 @@ async function loadRoom() {
   const prev = S.st;
   if (prev && prev.room.ver === data.room.ver && JSON.stringify(prev.hand) === JSON.stringify(data.hand)) return;
   S.st = data;
+  const before = [...adminIds].sort().join();
+  for (const pl of data.players) { if (pl.is_admin) adminIds.add(pl.user_id); else adminIds.delete(pl.user_id); }
+  if (before !== [...adminIds].sort().join()) rerenderChat();
   const hand = new Set(data.hand || []);
   for (const c of [...S.selected]) if (!hand.has(c)) S.selected.delete(c);
   if (!prev || prev.room.ver !== data.room.ver) { S.hints = null; S.hintIdx = 0; }
@@ -805,8 +814,9 @@ function renderWaiting() {
       <div class="seat${mine ? ' mine' : ''}" style="--i:${s}">
         ${bubbleFor(p.user_id)}
         ${host ? `<span class="crown" title="房主">${ICON.crown}</span>` : ''}
-        <div class="avatar lg">${initial(p.name)}</div>
-        <div class="seat-name">${esc(p.name)}</div>
+        <div class="avatar lg${p.is_admin ? ' is-admin' : ''}">${initial(p.name)}</div>
+        <div class="seat-name">${nameHtml(p.name, p.is_admin)}</div>
+        ${p.is_admin ? adminTag() : ''}
         <div class="seat-tags">${host ? '<span class="chip accent">房主</span>' : ''}${mine ? '<span class="chip">我</span>' : ''}${p.score ? `<span class="chip">${p.score} 分</span>` : ''}</div>
         <div class="seat-beans">${beans(p.beans)}</div>
         ${isHost() && !mine ? `<button class="seat-kick" data-kick="${p.user_id}" title="移出房间">×</button>` : ''}
@@ -939,9 +949,9 @@ function msgHtml(m) {
   const mine = m.user_id === S.uid;
   return `
     <div class="msg${mine ? ' me' : ''}">
-      <span class="avatar xs">${initial(m.name)}</span>
+      <span class="avatar xs${isAdminUid(m.user_id) ? ' is-admin' : ''}">${initial(m.name)}</span>
       <div class="msg-body">
-        <div class="msg-meta">${mine ? '' : `<b>${esc(m.name)}</b>`}<time>${hhmm(m.created_at)}</time></div>
+        <div class="msg-meta">${mine ? '' : `<b>${nameHtml(m.name, isAdminUid(m.user_id))}</b>${isAdminUid(m.user_id) ? adminTag(true) : ''}`}<time>${hhmm(m.created_at)}</time></div>
         <div class="msg-text">${esc(m.text)}</div>
       </div>
     </div>`;
@@ -979,6 +989,13 @@ async function sendChat(text) {
     const m = await rpc('send_message', { p_room: S.roomId, p_text: t });
     if (m) addMsgs([m], true);
   } catch { /* 已提示 */ }
+}
+
+function rerenderChat() {
+  const box = document.getElementById('chatList');
+  if (!box || !S.chat || !S.chat.msgs.length) return;
+  box.innerHTML = S.chat.msgs.map(msgHtml).join('');
+  scrollChat(true);
 }
 
 function bubbleFor(uid) {
@@ -1074,9 +1091,9 @@ function renderTable() {
       <div class="pod pod-${slot}${turn ? ' turn' : ''}">
         <div class="pod-info">
           ${bubbleFor(p.user_id)}
-          <div class="pod-avatar"><div class="avatar">${initial(p.name)}</div><span class="pod-cnt${warn ? ' warn' : ''}" title="剩余手牌">${p.card_count}</span></div>
+          <div class="pod-avatar"><div class="avatar${p.is_admin ? ' is-admin' : ''}">${initial(p.name)}</div><span class="pod-cnt${warn ? ' warn' : ''}" title="剩余手牌">${p.card_count}</span></div>
           <div class="pod-text">
-            <div class="pod-name"><span class="nmt">${esc(p.name)}</span>${roleTag(p)}</div>
+            <div class="pod-name">${nameHtml(p.name, p.is_admin, 'nmt')}${p.is_admin ? adminTag(true) : ''}${roleTag(p)}</div>
             <div class="pod-sub">${beans(p.beans, 12)}${pos ? `<span class="pos">${pos}</span>` : ''}</div>
           </div>
         </div>
@@ -1166,8 +1183,8 @@ function renderTable() {
         <div class="hand" id="hand"></div>
         <div class="mybar">
           ${bubbleFor(my.user_id)}
-          <span class="avatar xs js-myinitial">${initial(my.name)}</span>
-          <b class="js-myname">${esc(my.name)}</b>${roleTag(my)}
+          <span class="avatar xs js-myinitial${my.is_admin ? ' is-admin' : ''}">${initial(my.name)}</span>
+          <b class="js-myname${my.is_admin ? ' admin-name' : ''}">${esc(my.name)}</b>${my.is_admin ? adminTag(true) : ''}${roleTag(my)}
           <span class="mb-sep"></span><span>${my.card_count} 张</span>
           <span class="mb-sep"></span>${beans(my.beans)}
           <span class="mb-sep"></span><span>${my.score} 分</span>

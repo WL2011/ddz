@@ -16,6 +16,10 @@
   --accent-ink: #9A4A2E;
   --accent-rgb: 217, 119, 87;
   --on-accent: #fff;
+  --avatar-bg: linear-gradient(140deg, #F3D3C3, #E9A98D);
+  --admin-1: #D97757;
+  --admin-2: #E8B04B;
+  --admin-glow: 217, 119, 87;
   --felt: radial-gradient(ellipse at 50% 40%, #FFFFFF 0%, #F4F0E6 100%);
   --felt-border: var(--border);
   --felt-shadow: inset 0 0 0 1px rgba(255, 255, 255, .8), 0 1px 2px rgba(20, 20, 19, .04), 0 12px 32px rgba(20, 20, 19, .05);
@@ -146,7 +150,7 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .avatar {
   width: 36px; height: 36px; border-radius: 50%; flex-shrink: 0;
   display: inline-flex; align-items: center; justify-content: center;
-  background: linear-gradient(140deg, #F3D3C3, #E9A98D); color: #7A3A20; font-weight: 600; font-size: 15px;
+  background: var(--avatar-bg); color: #7A3A20; font-weight: 600; font-size: 15px;
   box-shadow: inset 0 0 0 1px rgba(20, 20, 19, .05);
 }
 .avatar.xs { width: 24px; height: 24px; font-size: 11px; }
@@ -807,6 +811,34 @@ details.adv[open] summary { margin-bottom: 12px; color: var(--text); }
 .theme-btn.icon-only span { display: none; }
 .theme-btn.icon-only { width: 32px; padding: 0; }
 .gate-corner { position: absolute; top: 14px; right: 14px; z-index: 2; }
+
+/* ========== 管理员特效 ========== */
+@property --ring { syntax: '<angle>'; initial-value: 0deg; inherits: false; }
+@keyframes ringSpin { to { --ring: 360deg; } }
+@keyframes shimmerText { from { background-position: 0% 50%; } to { background-position: 200% 50%; } }
+.admin-name {
+  background: linear-gradient(90deg, var(--admin-1), var(--admin-2), var(--admin-1), var(--admin-2));
+  background-size: 200% 100%; -webkit-background-clip: text; background-clip: text;
+  color: transparent !important; -webkit-text-fill-color: transparent; font-weight: 700;
+  animation: shimmerText 3s linear infinite;
+}
+.avatar.is-admin {
+  border: 2px solid transparent;
+  background: var(--avatar-bg) padding-box, conic-gradient(from var(--ring), var(--admin-1), var(--admin-2), var(--admin-1)) border-box;
+  box-shadow: 0 0 12px rgba(var(--admin-glow), .45);
+  animation: ringSpin 3s linear infinite;
+}
+.pod.turn .avatar.is-admin { animation: pulse 1.6s infinite, ringSpin 3s linear infinite; }
+.admin-tag {
+  display: inline-flex; align-items: center; gap: 3px; height: 18px; padding: 0 7px 0 5px; border-radius: 99px; flex-shrink: 0;
+  font-size: 11px; line-height: 1; color: #fff; vertical-align: middle; margin-left: 4px;
+  background: linear-gradient(90deg, var(--admin-1), var(--admin-2)); box-shadow: 0 0 10px rgba(var(--admin-glow), .35);
+}
+.admin-tag b { font-weight: 600; }
+.admin-tag svg { width: 11px; height: 11px; }
+.admin-tag.compact { width: 18px; padding: 0; justify-content: center; }
+.seat .admin-tag { margin: -2px 0 0; }
+.pod-right .pod-name .admin-tag { margin: 0 4px 0 0; }
 
 /* ========== 响应式 ========== */
 @media (max-width: 900px) {
