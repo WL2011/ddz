@@ -841,6 +841,56 @@ details.adv[open] summary { margin-bottom: 12px; color: var(--text); }
 .seat-tags .admin-tag svg { width: 12px; height: 12px; }
 .pod-right .pod-name .admin-tag { margin: 0 4px 0 0; }
 
+/* ========== 67 / 78 搞笑特效 ========== */
+@keyframes fxIn { 0% { opacity: 0; } 8% { opacity: 1; } 85% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes fxZoom { 0% { transform: scale(.2) rotate(-12deg); } 55% { transform: scale(1.18) rotate(4deg); } 75% { transform: scale(.94) rotate(-2deg); } 100% { transform: scale(1) rotate(0); } }
+@keyframes fxBobA { 0%, 100% { transform: translateY(18px) rotate(6deg); } 50% { transform: translateY(-26px) rotate(-8deg); } }
+@keyframes fxBobB { 0%, 100% { transform: translateY(-26px) rotate(-8deg); } 50% { transform: translateY(18px) rotate(6deg); } }
+@keyframes fxUp { 0% { transform: translateY(0); } 40% { transform: translateY(-70px) rotate(-14deg) scale(1.1); } 60% { transform: translateY(-60px) rotate(10deg); } 100% { transform: translateY(-90px) rotate(-20deg); } }
+@keyframes fxDown { 0% { transform: translateY(0); } 40% { transform: translateY(70px) rotate(14deg) scale(1.1); } 60% { transform: translateY(60px) rotate(-10deg); } 100% { transform: translateY(90px) rotate(20deg); } }
+@keyframes fxWobble { 0%, 100% { transform: rotate(-3deg); } 50% { transform: rotate(3deg); } }
+@keyframes fxRain { 0% { transform: translateY(-15vh) rotate(0) scale(var(--s)); opacity: 0; } 10% { opacity: 1; } 100% { transform: translateY(110vh) rotate(var(--r)) scale(var(--s)); opacity: 1; } }
+@keyframes fxShake { 0%, 100% { transform: none; } 15% { transform: translate(-8px, 4px) rotate(-1deg); } 30% { transform: translate(7px, -5px) rotate(1deg); } 45% { transform: translate(-6px, -3px); } 60% { transform: translate(5px, 4px); } 75% { transform: translate(-3px, 2px); } }
+
+.fx {
+  position: fixed; inset: 0; z-index: 180; pointer-events: none; overflow: hidden;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  background: radial-gradient(circle at 50% 48%, rgba(0, 0, 0, .3), rgba(0, 0, 0, .08) 70%);
+  backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);
+  animation: fxIn 2.6s ease forwards;
+}
+.fx-rain i { position: absolute; top: 0; left: var(--x); font-size: 34px; font-style: normal; animation: fxRain 2.2s cubic-bezier(.3, .5, .5, 1) var(--d) both; }
+.fx-stage { display: flex; align-items: center; gap: clamp(8px, 3vw, 28px); animation: fxZoom .6s var(--spring) both; }
+.fx-big {
+  display: flex; gap: .06em; font: 900 clamp(110px, 26vw, 230px)/1 var(--sans);
+  filter: drop-shadow(0 8px 0 rgba(0, 0, 0, .25)) drop-shadow(0 0 30px rgba(255, 255, 255, .35));
+}
+.fx-big span {
+  display: inline-block;
+  background: linear-gradient(180deg, #FFE27A 0%, #FF9F43 45%, #FF4D6D 100%);
+  -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent;
+  -webkit-text-stroke: 3px #fff;
+}
+.fx-67 .d6 { animation: fxBobA .55s ease-in-out .5s infinite; }
+.fx-67 .d7 { animation: fxBobB .55s ease-in-out .5s infinite; }
+.fx-hand { font-size: clamp(54px, 12vw, 110px); display: inline-block; }
+.fx-hand.left { animation: fxBobA .55s ease-in-out .5s infinite; }
+.fx-hand.right { animation: fxBobB .55s ease-in-out .5s infinite; transform: scaleX(-1); }
+.fx-big.cn { font-size: clamp(70px, 17vw, 160px); gap: .04em; }
+.fx-78 .c7 { animation: fxUp 1.4s var(--spring) .45s both; }
+.fx-78 .c8 { animation: fxDown 1.4s var(--spring) .45s both; }
+.fx-78 .fx-stage { animation: fxZoom .6s var(--spring) both, fxWobble .3s ease-in-out .6s 5; }
+.fx-sub {
+  margin-top: 8px; padding: 8px 22px; border-radius: 99px; font: 800 clamp(22px, 5vw, 38px)/1.2 var(--sans); letter-spacing: .04em;
+  color: #fff; background: linear-gradient(90deg, #FF4D6D, #FF9F43); box-shadow: 0 10px 30px rgba(255, 77, 109, .4);
+  animation: popIn .5s var(--spring) .35s both;
+}
+.fx-who {
+  font-size: 15px; font-weight: 600; color: #fff; padding: 5px 14px; border-radius: 99px; background: rgba(0, 0, 0, .45);
+  animation: rise .4s var(--ease) .6s both;
+}
+body.fx-shake #app { animation: fxShake .55s ease; }
+
 /* ========== 响应式 ========== */
 @media (max-width: 900px) {
   .hero-row { grid-template-columns: 1fr; }

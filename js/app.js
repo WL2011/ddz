@@ -1035,6 +1035,48 @@ function roleTag(p) {
   return p.seat === r.landlord_seat ? '<span class="role lord">地主</span>' : '<span class="role farmer">农民</span>';
 }
 
+// ---------- 67 / 78 搞笑特效 ----------
+// 判断刚出的牌是不是自定义的 67 或 78 对子
+function specialPair(a) {
+  if (!a || a.t !== 'pair' || !a.cards || a.cards.length !== 2) return null;
+  const rs = a.cards.map(R.rank).sort((x, y) => x - y).join('');
+  return rs === '67' ? '67' : rs === '78' ? '78' : null;
+}
+
+let fxTimer;
+function funnyFx({ kind, name }) {
+  document.querySelector('.fx')?.remove();
+  clearTimeout(fxTimer);
+  const el = document.createElement('div');
+  el.className = `fx fx-${kind}`;
+  const flyers = (emoji, count) => Array.from({ length: count }, (_, i) =>
+    `<i style="--x:${Math.round(Math.random() * 100)}%;--d:${(Math.random() * 0.6).toFixed(2)}s;--r:${Math.round(Math.random() * 720 - 360)}deg;--s:${(0.8 + Math.random() * 0.9).toFixed(2)}">${emoji[i % emoji.length]}</i>`).join('');
+  if (kind === '67') {
+    el.innerHTML = `
+      <div class="fx-rain">${flyers(['🤲', '🤷', '6️⃣', '7️⃣'], 16)}</div>
+      <div class="fx-stage">
+        <span class="fx-hand left">🤲</span>
+        <div class="fx-big"><span class="d6">6</span><span class="d7">7</span></div>
+        <span class="fx-hand right">🤲</span>
+      </div>
+      <div class="fx-sub">SIX SEVEN 🤷</div>
+      <div class="fx-who">${esc(name)} 打出了 67！</div>`;
+  } else {
+    el.innerHTML = `
+      <div class="fx-rain">${flyers(['😵‍💫', '💫', '🌀', '🙃'], 16)}</div>
+      <div class="fx-stage">
+        <div class="fx-big cn"><span class="c7">七</span><span>上</span><span class="c8">八</span><span>下</span></div>
+      </div>
+      <div class="fx-sub">心里七上八下！</div>
+      <div class="fx-who">${esc(name)} 打出了 78！</div>`;
+  }
+  document.body.appendChild(el);
+  document.body.classList.remove('fx-shake');
+  void document.body.offsetWidth;
+  document.body.classList.add('fx-shake');
+  fxTimer = setTimeout(() => { el.remove(); document.body.classList.remove('fx-shake'); }, 2600);
+}
+
 function confetti() {
   const box = document.createElement('div');
   box.className = 'confetti';
@@ -1063,10 +1105,12 @@ function renderTable() {
     S.dealAnim = true;
     S.prevActs = {};
   }
+  const fxQueue = [];
   const actChanged = (p) => {
     const k = JSON.stringify(p.last_action || null);
     const changed = S.prevActs[p.seat] !== undefined && S.prevActs[p.seat] !== k;
     S.prevActs[p.seat] = k;
+    if (changed) { const kind = specialPair(p.last_action); if (kind) fxQueue.push({ kind, name: p.name }); }
     return changed;
   };
 
@@ -1204,6 +1248,7 @@ function renderTable() {
   if (play) play.onclick = () => doPlay(last);
 
   renderHand();
+  if (fxQueue.length) funnyFx(fxQueue[fxQueue.length - 1]);
 }
 
 function selInfo() {
