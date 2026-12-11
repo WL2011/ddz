@@ -1,0 +1,157 @@
+/* ==========================================================
+   「夜色牌桌」主题（默认）
+   深色背景 + 绿色牌桌绒布 + 金色点缀。
+   Claude 风是 style.css 里的默认变量，切换时去掉 data-theme="night" 即可。
+   ========================================================== */
+html[data-theme="night"] {
+  color-scheme: dark;
+  --bg: #0A100D;
+  --bg-2: #111A15;
+  --bg-3: #18241D;
+  --surface: #131D18;
+  --border: #22332A;
+  --border-2: #2E4437;
+  --text: #EEF1EA;
+  --text-2: #C8CFC6;
+  --muted: #8C998F;
+  --faint: #5E6B63;
+  --accent: #E8B44E;
+  --accent-2: #F2C76A;
+  --accent-soft: rgba(232, 180, 78, .13);
+  --accent-ink: #F4D48A;
+  --accent-rgb: 232, 180, 78;
+  --on-accent: #2A1C05;
+  --green: #5FD08C;
+  --green-soft: rgba(95, 208, 140, .12);
+  --blue: #7CB0FF;
+  --blue-soft: rgba(124, 176, 255, .14);
+  --danger: #FF6B57;
+  --danger-soft: rgba(255, 107, 87, .12);
+  --card-red: #D23B2E;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, .35);
+  --shadow: 0 2px 6px rgba(0, 0, 0, .3), 0 8px 24px rgba(0, 0, 0, .25);
+  --shadow-lg: 0 4px 12px rgba(0, 0, 0, .35), 0 24px 60px rgba(0, 0, 0, .5);
+  --serif: var(--sans);
+  --gold-grad: linear-gradient(180deg, #F7D27A 0%, #E2A93E 100%);
+}
+
+html[data-theme="night"] body {
+  background:
+    radial-gradient(1000px 600px at 10% -10%, rgba(46, 125, 85, .22), transparent 60%),
+    radial-gradient(800px 500px at 100% 0%, rgba(232, 180, 78, .08), transparent 60%),
+    var(--bg);
+  background-attachment: fixed;
+}
+html[data-theme="night"] .serif { font-weight: 700; letter-spacing: .01em; }
+html[data-theme="night"] code { background: rgba(255, 255, 255, .06); }
+
+/* 按钮 */
+html[data-theme="night"] .btn { box-shadow: none; }
+html[data-theme="night"] .btn:hover:not(:disabled) { border-color: var(--muted); }
+html[data-theme="night"] .btn.primary { background: var(--gold-grad); border-color: #E2A93E; }
+html[data-theme="night"] .btn.primary:hover:not(:disabled) { background: linear-gradient(180deg, #FADB8E 0%, #E9B451 100%); border-color: #E9B451; box-shadow: 0 0 0 1px rgba(232, 180, 78, .3), 0 6px 22px rgba(232, 180, 78, .3); }
+html[data-theme="night"] .btn.danger { border-color: rgba(255, 107, 87, .35); }
+html[data-theme="night"] .btn.primary.danger,
+html[data-theme="night"] .modal .btn.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+html[data-theme="night"] .mark { background: var(--gold-grad); box-shadow: 0 0 18px rgba(232, 180, 78, .35); }
+html[data-theme="night"] .avatar { background: linear-gradient(140deg, #2F7553, #1B4532); color: #F4D48A; box-shadow: inset 0 0 0 1px rgba(232, 180, 78, .25); }
+html[data-theme="night"] .avatar.empty { background: transparent; box-shadow: none; }
+html[data-theme="night"] .admin-btn { background: var(--accent-soft); color: var(--accent-ink); border-color: rgba(232, 180, 78, .4); }
+html[data-theme="night"] .admin-btn:hover:not(:disabled) { background: rgba(232, 180, 78, .22); border-color: var(--accent); box-shadow: none; }
+
+/* 弹窗、提示 */
+html[data-theme="night"] .modal { background: rgba(0, 0, 0, .6); }
+html[data-theme="night"] #toast { background: #F1EEE4; color: #0A100D; }
+html[data-theme="night"] #toast.err { background: var(--danger); color: #fff; }
+html[data-theme="night"] .notice { border-color: rgba(232, 180, 78, .3); }
+
+/* 访问密钥 / 封禁页 */
+html[data-theme="night"] .gate {
+  background:
+    radial-gradient(700px 420px at 50% 0%, rgba(46, 125, 85, .35), transparent 65%),
+    radial-gradient(500px 300px at 50% 100%, rgba(232, 180, 78, .08), transparent 70%),
+    var(--bg);
+}
+html[data-theme="night"] .gate-suits span { color: rgba(255, 255, 255, .05); }
+html[data-theme="night"] .gate-suits span.r { color: rgba(232, 180, 78, .12); }
+html[data-theme="night"] .gate-card { background: rgba(19, 29, 24, .78); border-color: rgba(232, 180, 78, .18); }
+
+/* 大厅 */
+html[data-theme="night"] .room-nav { background: rgba(10, 16, 13, .82); }
+html[data-theme="night"] .hero h1 .js-myname,
+html[data-theme="night"] .room-head h1 {
+  background: linear-gradient(90deg, #FFF3D1, #E8B44E); -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+html[data-theme="night"] .bean-chip,
+html[data-theme="night"] .rate-view { background: rgba(232, 180, 78, .1); border-color: rgba(232, 180, 78, .3); color: var(--accent-ink); }
+html[data-theme="night"] .wallet { background: linear-gradient(150deg, #1A2A20 0%, #241F12 100%); border-color: rgba(232, 180, 78, .28); }
+html[data-theme="night"] .wallet::after { background: radial-gradient(rgba(232, 180, 78, .3), transparent 70%); }
+html[data-theme="night"] .wallet-icon { background: rgba(255, 255, 255, .06); box-shadow: inset 0 0 0 1px rgba(232, 180, 78, .2); }
+html[data-theme="night"] .wallet-num { color: var(--accent-ink); }
+html[data-theme="night"] .current-banner { border-color: rgba(232, 180, 78, .3); }
+html[data-theme="night"] .mode-tile:hover { border-color: rgba(232, 180, 78, .45); box-shadow: 0 0 0 1px rgba(232, 180, 78, .15), var(--shadow-lg); }
+html[data-theme="night"] .mode-tile::before { background: radial-gradient(400px 160px at 0% 0%, rgba(46, 125, 85, .35), transparent 70%); }
+html[data-theme="night"] .tabs button i { background: rgba(255, 255, 255, .08); }
+html[data-theme="night"] .room-card.mine { border-color: rgba(232, 180, 78, .45); background: linear-gradient(var(--surface), #1A2419); }
+html[data-theme="night"] .room-card:hover { border-color: rgba(232, 180, 78, .3); }
+html[data-theme="night"] .rank-no.n1 { color: #F2C76A; text-shadow: 0 0 10px rgba(242, 199, 106, .5); }
+
+/* 等待房间 */
+html[data-theme="night"] .seat.mine { border-color: rgba(232, 180, 78, .5); }
+html[data-theme="night"] .seat.empty { border-color: var(--border-2); }
+html[data-theme="night"] .crown { color: #F2C76A; }
+
+/* 扑克牌 */
+html[data-theme="night"] .card { color: #141413; box-shadow: -1px 1px 4px rgba(0, 0, 0, .45), 0 1px 0 rgba(255, 255, 255, .9) inset; border-color: #D9D4C4; }
+html[data-theme="night"] .card.red { color: var(--card-red); }
+html[data-theme="night"] .card.back {
+  background:
+    radial-gradient(circle at 50% 50%, rgba(232, 180, 78, .35) 0 18%, transparent 19%),
+    repeating-linear-gradient(45deg, #1F5C3F 0 4px, #174A32 4px 8px);
+  border: 2px solid #F1E7CC; box-shadow: 0 0 0 1px rgba(232, 180, 78, .5), -1px 1px 4px rgba(0, 0, 0, .4);
+}
+html[data-theme="night"] .hand .card.sel { box-shadow: 0 0 0 2px var(--accent), 0 0 22px rgba(232, 180, 78, .45); }
+
+/* 牌桌 */
+html[data-theme="night"] .game { background: radial-gradient(1200px 700px at 50% 45%, #10261B 0%, var(--bg) 70%); }
+html[data-theme="night"] .felt {
+  background: radial-gradient(ellipse at 50% 35%, #2C7C53 0%, #1E5E3E 55%, #164A31 100%);
+  border: 1px solid rgba(0, 0, 0, .4);
+  box-shadow:
+    inset 0 0 0 6px rgba(0, 0, 0, .12), inset 0 10px 40px rgba(0, 0, 0, .35),
+    0 0 0 5px #4A3320, 0 0 0 6px rgba(232, 180, 78, .45), 0 24px 60px rgba(0, 0, 0, .55);
+}
+html[data-theme="night"] .bottom-cards { background: rgba(0, 0, 0, .2); border-color: rgba(255, 255, 255, .08); }
+html[data-theme="night"] .bottom-cards .lbl { color: rgba(255, 255, 255, .6); }
+html[data-theme="night"] .table-status { color: rgba(255, 255, 255, .85); }
+html[data-theme="night"] .table-status b { color: #fff; }
+html[data-theme="night"] .table-status small { color: rgba(255, 255, 255, .6); }
+html[data-theme="night"] .table-status.my-turn { color: #FADB8E; text-shadow: 0 0 18px rgba(232, 180, 78, .45); }
+html[data-theme="night"] .mult-chip { background: rgba(255, 255, 255, .04); }
+html[data-theme="night"] .opp.turn { box-shadow: 0 0 0 3px rgba(232, 180, 78, .18), 0 0 30px rgba(232, 180, 78, .18); }
+html[data-theme="night"] .result { background: rgba(19, 29, 24, .95); }
+html[data-theme="night"] .result.win { border-color: rgba(232, 180, 78, .5); background: linear-gradient(170deg, #1B2C21, #2A2414); box-shadow: 0 0 40px rgba(232, 180, 78, .2), var(--shadow-lg); }
+html[data-theme="night"] .result.win .result-title { color: #FADB8E; }
+html[data-theme="night"] .say { color: #F1EEE4; }
+
+/* 聊天 */
+html[data-theme="night"] .chat-fab { background: var(--surface); border-color: rgba(232, 180, 78, .35); box-shadow: 0 0 20px rgba(232, 180, 78, .15), var(--shadow-lg); }
+html[data-theme="night"] .chat-badge { box-shadow: 0 0 0 2px var(--surface); }
+html[data-theme="night"] .chat-quick button:hover,
+html[data-theme="night"] .chip-btn:hover { border-color: rgba(232, 180, 78, .35); }
+html[data-theme="night"] .bubble { background: var(--gold-grad); color: #2A1C05; }
+
+/* 管理后台 */
+html[data-theme="night"] .ar:hover,
+html[data-theme="night"] .ban-row:hover,
+html[data-theme="night"] table.data tr:hover td { background: rgba(255, 255, 255, .03); }
+html[data-theme="night"] textarea#sqlInput { background: #0E1612; }
+html[data-theme="night"] .sql-msg.ok { border-color: rgba(95, 208, 140, .3); color: #8EE5B0; }
+html[data-theme="night"] .sql-msg.err { border-color: rgba(255, 107, 87, .3); }
+html[data-theme="night"] table.users tr.is-banned td { background: rgba(255, 107, 87, .06); }
+html[data-theme="night"] table.grid td.editable:not(.editing):hover { box-shadow: inset 0 0 0 1px rgba(232, 180, 78, .35); }
+
+/* 切换主题时的过渡 */
+html.theme-anim, html.theme-anim *, html.theme-anim *::before, html.theme-anim *::after {
+  transition: background-color .45s ease, color .45s ease, border-color .45s ease, box-shadow .45s ease, background .45s ease !important;
+}

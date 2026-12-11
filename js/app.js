@@ -34,6 +34,8 @@ const ICON = {
   chat: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/></svg>',
   ban: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="m5.7 5.7 12.6 12.6"/></svg>',
   shield: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/></svg>',
+  sun: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
+  moon: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5Z"/></svg>',
   lock: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
 };
 
@@ -67,6 +69,29 @@ function countUp(el, to) {
   };
   requestAnimationFrame(step);
 }
+
+// ---------- 主题切换 ----------
+const isNight = () => document.documentElement.dataset.theme === 'night';
+function themeBtnInner() {
+  return isNight() ? `${ICON.sun}<span>Claude 风</span>` : `${ICON.moon}<span>夜色风</span>`;
+}
+const themeBtn = (cls = '') => `<button class="btn sm ghost theme-btn ${cls}" data-theme-toggle title="切换风格">${themeBtnInner()}</button>`;
+function toggleTheme() {
+  const root = document.documentElement;
+  const next = isNight() ? 'claude' : 'night';
+  root.classList.add('theme-anim');
+  if (next === 'night') root.dataset.theme = 'night';
+  else delete root.dataset.theme;
+  localStorage.setItem('ddz_theme', next);
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', next === 'night' ? '#0A100D' : '#FAF9F5');
+  document.querySelectorAll('[data-theme-toggle]').forEach((b) => { b.innerHTML = themeBtnInner(); });
+  clearTimeout(toggleTheme.t);
+  toggleTheme.t = setTimeout(() => root.classList.remove('theme-anim'), 500);
+  toast(next === 'night' ? '已切换到夜色风' : '已切换到 Claude 风');
+}
+document.addEventListener('click', (e) => {
+  if (e.target.closest && e.target.closest('[data-theme-toggle]')) toggleTheme();
+});
 
 let toastTimer;
 function toast(msg, err = false) {
@@ -278,6 +303,7 @@ function keyPage({ title, subtitle, placeholder, button, footer, onSubmit }) {
   $app.innerHTML = `
     <div class="gate">
       <div class="gate-suits" aria-hidden="true">${floatingSuits()}</div>
+      <div class="gate-corner">${themeBtn()}</div>
       <form class="gate-card enter" id="gateForm" autocomplete="off">
         <div class="mark big">♠</div>
         <h1 class="serif">${title}</h1>
@@ -363,6 +389,7 @@ function showLobby() {
     <nav class="nav">
       <div class="brand"><span class="mark">♠</span><span class="serif">斗地主</span></div>
       <div class="nav-right">
+        ${themeBtn()}
         <span id="adminSlot">${S.isAdmin ? `<a class="btn sm admin-btn" href="#/admin">${ICON.shield}<span>管理员模式</span></a>` : ''}</span>
         <span class="bean-chip" id="navBeans">${bean(18)}<b class="js-beans">${fmt(S.wallet?.beans)}</b></span>
         ${userChip()}
@@ -701,7 +728,7 @@ function roomNav(extra = '') {
     <nav class="nav room-nav">
       <button class="btn ghost sm" id="leave">${ICON.back}<span>离开</span></button>
       <div class="nav-title"><span class="serif">${esc(r.name)}</span><span class="chip">${modeText(r.decks)}</span></div>
-      <div class="nav-right">${extra}${userChip()}</div>
+      <div class="nav-right">${extra}${themeBtn('icon-only')}${userChip()}</div>
     </nav>`;
 }
 
@@ -1287,6 +1314,7 @@ function renderAdminShell() {
     <nav class="nav">
       <div class="brand"><span class="mark">♠</span><span class="serif">管理员模式</span></div>
       <div class="nav-right">
+        ${themeBtn()}
         <a class="btn sm" href="#/">${ICON.back}<span>退出管理员模式</span></a>
       </div>
     </nav>
