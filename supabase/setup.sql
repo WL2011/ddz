@@ -76,6 +76,7 @@ create table public.rooms (
   bottom int[],
   last_play jsonb,
   multiplier int not null default 1,
+  bean_rate int not null default 100,         -- 每分多少欢乐豆
   result jsonb,
   message text,
   created_at timestamptz not null default now(),
@@ -337,9 +338,9 @@ begin
     from players p join hands h on h.room_id = p.room_id and h.user_id = p.user_id
     where p.room_id = rid;
 
-  -- 欢乐豆：1 分 = 10 豆，最多输光
+  -- 欢乐豆：每分 bean_rate 豆（房主设置），最多输光
   for pl in select user_id, seat, name from players where room_id = rid loop
-    d := coalesce((deltas->>(pl.seat::text))::int, 0) * 10;
+    d := coalesce((deltas->>(pl.seat::text))::int, 0) * r.bean_rate;
     perform _wallet(pl.user_id, pl.name);
     select beans into oldb from wallets where user_id = pl.user_id for update;
     newb := greatest(0, oldb + d);
@@ -350,7 +351,7 @@ begin
   delete from hands where room_id = rid;
   update rooms set status = 'finished', turn_seat = null, multiplier = mult,
     result = jsonb_build_object('winner', case when lwin then 'landlord' else 'farmers' end,
-      'winner_seat', winner, 'spring', spring, 'multiplier', mult, 'unit', unit,
+      'winner_seat', winner, 'spring', spring, 'multiplier', mult, 'unit', unit, 'bean_rate', r.bean_rate,
       'delta', deltas, 'beans', bd, 'hands', coalesce(reveal, '{}'::jsonb)),
     ver = ver + 1, updated_at = now()
   where id = rid;
@@ -417,6 +418,18 @@ begin
   for x in update players set name = _clean_name(p_name) where user_id = uid returning room_id loop
     perform _touch(x);
   end loop;
+end $$;
+
+create or replace function public.set_bean_rate(p_room uuid, p_rate int) returns void
+language plpgsql security definer set search_path = public as $$
+declare r rooms;
+begin
+  select * into r from rooms where id = p_room for update;
+  if not found then raise exception '房间不存在'; end if;
+  if r.host <> _uid() then raise exception '只有房主可以设置'; end if;
+  if r.status in ('bidding', 'playing') then raise exception '对局进行中，不能修改'; end if;
+  if p_rate is null or p_rate < 1 or p_rate > 100000 then raise exception '每分欢乐豆需要在 1 到 100000 之间'; end if;
+  update rooms set bean_rate = p_rate, ver = ver + 1, updated_at = now() where id = p_room;
 end $$;
 
 create or replace function public.start_game(p_room uuid) returns void
@@ -651,7 +664,7 @@ begin
     'rooms', coalesce((
       select jsonb_agg(jsonb_build_object(
         'id', r.id, 'name', r.name, 'decks', r.decks, 'status', r.status, 'round', r.round,
-        'host', r.host, 'max_players', r.max_players, 'created_at', r.created_at, 'updated_at', r.updated_at,
+        'host', r.host, 'max_players', r.max_players, 'bean_rate', r.bean_rate, 'created_at', r.created_at, 'updated_at', r.updated_at,
         'players', coalesce((select jsonb_agg(jsonb_build_object('user_id', p.user_id, 'name', p.name, 'seat', p.seat,
                     'score', p.score, 'card_count', p.card_count) order by p.seat) from players p where p.room_id = r.id), '[]'::jsonb)
       ) order by r.updated_at desc) from rooms r), '[]'::jsonb)

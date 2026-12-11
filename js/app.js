@@ -492,7 +492,7 @@ async function createRoom(mode, btn) {
 async function loadLobby() {
   const [rooms, mine] = await Promise.all([
     S.sb.from('rooms')
-      .select('id,name,decks,min_players,max_players,status,host,updated_at,players(name,seat,user_id)')
+      .select('id,name,decks,min_players,max_players,status,host,updated_at,bean_rate,players(name,seat,user_id)')
       .order('created_at', { ascending: false }).limit(100),
     S.sb.from('players').select('room_id').eq('user_id', S.uid),
   ]);
@@ -557,7 +557,7 @@ function renderRooms() {
           <div class="rc-name">${esc(r.name)}</div>
           <span class="status ${stCls}"><i></i>${stText}</span>
         </div>
-        <div class="rc-mode">${modeText(r.decks)}</div>
+        <div class="rc-mode">${modeText(r.decks)} · 每分 ${fmt(r.bean_rate ?? 100)} 豆</div>
         <div class="rc-foot">
           <div class="avatars">${avatars}</div>
           <span class="rc-count">${cnt}/${r.max_players}</span>
@@ -658,6 +658,56 @@ function bindNav() {
   document.getElementById('rename').onclick = changeName;
 }
 
+const RATES = [10, 50, 100, 200, 500, 1000];
+function rateControl(rate, compact = false) {
+  rate = rate ?? 100;
+  if (!isHost()) return `<div class="rate-view">${bean(16)}每分 <b>${fmt(rate)}</b> 豆</div>`;
+  const custom = !RATES.includes(rate);
+  return `
+    <div class="rate${compact ? ' compact' : ''}">
+      <span class="rate-label">${bean(16)}每分</span>
+      <div class="rate-opts">
+        ${RATES.map((v) => `<button class="${v === rate ? 'on' : ''}" data-rate="${v}">${fmt(v)}</button>`).join('')}
+        <button class="${custom ? 'on' : ''}" data-rate="custom">${custom ? fmt(rate) : '自定义'}</button>
+      </div>
+      <span class="rate-label">豆</span>
+    </div>`;
+}
+function askRate(cur) {
+  return modal(`
+    <h3 class="serif">自定义每分欢乐豆</h3>
+    <p class="muted">每局结算时，1 分换多少个欢乐豆（1 - 100000）</p>
+    <input id="rateInput" type="number" min="1" max="100000" step="1" value="${cur ?? 100}" inputmode="numeric">
+    <div class="modal-row">
+      <button class="btn ghost" data-x="no">取消</button>
+      <button class="btn primary" data-x="ok">确定</button>
+    </div>`, (w, done) => {
+    const input = w.querySelector('input');
+    setTimeout(() => { input.focus(); input.select(); }, 50);
+    const ok = () => {
+      const v = Math.floor(Number(input.value));
+      if (!(v >= 1 && v <= 100000)) { input.classList.remove('shake'); void input.offsetWidth; input.classList.add('shake'); return; }
+      done(v);
+    };
+    w.querySelector('[data-x=ok]').onclick = ok;
+    w.querySelector('[data-x=no]').onclick = () => done(null);
+    input.onkeydown = (e) => { if (e.key === 'Enter') ok(); };
+  });
+}
+function bindRate() {
+  $app.querySelectorAll('[data-rate]').forEach((b) => {
+    b.onclick = async () => {
+      let v = b.dataset.rate;
+      if (v === 'custom') {
+        v = await askRate(S.st.room.bean_rate);
+        if (!v) return;
+      }
+      if (+v === S.st.room.bean_rate) return;
+      if (await act('set_bean_rate', { p_rate: +v })) toast(`已设置为每分 ${fmt(v)} 豆`);
+    };
+  });
+}
+
 function renderWaiting() {
   const { room, players } = S.st;
   const n = players.length;
@@ -691,6 +741,10 @@ function renderWaiting() {
           <h1 class="serif">等待玩家</h1>
           <p class="muted">${n} / ${room.max_players} 人 · 需要 ${need}</p>
         </div>
+        <div class="rate-card">
+          ${rateControl(room.bean_rate)}
+          <p class="muted small">${isHost() ? '房主可以修改，' : ''}每局结算时 1 分 = ${fmt(room.bean_rate ?? 100)} 个欢乐豆</p>
+        </div>
         <div class="seats">${seats.join('')}</div>
         <div class="room-actions">
           ${isHost()
@@ -703,6 +757,7 @@ function renderWaiting() {
   bindNav();
   const st = document.getElementById('start');
   if (st) st.onclick = () => act('start_game', {});
+  bindRate();
   document.getElementById('invite').onclick = async () => {
     try { await navigator.clipboard.writeText(location.href); toast('邀请链接已复制，发给朋友吧'); }
     catch { prompt('复制这个链接发给朋友：', location.href); }
@@ -792,7 +847,7 @@ function renderTable() {
     let body = actionHtml(p, changed);
     if (result) {
       const left = result.hands?.[p.seat] || [];
-      const d = result.beans?.[p.seat] ?? (result.delta?.[p.seat] ?? 0) * 10;
+      const d = result.beans?.[p.seat] ?? (result.delta?.[p.seat] ?? 0) * (room.bean_rate ?? 100);
       body = `<div class="delta">${beanDelta(d, 16)}</div>` + (left.length ? miniCards(left) : '<div class="say">出完了</div>');
     }
     const warn = p.card_count > 0 && p.card_count <= 2 && room.status === 'playing';
@@ -831,7 +886,7 @@ function renderTable() {
   if (result) {
     const iAmLord = my.seat === room.landlord_seat;
     const win = (result.winner === 'landlord') === iAmLord;
-    const d = result.beans?.[my.seat] ?? (result.delta?.[my.seat] ?? 0) * 10;
+    const d = result.beans?.[my.seat] ?? (result.delta?.[my.seat] ?? 0) * (room.bean_rate ?? 100);
     if (S.resultRound !== room.round) {
       S.resultRound = room.round;
       if (win) setTimeout(confetti, 150);
@@ -840,8 +895,9 @@ function renderTable() {
       <div class="result ${win ? 'win' : 'lose'}">
         <div class="result-emoji">${win ? '🎉' : '🍂'}</div>
         <div class="result-title serif">${win ? '你赢了' : '你输了'}</div>
-        <div class="result-sub">${result.winner === 'landlord' ? '地主' : '农民'}获胜${result.spring ? ' · <b>春天</b>' : ''} · 底分 ${room.bid} × ${result.multiplier} 倍</div>
+        <div class="result-sub">${result.winner === 'landlord' ? '地主' : '农民'}获胜${result.spring ? ' · <b>春天</b>' : ''} · 底分 ${room.bid} × ${result.multiplier} 倍 · 每分 ${fmt(result.bean_rate ?? room.bean_rate ?? 100)} 豆</div>
         <div class="result-delta">${beanDelta(d, 26)}</div>
+        <div class="result-rate">${rateControl(room.bean_rate, true)}</div>
         ${isHost()
           ? `<button class="btn primary" id="again" ${n >= room.min_players ? '' : 'disabled'}>再来一局</button>${n < room.min_players ? `<p class="muted small">人数不足 ${room.min_players} 人</p>` : ''}`
           : '<div class="waiting-pill"><span class="pulse-dot"></span>等待房主开始下一局</div>'}
@@ -867,7 +923,7 @@ function renderTable() {
 
   $app.innerHTML = `
     <div class="page game ${room.status}${enterCls('table:' + room.id)}">
-      ${roomNav(`<span class="mult-chip">底分 <b>${room.bid || '-'}</b><i></i><b>${room.multiplier}</b> 倍</span>`)}
+      ${roomNav(`<span class="mult-chip">底分 <b>${room.bid || '-'}</b><i></i><b>${room.multiplier}</b> 倍<i class="mc-rate"></i><span class="mc-rate"><b>${fmt(room.bean_rate ?? 100)}</b> 豆/分</span></span>`)}
       ${room.message ? `<div class="notice">${esc(room.message)}</div>` : ''}
       <div class="opps n${opps.length}">${oppHtml}</div>
       <div class="felt">
@@ -892,6 +948,7 @@ function renderTable() {
   $app.querySelectorAll('[data-bid]').forEach((b) => { b.onclick = () => act('bid', { p_amount: +b.dataset.bid }); });
   const again = document.getElementById('again');
   if (again) again.onclick = () => act('start_game', {});
+  bindRate();
   const pass = document.getElementById('pass');
   if (pass) pass.onclick = () => { S.selected.clear(); act('pass_turn', {}); };
   const hint = document.getElementById('hint');
@@ -1138,7 +1195,7 @@ async function adminOverview(main) {
         <div class="ar">
           <div class="ar-head">
             <div class="ar-title"><b>${esc(r.name)}</b><span class="status ${stCls}"><i></i>${stText}</span></div>
-            <div class="ar-meta muted">${modeText(r.decks)} · ${r.players.length}/${r.max_players} 人 · 第 ${r.round} 局 · ${ago(r.updated_at)}活动</div>
+            <div class="ar-meta muted">${modeText(r.decks)} · 每分 ${fmt(r.bean_rate ?? 100)} 豆 · ${r.players.length}/${r.max_players} 人 · 第 ${r.round} 局 · ${ago(r.updated_at)}活动</div>
             <div class="ar-actions">
               <button class="btn sm" data-ra="abort" data-room="${r.id}" ${['bidding', 'playing'].includes(r.status) ? '' : 'disabled'}>重置本局</button>
               <button class="btn sm" data-ra="reset_scores" data-room="${r.id}">积分清零</button>
