@@ -34,11 +34,9 @@ const ICON = {
 };
 
 // ---------- 欢乐豆 ----------
-const isDirk = () => localStorage.getItem('ddz_dirk') === '1';
 const fmt = (n) => Number(n || 0).toLocaleString('zh-CN');
 let beanSeq = 0;
 function bean(size = 16, cls = '') {
-  if (isDirk()) return `<img class="bean dirk ${cls}" src="img/dirk.jpg?v=2" width="${size}" height="${size}" alt="欢乐豆" draggable="false">`;
   const id = 'bg' + beanSeq++;
   return `<svg class="bean ${cls}" width="${size}" height="${size}" viewBox="0 0 32 32" role="img" aria-label="欢乐豆">
     <defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFDC7E"/><stop offset=".55" stop-color="#F2A93B"/><stop offset="1" stop-color="#D97757"/></linearGradient></defs>
@@ -341,7 +339,7 @@ function showLobby() {
           <h1 class="serif"><span class="spark">✻</span>${greet()}，<span class="js-myname">${esc(S.name)}</span></h1>
           <p class="muted">创建一个房间，或者加入朋友的牌局。</p>
         </section>
-        <section class="wallet${isDirk() ? ' dirk-on' : ''}" id="wallet">
+        <section class="wallet" id="wallet">
           <div class="wallet-top">
             <div class="wallet-icon">${bean(44, 'float')}</div>
             <div>
@@ -351,7 +349,6 @@ function showLobby() {
           </div>
           <div class="wallet-actions">
             <button class="btn primary sm" id="claim" ${S.wallet && !S.wallet.can_claim ? 'disabled' : ''}>${S.wallet && !S.wallet.can_claim ? '今日已领取' : '每日领取 +500'}</button>
-            <button class="btn sm dirk-btn" id="dirk">${isDirk() ? '关闭迪锐克模式' : '开启迪锐克模式'}</button>
           </div>
         </section>
       </div>
@@ -411,7 +408,6 @@ function showLobby() {
   };
   document.querySelectorAll('.mode-tile').forEach((b) => { b.onclick = () => createRoom(b.dataset.mode, b); });
   document.getElementById('claim').onclick = claimBeans;
-  document.getElementById('dirk').onclick = toggleDirk;
   loadWallet();
   loadRank();
   document.querySelectorAll('#tabs button').forEach((b) => {
@@ -475,23 +471,6 @@ async function claimBeans(e) {
   } catch {
     btn.disabled = false;
   }
-}
-
-function toggleDirk() {
-  const on = !isDirk();
-  localStorage.setItem('ddz_dirk', on ? '1' : '0');
-  document.getElementById('dirk').textContent = on ? '关闭迪锐克模式' : '开启迪锐克模式';
-  document.getElementById('wallet').classList.toggle('dirk-on', on);
-  const icon = document.querySelector('.wallet-icon');
-  icon.classList.remove('swap');
-  void icon.offsetWidth;
-  icon.classList.add('swap');
-  setTimeout(() => { icon.innerHTML = bean(44, 'float'); }, 200);
-  const nav = document.getElementById('navBeans');
-  if (nav) nav.querySelector('.bean').outerHTML = bean(18);
-  if (S.lobby) renderRooms();
-  loadRank();
-  toast(on ? '迪锐克模式已开启' : '迪锐克模式已关闭');
 }
 
 async function createRoom(mode, btn) {

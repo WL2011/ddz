@@ -73,7 +73,6 @@ h1, h2, h3 { margin: 0; }
 @keyframes flip { 0% { transform: rotateY(90deg); } 100% { transform: rotateY(0); } }
 @keyframes fall { 0% { transform: translate(0, -10vh) rotate(0); opacity: 1; } 100% { transform: translate(var(--x), 105vh) rotate(var(--r)); opacity: .9; } }
 @keyframes burst { 0% { transform: rotate(var(--a)) translateY(0) scale(.5); opacity: 1; } 100% { transform: rotate(var(--a)) translateY(-46px) scale(1); opacity: 0; } }
-@keyframes swapIcon { 0% { transform: scale(1) rotate(0); } 45% { transform: scale(0) rotate(180deg); } 100% { transform: scale(1) rotate(360deg); } }
 @keyframes boom { 0% { transform: scale(1); } 30% { transform: scale(1.35) rotate(-6deg); } 60% { transform: scale(.95) rotate(4deg); } 100% { transform: scale(1); } }
 
 .enter { animation: rise .45s var(--ease) both; }
@@ -212,7 +211,6 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 
 /* ========== 欢乐豆 ========== */
 .bean { flex-shrink: 0; vertical-align: middle; display: inline-block; }
-.bean.dirk { border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 1.5px #F2A93B, 0 1px 3px rgba(20, 20, 19, .2); background: var(--bg-3); }
 .bean.float { animation: floaty 3.2s ease-in-out infinite; }
 .beans { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--text-2); }
 .beans.plus { color: var(--green); }
@@ -281,16 +279,12 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
   transition: background .4s;
 }
 .wallet::after { content: ""; position: absolute; right: -40px; top: -40px; width: 140px; height: 140px; border-radius: 50%; background: radial-gradient(rgba(242, 169, 59, .25), transparent 70%); }
-.wallet.dirk-on { background: linear-gradient(150deg, #EEF0F6 0%, #F3E6EF 100%); border-color: #DCDDEA; }
 .wallet-top { display: flex; align-items: center; gap: 14px; position: relative; z-index: 1; }
 .wallet-icon { width: 56px; height: 56px; border-radius: 16px; background: rgba(255, 255, 255, .7); display: flex; align-items: center; justify-content: center; position: relative; box-shadow: var(--shadow-sm); }
-.wallet-icon.swap { animation: swapIcon .45s var(--ease); }
 .wallet-label { font-size: 13px; color: var(--muted); }
 .wallet-num { font-size: 30px; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .wallet-actions { display: flex; gap: 8px; position: relative; z-index: 1; }
 .wallet-actions .btn { flex: 1; }
-.dirk-btn { background: rgba(255, 255, 255, .75); }
-.wallet.dirk-on .dirk-btn { background: var(--text); color: #fff; border-color: var(--text); }
 
 .current-banner {
   display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-radius: var(--r); text-decoration: none;
