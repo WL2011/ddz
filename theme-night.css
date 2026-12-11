@@ -137,7 +137,7 @@ html[data-theme="night"] .mult-chip { background: rgba(255, 255, 255, .04); }
 html[data-theme="night"] .result { background: rgba(19, 28, 47, .96); }
 html[data-theme="night"] .result.win { border-color: rgba(251, 191, 36, .45); background: linear-gradient(170deg, #17223A, #2A2416); box-shadow: 0 0 40px rgba(251, 191, 36, .16), var(--shadow-lg); }
 html[data-theme="night"] .result.win .result-title { color: #FDE68A; }
-html[data-theme="night"] .mine.turn { border-top-color: transparent; }
+html[data-theme="night"] .my-area.turn { border-top-color: transparent; }
 
 /* 聊天 */
 html[data-theme="night"] .chat-fab { background: var(--surface); border-color: rgba(45, 212, 191, .3); }

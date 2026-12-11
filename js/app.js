@@ -816,8 +816,7 @@ function renderWaiting() {
         ${host ? `<span class="crown" title="房主">${ICON.crown}</span>` : ''}
         <div class="avatar lg${p.is_admin ? ' is-admin' : ''}">${initial(p.name)}</div>
         <div class="seat-name">${nameHtml(p.name, p.is_admin)}</div>
-        ${p.is_admin ? adminTag() : ''}
-        <div class="seat-tags">${host ? '<span class="chip accent">房主</span>' : ''}${mine ? '<span class="chip">我</span>' : ''}${p.score ? `<span class="chip">${p.score} 分</span>` : ''}</div>
+        <div class="seat-tags">${p.is_admin ? adminTag() : ''}${host ? '<span class="chip accent">房主</span>' : ''}${mine ? '<span class="chip">我</span>' : ''}${p.score ? `<span class="chip">${p.score} 分</span>` : ''}</div>
         <div class="seat-beans">${beans(p.beans)}</div>
         ${isHost() && !mine ? `<button class="seat-kick" data-kick="${p.user_id}" title="移出房间">×</button>` : ''}
       </div>`);
@@ -1176,7 +1175,7 @@ function renderTable() {
         <div class="b-right">${rightPod}</div>
         <div class="b-mine"><div class="my-act">${myAct}</div></div>
       </div>
-      <div class="mine${myTurn && !result ? ' turn' : ''}">
+      <div class="my-area${myTurn && !result ? ' turn' : ''}">
         <div class="controls">${controls}<span class="sel-info" id="selInfo"></span>
           <button class="chat-inline" data-chat-open title="聊天">${ICON.chat}<span class="chat-badge${S.chat?.unread ? ' on' : ''}">${S.chat?.unread || ''}</span></button>
         </div>
