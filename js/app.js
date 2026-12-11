@@ -1024,7 +1024,7 @@ function actionHtml(p, anim) {
   if (a.bid !== undefined) return `<div class="say${anim ? ' pop' : ''}${a.bid ? ' bid' : ''}">${a.bid ? a.bid + ' 分' : '不叫'}</div>`;
   if (a.cards) {
     const bomb = a.t === 'bomb' || a.t === 'rocket';
-    return miniCards(a.cards, anim) + (a.t ? `<div class="ptype${bomb ? ' boom' : ''}${anim && bomb ? ' pop' : ''}">${R.TYPE_NAMES[a.t] || ''}</div>` : '');
+    return miniCards(a.cards, anim) + (a.t ? `<div class="ptype${bomb ? ' boom' : ''}${anim && bomb ? ' pop' : ''}">${R.playName(a)}</div>` : '');
   }
   return '';
 }
@@ -1118,7 +1118,7 @@ function renderTable() {
   if (room.status === 'bidding') {
     status = myTurn ? `轮到你叫分${room.bid ? `<small>当前 ${room.bid} 分</small>` : ''}` : `等待 <b>${turnName}</b> 叫分`;
   } else if (room.status === 'playing') {
-    if (myTurn) status = last ? `轮到你出牌<small>要大过 ${esc(bySeat(last.seat)?.name)} 的${R.TYPE_NAMES[last.t]}</small>` : '轮到你出牌<small>可以出任意牌型</small>';
+    if (myTurn) status = last ? `轮到你出牌<small>要大过 ${esc(bySeat(last.seat)?.name)} 的${R.playName(last)}</small>` : '轮到你出牌<small>可以出任意牌型</small>';
     else status = `等待 <b>${turnName}</b> 出牌`;
   }
 
@@ -1217,7 +1217,7 @@ function selInfo() {
   const cards = [...S.selected];
   if (!cards.length) { el.textContent = ''; el.className = 'sel-info'; play.disabled = true; return; }
   const ok = R.choosePlay(cards, last, room.decks);
-  if (ok) { el.textContent = R.TYPE_NAMES[ok.t]; el.className = 'sel-info ok'; play.disabled = false; }
+  if (ok) { el.textContent = R.playName(ok); el.className = 'sel-info ok'; play.disabled = false; }
   else { el.textContent = R.classify(cards, room.decks).length ? '管不上' : '不是有效牌型'; el.className = 'sel-info bad'; play.disabled = true; }
 }
 

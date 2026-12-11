@@ -235,7 +235,8 @@ declare
   x int; i int; w int;
   total int := coalesce(array_length(cards, 1), 0);
   t text := c->>'t';
-  r int := (c->>'r')::int;
+  rn numeric;
+  r int;
   n int := coalesce((c->>'n')::int, 1);
   ok boolean := false;
 begin
@@ -252,7 +253,23 @@ begin
     return null;
   end if;
 
-  if r is null or r < 3 or r > 17 then return null; end if;
+  begin
+    rn := (c->>'r')::numeric;
+  exception when others then
+    return null;
+  end;
+
+  -- 自定义：一张 6 + 一张 7（6.5）、一张 7 + 一张 8（7.5）算对子
+  if t = 'pair' and rn in (6.5, 7.5) then
+    if total = 2 and cnt[floor(rn)::int] = 1 and cnt[floor(rn)::int + 1] = 1 then
+      return jsonb_build_object('t', 'pair', 'r', rn, 'n', 1, 'len', 2);
+    end if;
+    return null;
+  end if;
+
+  if rn is null or rn <> floor(rn) then return null; end if;
+  r := rn::int;
+  if r < 3 or r > 17 then return null; end if;
 
   if t = 'single' then ok := total = 1 and cnt[r] = 1;
   elsif t = 'pair' then ok := total = 2 and cnt[r] = 2;
@@ -301,11 +318,14 @@ begin
   if a->>'t' = 'bomb' then
     if b->>'t' <> 'bomb' then return true; end if;
     return (a->>'len')::int > (b->>'len')::int
-        or ((a->>'len')::int = (b->>'len')::int and (a->>'r')::int > (b->>'r')::int);
+        or ((a->>'len')::int = (b->>'len')::int and (a->>'r')::numeric > (b->>'r')::numeric);
   end if;
   if b->>'t' = 'bomb' then return false; end if;
+  -- 自定义：67 可以压 67，78 可以压 78
+  if a->>'t' = 'pair' and b->>'t' = 'pair' and (a->>'r')::numeric = (b->>'r')::numeric
+     and (a->>'r')::numeric in (6.5, 7.5) then return true; end if;
   return a->>'t' = b->>'t' and (a->>'n')::int = (b->>'n')::int
-     and (a->>'len')::int = (b->>'len')::int and (a->>'r')::int > (b->>'r')::int;
+     and (a->>'len')::int = (b->>'len')::int and (a->>'r')::numeric > (b->>'r')::numeric;
 end $$;
 
 -- 取消本局，回到等待状态
