@@ -10,7 +10,7 @@ const S = {
   hints: null, hintIdx: 0, channel: null, poll: null, loadSeq: 0, busy: false, lobbyTimer: null,
   lobby: null, filter: 'all', lobbyAnimated: false,
   prevActs: {}, dealRound: null, dealAnim: false, bottomRound: null, resultRound: null,
-  adminTab: 'overview', wallet: null,
+  adminTab: 'overview', wallet: null, data: { table: 'wallets', q: '', offset: 0 },
   chat: null, bubbles: {},
 };
 
@@ -1294,7 +1294,7 @@ function renderAdminShell() {
       <aside class="admin-side" id="adminTabs">
         <button data-tab="overview"><span class="ic">▦</span>概览</button>
         <button data-tab="bans"><span class="ic">⊘</span>封禁管理</button>
-        <button data-tab="sql"><span class="ic">›_</span>SQL 控制台</button>
+        <button data-tab="data"><span class="ic">▤</span>数据管理</button>
         <button data-tab="settings"><span class="ic">⚙</span>设置</button>
       </aside>
       <main class="admin-main" id="adminMain"></main>
@@ -1313,7 +1313,7 @@ function renderAdminTab() {
   main.classList.remove('swap');
   void main.offsetWidth;
   main.classList.add('swap');
-  if (S.adminTab === 'sql') adminSql(main);
+  if (S.adminTab === 'data') adminData(main);
   else if (S.adminTab === 'settings') adminSettings(main);
   else if (S.adminTab === 'bans') adminBans(main);
   else adminOverview(main);
@@ -1415,6 +1415,234 @@ async function adminOverview(main) {
   });
 }
 
+
+// ---------- 数据管理（不用写 SQL） ----------
+const DATA_TABLES = {
+  wallets: {
+    label: '玩家欢乐豆', desc: '每个玩家的欢乐豆余额。点带 ✎ 的格子就能直接修改。',
+    del: ['删除', '删除钱包', '这个玩家的欢乐豆会清零，下次进入网站会重新拿到 1000。'],
+    cols: [
+      { k: 'name', t: '名字', edit: 'text' }, { k: 'beans', t: '欢乐豆', edit: 'int', fmt: 'beans' },
+      { k: 'last_claim', t: '上次每日领取', edit: 'date' }, { k: 'updated_at', t: '最近变动', fmt: 'ago' }, { k: 'key', t: 'UID', fmt: 'uid' },
+    ],
+  },
+  rooms: {
+    label: '房间', desc: '所有房间。可以改房间名和每分欢乐豆。',
+    del: ['解散', '解散房间', '房间里的玩家都会被移出，正在进行的对局会取消。'],
+    cols: [
+      { k: 'name', t: '房间名', edit: 'text' }, { k: 'status', t: '状态', fmt: 'status' }, { k: 'decks', t: '模式', fmt: 'mode' },
+      { k: 'player_count', t: '人数' }, { k: 'bean_rate', t: '每分欢乐豆', edit: 'int' }, { k: 'round', t: '已打局数' }, { k: 'updated_at', t: '最近活动', fmt: 'ago' },
+    ],
+  },
+  players: {
+    label: '房间里的玩家', desc: '现在在房间里的玩家。可以改名字和积分。',
+    del: ['移出', '移出房间', '如果正在对局，本局会被取消。'],
+    cols: [
+      { k: 'name', t: '名字', edit: 'text' }, { k: 'room', t: '所在房间' }, { k: 'seat', t: '座位', fmt: 'seat' },
+      { k: 'score', t: '积分', edit: 'int' }, { k: 'card_count', t: '手牌数' }, { k: 'joined_at', t: '加入时间', fmt: 'ago' },
+    ],
+  },
+  messages: {
+    label: '聊天记录', desc: '所有房间的聊天消息，最新的在最上面。',
+    del: ['删除', '删除消息', '这条消息会从聊天记录里消失。'],
+    cols: [
+      { k: 'created_at', t: '时间', fmt: 'time' }, { k: 'room', t: '房间' }, { k: 'name', t: '发送人' }, { k: 'text', t: '内容', edit: 'text', wide: true },
+    ],
+  },
+  bans: {
+    label: '封禁记录', desc: '所有封禁，包括已经过期的。可以改原因和解封时间（清空表示永久）。',
+    del: ['解封', '解封', '对方马上就能重新进入网站。'],
+    cols: [
+      { k: 'name', t: '玩家' }, { k: 'active', t: '状态', fmt: 'active' }, { k: 'reason', t: '原因', edit: 'text' },
+      { k: 'until', t: '解封时间', edit: 'datetime', fmt: 'until' }, { k: 'ip', t: 'IP' }, { k: 'created_at', t: '封禁时间', fmt: 'ago' },
+    ],
+  },
+  allowed_users: {
+    label: '已授权设备', desc: '输过访问密钥的设备。撤销后对方需要重新输入密钥。',
+    del: ['撤销', '撤销授权', '这台设备下次进入需要重新输入访问密钥。'],
+    cols: [
+      { k: 'name', t: '玩家' }, { k: 'is_admin', t: '身份', fmt: 'admin' }, { k: 'ip', t: 'IP' },
+      { k: 'last_seen', t: '最近活跃', fmt: 'ago' }, { k: 'created_at', t: '授权时间', fmt: 'ago' }, { k: 'key', t: 'UID', fmt: 'uid' },
+    ],
+  },
+};
+
+const pad2 = (n) => String(n).padStart(2, '0');
+const fullTime = (t) => { const d = new Date(t); return `${d.getMonth() + 1}-${d.getDate()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
+const toLocalInput = (t) => { if (!t) return ''; const d = new Date(t); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
+
+function dataCell(col, v) {
+  if (col.fmt === 'beans') return beans(v);
+  if (v === null || v === undefined || v === '') {
+    if (col.fmt === 'until') return '<span class="chip warn">永久</span>';
+    return '<span class="null">-</span>';
+  }
+  switch (col.fmt) {
+    case 'ago': return ago(v);
+    case 'time': return fullTime(v);
+    case 'until': return fullTime(v);
+    case 'uid': return `<code title="${esc(v)}">${esc(String(v).slice(0, 8))}</code>`;
+    case 'status': { const [t, c] = STATUS[v] || [v, 'idle']; return `<span class="status ${c}"><i></i>${t}</span>`; }
+    case 'mode': return modeText(v);
+    case 'seat': return `${v + 1} 号`;
+    case 'active': return v ? '<span class="chip warn">封禁中</span>' : '<span class="chip">已过期</span>';
+    case 'admin': return v ? '<span class="chip accent">管理员</span>' : '玩家';
+    default: return esc(v);
+  }
+}
+
+async function adminData(main) {
+  main.innerHTML = `
+    <div class="admin-head">
+      <h1 class="serif">数据管理</h1>
+    </div>
+    <form class="admin-card beans-form rise" id="beanForm">
+      <div class="card-title">${bean(18)}发 / 扣欢乐豆</div>
+      <div class="bf-row">
+        <select id="bfUser"><option value="">加载中…</option></select>
+        <input id="bfAmount" type="number" step="1" placeholder="数量（负数是扣除）" inputmode="numeric">
+        <button class="btn primary" type="submit">确定</button>
+      </div>
+      <div class="bf-quick">${[100, 500, 1000, 5000, -500].map((n) => `<button type="button" class="chip-btn" data-amt="${n}">${n > 0 ? '+' : ''}${fmt(n)}</button>`).join('')}</div>
+    </form>
+    <div class="admin-card rise" style="--i:1">
+      <div class="data-tabs" id="dataTabs">${Object.entries(DATA_TABLES).map(([k, t]) => `<button data-t="${k}">${t.label}</button>`).join('')}</div>
+      <p class="muted small data-desc" id="dataDesc"></p>
+      <form class="user-search" id="dataSearch"><input id="dataQ" placeholder="搜索…" autocomplete="off"><button class="btn" type="submit">搜索</button></form>
+      <div id="dataGrid"><div class="center-block"><div class="spinner"></div></div></div>
+    </div>
+    <details class="admin-card adv rise" style="--i:2">
+      <summary>高级：直接输入 SQL 命令（懂 SQL 才用）</summary>
+      <div id="sqlBox"></div>
+    </details>`;
+  adminSql(document.getElementById('sqlBox'));
+
+  // 发豆
+  const users = await adminRpc('admin_users');
+  const sel = document.getElementById('bfUser');
+  if (users && sel) {
+    sel.innerHTML = '<option value="">选择玩家…</option><option value="*">所有玩家</option>' +
+      users.users.map((u) => `<option value="${u.user_id}">${esc(u.name)}（${fmt(u.beans)} 豆 · ${esc(u.user_id.slice(0, 8))}）</option>`).join('');
+  }
+  main.querySelectorAll('[data-amt]').forEach((b) => { b.onclick = () => { document.getElementById('bfAmount').value = b.dataset.amt; }; });
+  document.getElementById('beanForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const who = sel.value;
+    const n = Math.trunc(Number(document.getElementById('bfAmount').value));
+    if (!who) { toast('先选一个玩家', true); return; }
+    if (!n) { toast('填一个数量，不能是 0', true); return; }
+    const name = who === '*' ? '所有玩家' : sel.selectedOptions[0].textContent.split('（')[0];
+    if (!(await confirmBox(n > 0 ? '发欢乐豆' : '扣欢乐豆', `给「${name}」${n > 0 ? '发' : '扣'} ${fmt(Math.abs(n))} 个欢乐豆？${n < 0 ? '最多扣到 0。' : ''}`, '确定'))) return;
+    const r = await adminRpc('admin_add_beans', { p_user: who === '*' ? null : who, p_delta: n });
+    if (r) {
+      toast(`已${n > 0 ? '发给' : '扣除'} ${r.count} 个玩家`);
+      document.getElementById('bfAmount').value = '';
+      if (S.data.table === 'wallets') loadDataGrid();
+    }
+  };
+
+  // 表格
+  main.querySelectorAll('[data-t]').forEach((b) => {
+    b.onclick = () => { S.data = { table: b.dataset.t, q: '', offset: 0 }; document.getElementById('dataQ').value = ''; loadDataGrid(); };
+  });
+  document.getElementById('dataSearch').onsubmit = (e) => {
+    e.preventDefault();
+    S.data.q = document.getElementById('dataQ').value.trim();
+    S.data.offset = 0;
+    loadDataGrid();
+  };
+  document.getElementById('dataQ').value = S.data.q;
+  loadDataGrid();
+}
+
+async function loadDataGrid() {
+  const { table, q, offset } = S.data;
+  const def = DATA_TABLES[table];
+  document.querySelectorAll('#dataTabs [data-t]').forEach((b) => b.classList.toggle('on', b.dataset.t === table));
+  const desc = document.getElementById('dataDesc');
+  if (desc) desc.textContent = def.desc;
+  const box = document.getElementById('dataGrid');
+  if (!box) return;
+  box.classList.add('loading');
+  const d = await adminRpc('admin_table', { p_table: table, p_q: q || null, p_offset: offset });
+  box.classList.remove('loading');
+  if (!d || S.data.table !== table || S.adminTab !== 'data') return;
+  if (!d.rows.length) {
+    box.innerHTML = `<div class="empty small"><p>${q ? '没有搜到符合的记录' : '这里还没有数据'}</p></div>`;
+    return;
+  }
+  const page = Math.floor(offset / 50) + 1;
+  const pages = Math.max(1, Math.ceil(d.total / 50));
+  box.innerHTML = `
+    <div class="table-wrap"><table class="data grid">
+      <thead><tr>${def.cols.map((c) => `<th>${c.t}${c.edit ? ' <span class="pen">✎</span>' : ''}</th>`).join('')}<th></th></tr></thead>
+      <tbody>${d.rows.map((r, i) => `
+        <tr data-i="${i}">${def.cols.map((c) => `<td class="${c.edit ? 'editable' : ''}${c.wide ? ' wide' : ''}" data-col="${c.k}">${dataCell(c, r[c.k])}</td>`).join('')}
+          <td class="act"><button class="btn sm danger" data-del="${i}">${def.del[0]}</button></td>
+        </tr>`).join('')}</tbody>
+    </table></div>
+    <div class="pager">
+      <span class="muted small">共 ${fmt(d.total)} 条${pages > 1 ? ` · 第 ${page} / ${pages} 页` : ''}</span>
+      ${pages > 1 ? `<button class="btn sm" id="pgPrev" ${page <= 1 ? 'disabled' : ''}>上一页</button><button class="btn sm" id="pgNext" ${page >= pages ? 'disabled' : ''}>下一页</button>` : ''}
+    </div>`;
+  const prev = document.getElementById('pgPrev');
+  if (prev) prev.onclick = () => { S.data.offset = Math.max(0, offset - 50); loadDataGrid(); };
+  const next = document.getElementById('pgNext');
+  if (next) next.onclick = () => { S.data.offset = offset + 50; loadDataGrid(); };
+
+  box.querySelectorAll('[data-del]').forEach((b) => {
+    b.onclick = async () => {
+      const r = d.rows[+b.dataset.del];
+      const who = r.name ? `「${r.name}」` : '';
+      if (!(await confirmBox(def.del[1] + who, def.del[2], def.del[0], true))) return;
+      const res = await adminRpc('admin_delete', { p_table: table, p_key: r.key });
+      if (res) { toast('操作成功'); loadDataGrid(); }
+    };
+  });
+
+  box.querySelectorAll('td.editable').forEach((td) => {
+    td.onclick = () => {
+      if (td.classList.contains('editing')) return;
+      const row = d.rows[+td.parentElement.dataset.i];
+      const col = def.cols.find((c) => c.k === td.dataset.col);
+      const old = row[col.k];
+      const type = { int: 'number', date: 'date', datetime: 'datetime-local', text: 'text' }[col.edit];
+      const init = col.edit === 'datetime' ? toLocalInput(old) : (old ?? '');
+      td.classList.add('editing');
+      td.innerHTML = `
+        <div class="cell-edit">
+          <input type="${type}" value="${esc(init)}" ${col.edit === 'int' ? 'step="1"' : ''} ${col.edit === 'text' ? 'maxlength="100"' : ''}>
+          <button class="ce-ok" title="保存（回车）">✓</button><button class="ce-no" title="取消（Esc）">✕</button>
+        </div>
+        ${col.edit === 'datetime' ? '<div class="ce-hint">清空表示永久</div>' : ''}`;
+      const input = td.querySelector('input');
+      input.focus();
+      if (input.select && col.edit !== 'date' && col.edit !== 'datetime') input.select();
+      const cancel = () => { td.classList.remove('editing'); td.innerHTML = dataCell(col, old); };
+      const save = async () => {
+        let v = input.value;
+        if (col.edit === 'datetime' && v) v = new Date(v).toISOString();
+        if (String(v) === String(old ?? '')) { cancel(); return; }
+        input.disabled = true;
+        const res = await adminRpc('admin_edit', { p_table: table, p_key: row.key, p_col: col.k, p_val: v });
+        if (res) {
+          toast('已保存');
+          loadDataGrid();
+        } else {
+          input.disabled = false;
+          input.focus();
+        }
+      };
+      td.querySelector('.ce-ok').onclick = (e) => { e.stopPropagation(); save(); };
+      td.querySelector('.ce-no').onclick = (e) => { e.stopPropagation(); cancel(); };
+      input.onkeydown = (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); save(); }
+        if (e.key === 'Escape') cancel();
+      };
+    };
+  });
+}
+
 const SNIPPETS = [
   ['所有房间', 'select id, name, status, decks, round, updated_at\nfrom rooms\norder by updated_at desc;'],
   ['所有玩家', 'select p.name, p.score, p.seat, p.card_count, r.name as room\nfrom players p join rooms r on r.id = p.room_id\norder by r.name, p.seat;'],
@@ -1437,11 +1665,8 @@ function cellHtml(v) {
 
 function adminSql(main) {
   main.innerHTML = `
-    <div class="admin-head">
-      <h1 class="serif">SQL 控制台</h1>
-      <span class="chip warn">以数据库所有者身份执行</span>
-    </div>
-    <div class="admin-card sql-card">
+    <p class="muted small">这里可以直接输入 SQL 命令，以数据库所有者身份执行，写错可能会删掉数据。不懂 SQL 的话用上面的表格就够了。</p>
+    <div class="sql-card">
       <div class="snippets">${SNIPPETS.map((s, i) => `<button class="chip-btn" data-s="${i}">${s[0]}</button>`).join('')}</div>
       <textarea id="sqlInput" spellcheck="false" autocomplete="off">${esc(sessionStorage.getItem('ddz_sql') || SNIPPETS[0][1])}</textarea>
       <div class="sql-bar">

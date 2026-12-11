@@ -923,6 +923,141 @@ begin
   return jsonb_build_object('ok', true, 'removed', n);
 end $$;
 
+-- ========== 数据管理（不用写 SQL 的表格界面） ==========
+-- 允许在页面上修改的列和类型
+create or replace function public._admin_cols(p_table text) returns jsonb
+language sql immutable as $$
+  select (case p_table
+    when 'wallets' then '{"name":"text","beans":"int","last_claim":"date"}'
+    when 'rooms' then '{"name":"text","bean_rate":"int"}'
+    when 'players' then '{"name":"text","score":"int"}'
+    when 'messages' then '{"text":"text"}'
+    when 'bans' then '{"reason":"text","until":"timestamptz"}'
+    when 'allowed_users' then '{}'
+  end)::jsonb
+$$;
+
+create or replace function public.admin_table(p_table text, p_q text default null, p_offset int default 0) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare q text := '%' || coalesce(btrim(p_q), '') || '%'; rows jsonb; total int; off int := greatest(coalesce(p_offset, 0), 0);
+begin
+  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  if p_table = 'wallets' then
+    select count(*) into total from wallets w where coalesce(w.name, '') ilike q or w.user_id::text ilike q;
+    select jsonb_agg(x) into rows from (
+      select w.user_id::text as key, coalesce(w.name, '玩家') as name, w.beans, w.last_claim, w.updated_at
+      from wallets w where coalesce(w.name, '') ilike q or w.user_id::text ilike q
+      order by w.beans desc, w.updated_at desc limit 50 offset off) x;
+  elsif p_table = 'rooms' then
+    select count(*) into total from rooms r where r.name ilike q;
+    select jsonb_agg(x) into rows from (
+      select r.id::text as key, r.name, r.status, r.decks, r.bean_rate, r.round,
+             (select count(*) from players p where p.room_id = r.id) as player_count, r.updated_at
+      from rooms r where r.name ilike q order by r.updated_at desc limit 50 offset off) x;
+  elsif p_table = 'players' then
+    select count(*) into total from players p join rooms r on r.id = p.room_id where p.name ilike q or r.name ilike q;
+    select jsonb_agg(x) into rows from (
+      select p.room_id::text || ':' || p.user_id::text as key, p.name, r.name as room, p.seat, p.score, p.card_count, p.joined_at
+      from players p join rooms r on r.id = p.room_id where p.name ilike q or r.name ilike q
+      order by r.updated_at desc, p.seat limit 50 offset off) x;
+  elsif p_table = 'messages' then
+    select count(*) into total from messages m where m.text ilike q or m.name ilike q;
+    select jsonb_agg(x) into rows from (
+      select m.id::text as key, m.created_at, r.name as room, m.name, m.text
+      from messages m join rooms r on r.id = m.room_id where m.text ilike q or m.name ilike q
+      order by m.id desc limit 50 offset off) x;
+  elsif p_table = 'bans' then
+    select count(*) into total from bans b where coalesce(b.name, '') ilike q or coalesce(b.reason, '') ilike q or coalesce(b.ip, '') ilike q;
+    select jsonb_agg(x) into rows from (
+      select b.id::text as key, coalesce(b.name, '玩家') as name, b.reason, b.ip, b.until, b.created_at,
+             (b.until is null or b.until > now()) as active
+      from bans b where coalesce(b.name, '') ilike q or coalesce(b.reason, '') ilike q or coalesce(b.ip, '') ilike q
+      order by b.created_at desc limit 50 offset off) x;
+  elsif p_table = 'allowed_users' then
+    select count(*) into total from allowed_users a left join wallets w on w.user_id = a.user_id
+      where coalesce(w.name, '') ilike q or coalesce(a.ip, '') ilike q or a.user_id::text ilike q;
+    select jsonb_agg(x) into rows from (
+      select a.user_id::text as key, coalesce(w.name, '玩家') as name, a.ip, a.last_seen, a.created_at,
+             exists (select 1 from admins ad where ad.user_id = a.user_id) as is_admin
+      from allowed_users a left join wallets w on w.user_id = a.user_id
+      where coalesce(w.name, '') ilike q or coalesce(a.ip, '') ilike q or a.user_id::text ilike q
+      order by a.last_seen desc nulls last limit 50 offset off) x;
+  else
+    return jsonb_build_object('error', '没有这个表');
+  end if;
+  return jsonb_build_object('rows', coalesce(rows, '[]'::jsonb), 'total', total);
+end $$;
+
+create or replace function public.admin_edit(p_table text, p_key text, p_col text, p_val text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare typ text := _admin_cols(p_table)->>p_col; v text := nullif(btrim(coalesce(p_val, '')), ''); n int; rid uuid;
+begin
+  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  if typ is null then return jsonb_build_object('error', '这一列不能修改'); end if;
+  if v is null and p_col in ('name', 'text', 'beans', 'bean_rate', 'score') then return jsonb_build_object('error', '不能为空'); end if;
+  begin
+    if p_col = 'beans' and v::int < 0 then return jsonb_build_object('error', '欢乐豆不能是负数'); end if;
+    if p_col = 'bean_rate' and (v::int < 1 or v::int > 100000) then return jsonb_build_object('error', '每分欢乐豆需要在 1 到 100000 之间'); end if;
+    if p_table = 'players' then
+      execute format('update players set %I = $1::%s where room_id = $2::uuid and user_id = $3::uuid', p_col, typ)
+        using v, split_part(p_key, ':', 1), split_part(p_key, ':', 2);
+      get diagnostics n = row_count;
+      perform _touch(split_part(p_key, ':', 1)::uuid);
+    else
+      execute format('update %I set %I = $1::%s where %I = $2::%s', p_table, p_col, typ,
+        case p_table when 'wallets' then 'user_id' else 'id' end,
+        case p_table when 'wallets' then 'uuid' when 'rooms' then 'uuid' else 'bigint' end)
+        using v, p_key;
+      get diagnostics n = row_count;
+      if p_table = 'rooms' then perform _touch(p_key::uuid); end if;
+    end if;
+  exception when others then
+    return jsonb_build_object('error', case when sqlstate in ('22P02', '22007', '22008', '22003')
+      then '格式不对，请检查输入（数字只能填整数，日期像 2026-01-31）' else sqlerrm end);
+  end;
+  if n = 0 then return jsonb_build_object('error', '这条记录已经不存在了'); end if;
+  return jsonb_build_object('ok', true);
+end $$;
+
+create or replace function public.admin_delete(p_table text, p_key text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare n int := 0;
+begin
+  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  begin
+    if p_table = 'wallets' then delete from wallets where user_id = p_key::uuid;
+    elsif p_table = 'rooms' then delete from rooms where id = p_key::uuid;
+    elsif p_table = 'players' then
+      perform _leave(split_part(p_key, ':', 1)::uuid, split_part(p_key, ':', 2)::uuid); n := 1;
+    elsif p_table = 'messages' then delete from messages where id = p_key::bigint;
+    elsif p_table = 'bans' then delete from bans where id = p_key::bigint;
+    elsif p_table = 'allowed_users' then
+      if exists (select 1 from admins where user_id = p_key::uuid) then return jsonb_build_object('error', '不能撤销管理员的授权'); end if;
+      delete from allowed_users where user_id = p_key::uuid;
+    else
+      return jsonb_build_object('error', '没有这个表');
+    end if;
+    if n = 0 then get diagnostics n = row_count; end if;
+  exception when others then
+    return jsonb_build_object('error', sqlerrm);
+  end;
+  return jsonb_build_object('ok', true, 'deleted', n);
+end $$;
+
+-- 发/扣欢乐豆；p_user 为空表示所有玩家
+create or replace function public.admin_add_beans(p_user uuid, p_delta int) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare n int;
+begin
+  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  if p_delta is null or p_delta = 0 then return jsonb_build_object('error', '数量不能是 0'); end if;
+  if abs(p_delta) > 100000000 then return jsonb_build_object('error', '数量太大了'); end if;
+  update wallets set beans = greatest(0, beans + p_delta), updated_at = now()
+  where p_user is null or user_id = p_user;
+  get diagnostics n = row_count;
+  return jsonb_build_object('ok', true, 'count', n);
+end $$;
+
 -- 管理员 SQL 控制台：以数据库所有者身份执行，SELECT 最多返回 500 行
 create or replace function public.admin_sql(p_sql text) returns jsonb
 language plpgsql security definer set search_path = public as $$

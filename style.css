@@ -705,6 +705,51 @@ table.users tr.is-banned td { background: #FFF8F6; }
 .ap-kick.ban { display: inline-flex; align-items: center; justify-content: center; }
 .ap-kick.ban svg { width: 12px; height: 12px; }
 
+/* ========== 数据管理 ========== */
+.beans-form .card-title { gap: 8px; }
+.bf-row { display: flex; gap: 8px; }
+.bf-row select {
+  flex: 1.4; min-width: 0; height: 42px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--border-2);
+  background: var(--surface); color: var(--text); font: 14px var(--sans); outline: none; cursor: pointer;
+}
+.bf-row select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(217, 119, 87, .15); }
+.bf-row input { flex: 1; min-width: 0; }
+.bf-row .btn { height: 42px; }
+.bf-quick { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+.data-tabs { display: flex; gap: 4px; flex-wrap: wrap; padding: 3px; border-radius: 12px; background: var(--bg-3); margin-bottom: 10px; }
+.data-tabs button {
+  flex: 1; min-width: max-content; height: 34px; padding: 0 12px; border: 0; border-radius: 9px; background: transparent; cursor: pointer;
+  font: 500 13px var(--sans); color: var(--muted); transition: background .15s, color .15s, box-shadow .15s;
+}
+.data-tabs button:hover { color: var(--text); }
+.data-tabs button.on { background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm); }
+.data-desc { margin: 0 0 10px; }
+#dataGrid { transition: opacity .2s; }
+#dataGrid.loading { opacity: .5; pointer-events: none; }
+table.grid td { vertical-align: middle; }
+table.grid td.wide { white-space: normal; min-width: 220px; max-width: 420px; }
+table.grid td.act { text-align: right; width: 1%; }
+table.grid th .pen { color: var(--accent); font-weight: 400; }
+table.grid td.editable { cursor: pointer; position: relative; }
+table.grid td.editable:not(.editing):hover { background: var(--accent-soft); box-shadow: inset 0 0 0 1px #F1D5C8; }
+table.grid td.editable:not(.editing):hover::after { content: "✎"; position: absolute; right: 6px; top: 50%; transform: translateY(-50%); color: var(--accent); font-size: 12px; }
+table.grid td.editing { padding: 4px 6px; background: var(--surface); overflow: visible; }
+.cell-edit { display: flex; align-items: center; gap: 4px; }
+.cell-edit input { height: 32px !important; min-width: 120px; padding: 0 8px !important; font-size: 13px !important; border-radius: 8px !important; }
+.cell-edit button { width: 28px; height: 28px; flex-shrink: 0; border-radius: 7px; border: 1px solid var(--border-2); background: var(--surface); cursor: pointer; font-size: 13px; }
+.cell-edit .ce-ok { background: var(--accent); border-color: var(--accent); color: #fff; }
+.cell-edit .ce-no { color: var(--muted); }
+.ce-hint { font-size: 11px; color: var(--faint); margin-top: 2px; }
+.pager { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.pager .muted { margin-right: auto; }
+details.adv summary { cursor: pointer; font-weight: 600; color: var(--muted); list-style: none; display: flex; align-items: center; gap: 8px; }
+details.adv summary::-webkit-details-marker { display: none; }
+details.adv summary::before { content: "▸"; transition: transform .2s var(--ease); color: var(--faint); }
+details.adv[open] summary::before { transform: rotate(90deg); }
+details.adv[open] summary { margin-bottom: 12px; color: var(--text); }
+#sqlBox .sql-card { margin-top: 8px; }
+#sqlBox #sqlOut { margin-top: 12px; }
+
 /* ========== 响应式 ========== */
 @media (max-width: 900px) {
   .hero-row { grid-template-columns: 1fr; }
@@ -750,6 +795,8 @@ table.users tr.is-banned td { background: #FFF8F6; }
   .key-row { flex-direction: column; }
   .chat-fab { right: 14px; bottom: 14px; }
   .admin-btn span { display: none; }
+  .bf-row { flex-direction: column; }
+  .data-tabs button { flex: 1 1 30%; }
   .user-search { flex-direction: column; }
   .chat.in-game .chat-fab { top: 38%; right: 8px; width: 42px; height: 42px; }
   .chat-panel, .chat.in-game .chat-panel {
