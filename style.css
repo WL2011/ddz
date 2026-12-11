@@ -846,9 +846,6 @@ details.adv[open] summary { margin-bottom: 12px; color: var(--text); }
 @keyframes fxZoom { 0% { transform: scale(.2) rotate(-12deg); } 55% { transform: scale(1.18) rotate(4deg); } 75% { transform: scale(.94) rotate(-2deg); } 100% { transform: scale(1) rotate(0); } }
 @keyframes fxBobA { 0%, 100% { transform: translateY(18px) rotate(6deg); } 50% { transform: translateY(-26px) rotate(-8deg); } }
 @keyframes fxBobB { 0%, 100% { transform: translateY(-26px) rotate(-8deg); } 50% { transform: translateY(18px) rotate(6deg); } }
-@keyframes fxUp { 0% { transform: translateY(0); } 40% { transform: translateY(-70px) rotate(-14deg) scale(1.1); } 60% { transform: translateY(-60px) rotate(10deg); } 100% { transform: translateY(-90px) rotate(-20deg); } }
-@keyframes fxDown { 0% { transform: translateY(0); } 40% { transform: translateY(70px) rotate(14deg) scale(1.1); } 60% { transform: translateY(60px) rotate(-10deg); } 100% { transform: translateY(90px) rotate(20deg); } }
-@keyframes fxWobble { 0%, 100% { transform: rotate(-3deg); } 50% { transform: rotate(3deg); } }
 @keyframes fxRain { 0% { transform: translateY(-15vh) rotate(0) scale(var(--s)); opacity: 0; } 10% { opacity: 1; } 100% { transform: translateY(110vh) rotate(var(--r)) scale(var(--s)); opacity: 1; } }
 @keyframes fxShake { 0%, 100% { transform: none; } 15% { transform: translate(-8px, 4px) rotate(-1deg); } 30% { transform: translate(7px, -5px) rotate(1deg); } 45% { transform: translate(-6px, -3px); } 60% { transform: translate(5px, 4px); } 75% { transform: translate(-3px, 2px); } }
 
@@ -876,10 +873,6 @@ details.adv[open] summary { margin-bottom: 12px; color: var(--text); }
 .fx-hand { font-size: clamp(54px, 12vw, 110px); display: inline-block; }
 .fx-hand.left { animation: fxBobA .55s ease-in-out .5s infinite; }
 .fx-hand.right { animation: fxBobB .55s ease-in-out .5s infinite; transform: scaleX(-1); }
-.fx-big.cn { font-size: clamp(70px, 17vw, 160px); gap: .04em; }
-.fx-78 .c7 { animation: fxUp 1.4s var(--spring) .45s both; }
-.fx-78 .c8 { animation: fxDown 1.4s var(--spring) .45s both; }
-.fx-78 .fx-stage { animation: fxZoom .6s var(--spring) both, fxWobble .3s ease-in-out .6s 5; }
 .fx-sub {
   margin-top: 8px; padding: 8px 22px; border-radius: 99px; font: 800 clamp(22px, 5vw, 38px)/1.2 var(--sans); letter-spacing: .04em;
   color: #fff; background: linear-gradient(90deg, #FF4D6D, #FF9F43); box-shadow: 0 10px 30px rgba(255, 77, 109, .4);
@@ -890,6 +883,41 @@ details.adv[open] summary { margin-bottom: 12px; color: var(--text); }
   animation: rise .4s var(--ease) .6s both;
 }
 body.fx-shake #app { animation: fxShake .55s ease; }
+
+/* 78：黑板 78 + 13 = 91 */
+@keyframes chalkIn { 0% { opacity: 0; transform: translateY(6px) scale(.6) rotate(-8deg); filter: blur(3px); } 60% { opacity: 1; filter: blur(0); } 100% { opacity: 1; transform: none; } }
+@keyframes drawCheck { to { stroke-dashoffset: 0; } }
+@keyframes boardIn { 0% { transform: translateY(40px) scale(.7) rotate(-4deg); opacity: 0; } 60% { transform: translateY(-6px) scale(1.03) rotate(1deg); opacity: 1; } 100% { transform: none; opacity: 1; } }
+.fx-78 { animation-duration: 3.4s; }
+.fx-board {
+  position: relative; display: flex; align-items: center; gap: clamp(8px, 2vw, 18px);
+  padding: clamp(16px, 4vw, 34px) clamp(14px, 4vw, 46px) clamp(24px, 5vw, 40px); max-width: calc(100vw - 20px);
+  border-radius: 14px; border: clamp(8px, 1.6vw, 14px) solid #8B5A2B;
+  background: radial-gradient(ellipse at 30% 20%, #2E5543 0%, #22433A 55%, #1A352D 100%);
+  box-shadow: inset 0 0 0 2px #6E4520, inset 0 0 40px rgba(0, 0, 0, .35), 0 24px 60px rgba(0, 0, 0, .45);
+  animation: boardIn .55s var(--spring) both;
+}
+.fx-chalk {
+  display: flex; white-space: nowrap;
+  font: 700 clamp(30px, 8vw, 96px)/1 "Chalkboard SE", "Comic Sans MS", "Marker Felt", "Kaiti SC", cursive;
+  color: #F4F1E6; text-shadow: 0 0 2px rgba(255, 255, 255, .6), 1px 1px 0 rgba(255, 255, 255, .15), -1px 0 0 rgba(255, 255, 255, .12);
+}
+.fx-chalk span { display: inline-block; opacity: 0; animation: chalkIn .22s ease-out both; animation-delay: calc(.35s + var(--i) * .11s); }
+.fx-chalk span:nth-last-child(-n+2) { color: #FFE27A; }
+.fx-check { width: clamp(32px, 8vw, 86px); height: auto; overflow: visible; flex-shrink: 0; }
+.fx-check path {
+  fill: none; stroke: #FF4D4D; stroke-width: 7; stroke-linecap: round; stroke-linejoin: round;
+  stroke-dasharray: 90; stroke-dashoffset: 90; animation: drawCheck .45s ease-out 1.85s forwards;
+  filter: drop-shadow(0 0 6px rgba(255, 77, 77, .5));
+}
+.fx-tray { position: absolute; left: 12%; right: 12%; bottom: -6px; height: 8px; border-radius: 3px; background: #6E4520; }
+.fx-tray i { position: absolute; top: -6px; width: 26px; height: 7px; border-radius: 4px; background: #F4F1E6; }
+.fx-tray i:first-child { left: 18%; transform: rotate(-4deg); }
+.fx-tray i:last-child { left: 62%; width: 18px; background: #FFE27A; }
+.fx-sub.nerd { background: linear-gradient(90deg, #FF4D4D, #FF9F43); animation-delay: 2.15s; }
+.fx-78 .fx-who { animation-delay: 2.3s; }
+.fx-rain.late i { animation-delay: calc(2s + var(--d)); }
+
 
 /* ========== 响应式 ========== */
 @media (max-width: 900px) {

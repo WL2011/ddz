@@ -1062,19 +1062,25 @@ function funnyFx({ kind, name }) {
       <div class="fx-sub">SIX SEVEN 🤷</div>
       <div class="fx-who">${esc(name)} 打出了 67！</div>`;
   } else {
+    // 78：数学课代表，黑板上写 78 + 13 = 91
+    const formula = '78 + 13 = 91';
+    const chars = [...formula].map((ch, i) =>
+      `<span class="${ch === ' ' ? 'sp' : ''}" style="--i:${i}">${ch === ' ' ? '&nbsp;' : ch}</span>`).join('');
     el.innerHTML = `
-      <div class="fx-rain">${flyers(['😵‍💫', '💫', '🌀', '🙃'], 16)}</div>
-      <div class="fx-stage">
-        <div class="fx-big cn"><span class="c7">七</span><span>上</span><span class="c8">八</span><span>下</span></div>
+      <div class="fx-rain late">${flyers(['💯', '✏️', '📐', '📏'], 14)}</div>
+      <div class="fx-board">
+        <div class="fx-chalk">${chars}</div>
+        <svg class="fx-check" viewBox="0 0 60 50" aria-hidden="true"><path d="M5 27 L22 43 L55 6" /></svg>
+        <div class="fx-tray"><i></i><i></i></div>
       </div>
-      <div class="fx-sub">心里七上八下！</div>
+      <div class="fx-sub nerd">🤓 满分！</div>
       <div class="fx-who">${esc(name)} 打出了 78！</div>`;
   }
   document.body.appendChild(el);
   document.body.classList.remove('fx-shake');
   void document.body.offsetWidth;
   document.body.classList.add('fx-shake');
-  fxTimer = setTimeout(() => { el.remove(); document.body.classList.remove('fx-shake'); }, 2600);
+  fxTimer = setTimeout(() => { el.remove(); document.body.classList.remove('fx-shake'); }, kind === '78' ? 3400 : 2600);
 }
 
 function confetti() {
