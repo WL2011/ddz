@@ -11,7 +11,7 @@ const S = {
   lobby: null, filter: 'all', lobbyAnimated: false,
   prevActs: {}, dealRound: null, dealAnim: false, bottomRound: null, resultRound: null,
   adminTab: 'overview', wallet: null, data: { table: 'wallets', q: '', offset: 0 },
-  chat: null, bubbles: {},
+  chat: null, bubbles: {}, watching: false, ping: null,
 };
 
 // ---------- 工具 ----------
@@ -36,6 +36,7 @@ const ICON = {
   shield: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/></svg>',
   sun: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
   moon: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5Z"/></svg>',
+  eye: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>',
   lock: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
 };
 
@@ -238,6 +239,10 @@ async function main() {
 }
 
 function cleanup() {
+  if (S.watching && S.roomId) S.sb.rpc('leave_spectate', { p_room: S.roomId });
+  S.watching = false;
+  clearInterval(S.ping);
+  S.ping = null;
   unmountChat();
   if (S.channel) S.sb.removeChannel(S.channel);
   S.channel = null;
@@ -271,7 +276,9 @@ async function route() {
   }
   if (h.startsWith('#/admin')) { showAdmin(); return; }
   const m = h.match(/^#\/room\/([0-9a-f-]{36})/i);
-  if (m) enterRoom(m[1]);
+  const w = h.match(/^#\/watch\/([0-9a-f-]{36})/i);
+  if (w) enterRoom(w[1], true);
+  else if (m) enterRoom(m[1]);
   else showLobby();
 }
 
@@ -643,17 +650,22 @@ function renderRooms() {
         <div class="rc-foot">
           <div class="avatars">${avatars}</div>
           <span class="rc-count">${cnt}/${r.max_players}</span>
-          <button class="btn sm ${canJoin ? 'primary' : ''}" ${canJoin ? '' : 'disabled'} data-join="${r.id}">${label}</button>
+          ${canJoin || inRoom
+            ? `<button class="btn sm primary" data-join="${r.id}">${label}</button>`
+            : `<button class="btn sm" data-watch="${r.id}">${ICON.eye}观战</button>`}
         </div>
       </div>`;
   }).join('');
   box.querySelectorAll('[data-join]').forEach((b) => {
     b.onclick = () => { location.hash = `#/room/${b.dataset.join}`; };
   });
+  box.querySelectorAll('[data-watch]').forEach((b) => {
+    b.onclick = () => { location.hash = `#/watch/${b.dataset.watch}`; };
+  });
 }
 
 // ---------- 房间 ----------
-async function enterRoom(id) {
+async function enterRoom(id, watch = false) {
   S.view = 'room';
   S.roomId = id;
   S.st = null;
@@ -663,12 +675,19 @@ async function enterRoom(id) {
   S.rendered = null;
   $app.innerHTML = '<div class="center-page"><div class="spinner"></div></div>';
   try {
-    await rpc('join_room', { p_room: id, p_name: S.name });
+    if (watch) {
+      const r = await rpc('spectate_room', { p_room: id, p_name: S.name });
+      if (r === 'player') { location.hash = `#/room/${id}`; return; }
+    } else {
+      await rpc('join_room', { p_room: id, p_name: S.name });
+    }
   } catch {
     location.hash = '#/';
     return;
   }
   if (S.roomId !== id) return;
+  S.watching = watch;
+  if (watch) S.ping = setInterval(() => S.sb.rpc('spectate_room', { p_room: id, p_name: S.name }), 20000);
   mountChat();
   S.channel = S.sb
     .channel('room-' + id)
@@ -689,7 +708,7 @@ async function loadRoom() {
   if (seq !== S.loadSeq || S.roomId !== id || S.view !== 'room') return;
   if (error) { if (isBanErr(error.message)) showBanned(error.message); else toast(error.message, true); return; }
   if (!data.room) { toast('房间已解散'); location.hash = '#/'; return; }
-  if (!data.players.some((p) => p.user_id === S.uid)) { toast('你已离开该房间'); location.hash = '#/'; return; }
+  if (!S.watching && !data.players.some((p) => p.user_id === S.uid)) { toast('你已离开该房间'); location.hash = '#/'; return; }
   const prev = S.st;
   if (prev && prev.room.ver === data.room.ver && JSON.stringify(prev.hand) === JSON.stringify(data.hand)) return;
   S.st = data;
@@ -703,11 +722,15 @@ async function loadRoom() {
 }
 
 const me = () => S.st.players.find((p) => p.user_id === S.uid);
+// 观战时用 1 号位的视角
+const viewer = () => (S.watching ? S.st.players.find((p) => p.seat === 0) || S.st.players[0] : me());
+const canJoinNow = () => ['waiting', 'finished'].includes(S.st.room.status) && S.st.players.length < S.st.room.max_players;
 const bySeat = (s) => S.st.players.find((p) => p.seat === s);
 const isHost = () => S.st.room.host === S.uid;
 const inGame = () => ['bidding', 'playing'].includes(S.st.room.status);
 
 async function leave() {
+  if (S.watching) { location.hash = '#/'; return; }
   if (inGame() && !(await confirmBox('离开房间？', '现在离开会取消本局，其他玩家需要重新开始。', '离开', true))) return;
   try { await rpc('leave_room', { p_room: S.roomId }); } catch { return; }
   location.hash = '#/';
@@ -739,8 +762,14 @@ function roomNav(extra = '') {
     <nav class="nav room-nav">
       <button class="btn ghost sm" id="leave">${ICON.back}<span>离开</span></button>
       <div class="nav-title"><span class="serif">${esc(r.name)}</span><span class="chip">${modeText(r.decks)}</span></div>
-      <div class="nav-right">${extra}${themeBtn('icon-only')}${userChip()}</div>
+      <div class="nav-right">${watchChip()}${extra}${themeBtn('icon-only')}${userChip()}</div>
     </nav>`;
+}
+
+function watchChip() {
+  const sp = S.st.spectators || [];
+  if (!sp.length) return '';
+  return `<span class="watch-chip" title="观战：${esc(sp.map((x) => x.name).join('、'))}">${ICON.eye}<b>${sp.length}</b><span class="wc-label"> 人观战</span></span>`;
 }
 
 function bindNav() {
@@ -838,7 +867,10 @@ function renderWaiting() {
         </div>
         <div class="seats">${seats.join('')}</div>
         <div class="room-actions">
-          ${isHost()
+          ${S.watching
+            ? `<div class="waiting-pill">${ICON.eye}你正在观战</div>
+               ${canJoinNow() ? '<button class="btn primary lg" id="joinWatch">加入游戏</button>' : '<p class="muted small">房间已满，可以继续观战</p>'}`
+            : isHost()
             ? `<button class="btn primary lg" id="start" ${enough ? '' : 'disabled'}>开始游戏</button>
                <p class="muted small">${enough ? '人数已够，随时可以开始' : `还差 ${room.min_players - n} 人`}</p>`
             : '<div class="waiting-pill"><span class="pulse-dot"></span>等待房主开始游戏</div>'}
@@ -849,6 +881,8 @@ function renderWaiting() {
   const st = document.getElementById('start');
   if (st) st.onclick = () => act('start_game', {});
   bindRate();
+  const jw = document.getElementById('joinWatch');
+  if (jw) jw.onclick = () => { location.hash = `#/room/${room.id}`; };
   document.getElementById('invite').onclick = async () => {
     try { await navigator.clipboard.writeText(location.href); toast('邀请链接已复制，发给朋友吧'); }
     catch { prompt('复制这个链接发给朋友：', location.href); }
@@ -950,7 +984,7 @@ function msgHtml(m) {
     <div class="msg${mine ? ' me' : ''}">
       <span class="avatar xs${isAdminUid(m.user_id) ? ' is-admin' : ''}">${initial(m.name)}</span>
       <div class="msg-body">
-        <div class="msg-meta">${mine ? '' : `<b>${nameHtml(m.name, isAdminUid(m.user_id))}</b>${isAdminUid(m.user_id) ? adminTag(true) : ''}`}<time>${hhmm(m.created_at)}</time></div>
+        <div class="msg-meta">${mine ? '' : `<b>${nameHtml(m.name, isAdminUid(m.user_id))}</b>${isAdminUid(m.user_id) ? adminTag(true) : ''}${m.spectator ? '<span class="chip spec">观战</span>' : ''}`}<time>${hhmm(m.created_at)}</time></div>
         <div class="msg-text">${esc(m.text)}</div>
       </div>
     </div>`;
@@ -1100,8 +1134,9 @@ function confetti() {
 function renderTable() {
   const { room, players } = S.st;
   const n = players.length;
-  const my = me();
-  const myTurn = room.turn_seat === my.seat;
+  const my = viewer();
+  const myTurn = !S.watching && room.turn_seat === my.seat;
+  const viewTurn = room.turn_seat === my.seat;
   const last = room.last_play && room.last_play.seat !== my.seat ? room.last_play : null;
   const result = room.status === 'finished' ? room.result : null;
 
@@ -1173,7 +1208,15 @@ function renderTable() {
   }
 
   let resultHtml = '';
-  if (result) {
+  if (result && S.watching) {
+    resultHtml = `
+      <div class="result win">
+        <div class="result-emoji">🏆</div>
+        <div class="result-title serif">${result.winner === 'landlord' ? '地主' : '农民'}获胜</div>
+        <div class="result-sub">${result.spring ? '<b>春天</b> · ' : ''}底分 ${room.bid} × ${result.multiplier} 倍 · 每分 ${fmt(result.bean_rate ?? room.bean_rate ?? 100)} 豆</div>
+        <div class="waiting-pill">${ICON.eye}观战中 · 等待下一局</div>
+      </div>`;
+  } else if (result) {
     const iAmLord = my.seat === room.landlord_seat;
     const win = (result.winner === 'landlord') === iAmLord;
     const d = result.beans?.[my.seat] ?? (result.delta?.[my.seat] ?? 0) * (room.bean_rate ?? 100);
@@ -1204,8 +1247,13 @@ function renderTable() {
       <button class="btn" id="hint">提示</button>
       <button class="btn primary" id="play">出牌</button>`;
   }
+  if (S.watching) {
+    controls = `<div class="watch-bar">${ICON.eye}<span>观战中 · <b>${esc(my.name)}</b> 的视角</span>
+      ${canJoinNow() ? '<button class="btn sm primary" id="joinWatch">加入游戏</button>' : ''}</div>`;
+  }
   const myChanged = actChanged(my);
   let myAct = myTurn && !result ? '' : actionHtml(my, myChanged);
+  if (S.watching && viewTurn && !result) myAct = '<div class="thinking"><i></i><i></i><i></i></div>';
   if (result) {
     const left = result.hands?.[my.seat] || [];
     myAct = left.length ? miniCards(left) : '';
@@ -1232,8 +1280,9 @@ function renderTable() {
         <div class="hand" id="hand"></div>
         <div class="mybar">
           ${bubbleFor(my.user_id)}
-          <span class="avatar xs js-myinitial${my.is_admin ? ' is-admin' : ''}">${initial(my.name)}</span>
-          <b class="js-myname${my.is_admin ? ' admin-name' : ''}">${esc(my.name)}</b>${my.is_admin ? adminTag(true) : ''}${roleTag(my)}
+          ${S.watching ? `<span class="chip">${ICON.eye}视角</span>` : ''}
+          <span class="avatar xs${S.watching ? '' : ' js-myinitial'}${my.is_admin ? ' is-admin' : ''}">${initial(my.name)}</span>
+          <b class="${S.watching ? '' : 'js-myname'}${my.is_admin ? ' admin-name' : ''}">${esc(my.name)}</b>${my.is_admin ? adminTag(true) : ''}${roleTag(my)}
           <span class="mb-sep"></span><span>${my.card_count} 张</span>
           <span class="mb-sep"></span>${beans(my.beans)}
           <span class="mb-sep"></span><span>${my.score} 分</span>
@@ -1252,6 +1301,8 @@ function renderTable() {
   if (hint) hint.onclick = () => doHint(last);
   const play = document.getElementById('play');
   if (play) play.onclick = () => doPlay(last);
+  const jw = document.getElementById('joinWatch');
+  if (jw) jw.onclick = () => { location.hash = `#/room/${room.id}`; };
 
   renderHand();
   if (fxQueue.length) funnyFx(fxQueue[fxQueue.length - 1]);
@@ -1294,7 +1345,8 @@ async function doPlay(last) {
 function renderHand() {
   const box = document.getElementById('hand');
   if (!box) return;
-  const cards = R.sortCards(S.st.hand || []);
+  const watchCount = S.watching ? (viewer()?.card_count || 0) : 0;
+  const cards = S.watching ? Array.from({ length: watchCount }, (_, i) => -1 - i) : R.sortCards(S.st.hand || []);
   const n = cards.length;
   const cw = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--cw')) || 60;
   const W = Math.min(box.clientWidth || window.innerWidth, 1100) - 4;
@@ -1308,6 +1360,7 @@ function renderHand() {
     html += '<div class="hand-row">' + cards.slice(r * per, (r + 1) * per)
       .map((c, i) => {
         const style = `--i:${r * per + i};${i ? `margin-left:${(step - cw).toFixed(1)}px` : ''}`;
+        if (c < 0) return `<div class="card back" style="${style}"></div>`;
         return cardHtml(c, S.selected.has(c) ? 'sel' : '', style);
       })
       .join('') + '</div>';
@@ -1315,6 +1368,8 @@ function renderHand() {
   box.innerHTML = html;
   box.classList.toggle('deal', S.dealAnim);
   if (S.dealAnim) setTimeout(() => { S.dealAnim = false; box.classList.remove('deal'); }, 1500);
+  box.classList.toggle('watching', S.watching);
+  if (S.watching) { box.onpointerdown = box.onpointermove = box.onpointerup = null; return; }
   selInfo();
   bindHandDrag(box, cards);
 }

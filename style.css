@@ -925,6 +925,16 @@ body.fx-shake #app { animation: fxShake .55s ease; }
 }
 
 
+/* ========== 观战 ========== */
+.watch-chip { display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 10px; border-radius: 99px; background: var(--surface); border: 1px solid var(--border); font-size: 13px; color: var(--muted); white-space: nowrap; }
+.watch-chip b { color: var(--text); font-variant-numeric: tabular-nums; }
+.watch-bar { display: inline-flex; align-items: center; gap: 8px; padding: 6px 8px 6px 14px; border-radius: 99px; background: var(--surface); border: 1px solid var(--border); font-size: 13px; color: var(--muted); box-shadow: var(--shadow-sm); }
+.watch-bar b { color: var(--text); }
+.watch-bar:not(:has(.btn)) { padding-right: 14px; }
+.waiting-pill svg, .chip svg { flex-shrink: 0; }
+.chip.spec { height: 18px; padding: 0 6px; font-size: 10px; margin-left: 4px; background: var(--blue-soft); color: var(--blue); }
+.hand.watching .card { cursor: default; }
+
 /* ========== 响应式 ========== */
 @media (max-width: 900px) {
   .hero-row { grid-template-columns: 1fr; }
@@ -951,6 +961,8 @@ body.fx-shake #app { animation: fxShake .55s ease; }
   .bean-chip { height: 32px; padding: 0 10px 0 6px; font-size: 13px; }
   .mult-chip { height: 28px; padding: 0 8px; font-size: 12px; }
   .mult-chip .mc-rate { display: none; }
+  .watch-chip .wc-label { display: none; }
+  .watch-chip { height: 28px; padding: 0 8px; }
   .room-head h1 { font-size: 26px; }
   .seats { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; }
   .seat { min-height: 150px; padding: 18px 8px 14px; }

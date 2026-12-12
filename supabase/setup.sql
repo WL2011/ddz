@@ -1,6 +1,7 @@
 -- 斗地主 Supabase 初始化脚本
 -- 在 Supabase 控制台 SQL Editor 中整段运行即可（可重复运行，会清空旧的房间数据）
 
+drop table if exists public.spectators cascade;
 drop table if exists public.messages cascade;
 drop table if exists public.room_secrets cascade;
 drop table if exists public.hands cascade;
@@ -154,12 +155,22 @@ create table public.hands (
   foreign key (room_id, user_id) references public.players(room_id, user_id) on delete cascade
 );
 
+-- 观战者（只看不打，看不到任何人的手牌）
+create table public.spectators (
+  room_id uuid not null references public.rooms(id) on delete cascade,
+  user_id uuid not null,
+  name text not null,
+  last_seen timestamptz not null default now(),
+  primary key (room_id, user_id)
+);
+
 create table public.messages (
   id bigserial primary key,
   room_id uuid not null references public.rooms(id) on delete cascade,
   user_id uuid not null,
   name text not null,
   text text not null,
+  spectator boolean not null default false,
   created_at timestamptz not null default now()
 );
 create index messages_room_idx on public.messages(room_id, id);
@@ -180,6 +191,8 @@ create policy players_read on public.players for select using (public._allowed()
 create policy hands_read_own on public.hands for select using (user_id = auth.uid());
 alter table public.messages enable row level security;
 create policy messages_read on public.messages for select using (public._allowed());
+alter table public.spectators enable row level security;
+revoke all on public.spectators from anon, authenticated;
 
 grant usage on schema public to anon, authenticated;
 grant select on public.rooms, public.players, public.hands, public.messages to anon, authenticated;
@@ -451,6 +464,7 @@ language plpgsql security definer set search_path = public as $$
 declare uid uuid := _uid(); rid uuid; nm text := _clean_name(p_name); multi boolean := p_mode = 'multi';
 begin
   perform _leave_all(uid);
+  delete from spectators where user_id = uid;
   perform _wallet(uid, nm);
   delete from rooms where updated_at < now() - interval '6 hours';
   insert into rooms(name, host, decks, min_players, max_players)
@@ -472,6 +486,7 @@ begin
   select * into r from rooms where id = p_room for update;
   if not found then raise exception '房间不存在'; end if;
   if r.status in ('bidding', 'playing') then raise exception '游戏进行中，无法加入'; end if;
+  delete from spectators where user_id = uid;
   select count(*) into n from players where room_id = p_room;
   if n >= r.max_players then raise exception '房间已满'; end if;
   select min(g) into s from generate_series(0, r.max_players - 1) g
@@ -641,24 +656,54 @@ begin
     'players', coalesce((select jsonb_agg(to_jsonb(p) || jsonb_build_object('beans', coalesce(w.beans, 1000),
                            'is_admin', exists (select 1 from admins ad where ad.user_id = p.user_id)) order by p.seat)
                          from players p left join wallets w on w.user_id = p.user_id where p.room_id = p_room), '[]'::jsonb),
-    'hand', (select to_jsonb(h.cards) from hands h where h.room_id = p_room and h.user_id = uid)
+    'hand', (select to_jsonb(h.cards) from hands h where h.room_id = p_room and h.user_id = uid),
+    'spectators', coalesce((select jsonb_agg(jsonb_build_object('user_id', sp.user_id, 'name', sp.name) order by sp.last_seen)
+                            from spectators sp where sp.room_id = p_room and sp.last_seen > now() - interval '60 seconds'), '[]'::jsonb)
   );
 end $$;
 
 
+-- ========== 观战 ==========
+-- 进入观战（也用作心跳：观战页面每 20 秒调用一次）。返回 'player' 表示你本来就是这个房间的玩家
+create or replace function public.spectate_room(p_room uuid, p_name text) returns text
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := _uid(); nm text := _clean_name(p_name); fresh boolean;
+begin
+  if not exists (select 1 from rooms where id = p_room) then raise exception '房间不存在'; end if;
+  if exists (select 1 from players where room_id = p_room and user_id = uid) then return 'player'; end if;
+  delete from spectators where user_id = uid and room_id <> p_room;
+  delete from spectators where last_seen < now() - interval '10 minutes';
+  fresh := not exists (select 1 from spectators where room_id = p_room and user_id = uid and last_seen > now() - interval '60 seconds');
+  insert into spectators(room_id, user_id, name) values (p_room, uid, nm)
+    on conflict (room_id, user_id) do update set name = excluded.name, last_seen = now();
+  if fresh then perform _touch(p_room); end if;
+  return 'ok';
+end $$;
+
+create or replace function public.leave_spectate(p_room uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  delete from spectators where room_id = p_room and user_id = _uid();
+  if found then perform _touch(p_room); end if;
+end $$;
+
 -- ========== 聊天 ==========
 create or replace function public.send_message(p_room uuid, p_text text) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare uid uuid := _uid(); nm text; t text := btrim(coalesce(p_text, '')); m messages;
+declare uid uuid := _uid(); nm text; t text := btrim(coalesce(p_text, '')); m messages; spec boolean := false;
 begin
   select name into nm from players where room_id = p_room and user_id = uid;
+  if nm is null then
+    select name into nm from spectators where room_id = p_room and user_id = uid;
+    spec := nm is not null;
+  end if;
   if nm is null then raise exception '你不在这个房间'; end if;
   if t = '' then raise exception '消息不能为空'; end if;
   if length(t) > 100 then raise exception '消息最多 100 个字'; end if;
   if (select count(*) from messages where user_id = uid and created_at > now() - interval '10 seconds') >= 5 then
     raise exception '发太快了，歇一会儿';
   end if;
-  insert into messages(room_id, user_id, name, text) values (p_room, uid, nm, t) returning * into m;
+  insert into messages(room_id, user_id, name, text, spectator) values (p_room, uid, nm, t, spec) returning * into m;
   -- 每个房间只保留最近 200 条
   delete from messages where room_id = p_room
     and id < (select id from messages where room_id = p_room order by id desc offset 199 limit 1);
