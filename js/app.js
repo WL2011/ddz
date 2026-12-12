@@ -1048,6 +1048,12 @@ function cardHtml(c, cls = '', style = '') {
   const s = R.SUITS[R.suit(c)];
   return `<div class="card${red} ${cls}" data-c="${c}"${st}><span class="cr">${R.rankLabel(r)}<br>${s}</span><span class="cc">${s}</span></div>`;
 }
+// 管理员观战用：把手牌写成文字，比如「大王 2♠ K♥ …」
+const handText = (cards) => R.sortCards(cards).map((c) => {
+  const r = R.rank(c);
+  const label = r >= 16 ? R.rankLabel(r) : R.rankLabel(r) + R.SUITS[R.suit(c)];
+  return `<span class="hc${R.isRed(c) ? ' red' : ''}">${label}</span>`;
+}).join('');
 const miniCards = (cards, anim = false) =>
   `<div class="mini-cards${anim ? ' pop' : ''}">${R.sortCards(cards).map((c, i) => cardHtml(c, 'mini', `--i:${i}`)).join('')}</div>`;
 
@@ -1137,6 +1143,7 @@ function renderTable() {
   const my = viewer();
   const myTurn = !S.watching && room.turn_seat === my.seat;
   const viewTurn = room.turn_seat === my.seat;
+  const allHands = S.watching ? S.st.all_hands : null;
   const last = room.last_play && room.last_play.seat !== my.seat ? room.last_play : null;
   const result = room.status === 'finished' ? room.result : null;
 
@@ -1171,8 +1178,10 @@ function renderTable() {
     }
     const warn = p.card_count > 0 && p.card_count <= 2 && room.status === 'playing';
     const pos = idx === 0 ? '上家' : idx === k - 1 ? '下家' : '';
+    const seen = allHands && !result ? allHands[p.seat] : null;
     return `
       <div class="pod pod-${slot}${turn ? ' turn' : ''}">
+        <div class="pod-side">
         <div class="pod-info">
           ${bubbleFor(p.user_id)}
           <div class="pod-avatar"><div class="avatar${p.is_admin ? ' is-admin' : ''}">${initial(p.name)}</div><span class="pod-cnt${warn ? ' warn' : ''}" title="剩余手牌">${p.card_count}</span></div>
@@ -1180,6 +1189,8 @@ function renderTable() {
             <div class="pod-name">${nameHtml(p.name, p.is_admin, 'nmt')}${p.is_admin ? adminTag(true) : ''}${roleTag(p)}</div>
             <div class="pod-sub">${beans(p.beans, 12)}${pos ? `<span class="pos">${pos}</span>` : ''}</div>
           </div>
+        </div>
+        ${seen ? `<div class="pod-hand">${handText(seen)}</div>` : ''}
         </div>
         <div class="pod-play">${turn ? '<div class="thinking"><i></i><i></i><i></i></div>' : play}</div>
       </div>`;
@@ -1248,7 +1259,7 @@ function renderTable() {
       <button class="btn primary" id="play">出牌</button>`;
   }
   if (S.watching) {
-    controls = `<div class="watch-bar">${ICON.eye}<span>观战中 · <b>${esc(my.name)}</b> 的视角</span>
+    controls = `<div class="watch-bar">${ICON.eye}<span>观战中 · <b>${esc(my.name)}</b> 的视角</span>${allHands ? '<span class="chip accent">管理员：可看所有手牌</span>' : ''}
       ${canJoinNow() ? '<button class="btn sm primary" id="joinWatch">加入游戏</button>' : ''}</div>`;
   }
   const myChanged = actChanged(my);
@@ -1346,7 +1357,10 @@ function renderHand() {
   const box = document.getElementById('hand');
   if (!box) return;
   const watchCount = S.watching ? (viewer()?.card_count || 0) : 0;
-  const cards = S.watching ? Array.from({ length: watchCount }, (_, i) => -1 - i) : R.sortCards(S.st.hand || []);
+  const seenHand = S.watching && S.st.all_hands ? S.st.all_hands[viewer()?.seat] : null;
+  const cards = S.watching
+    ? (seenHand ? R.sortCards(seenHand) : Array.from({ length: watchCount }, (_, i) => -1 - i))
+    : R.sortCards(S.st.hand || []);
   const n = cards.length;
   const cw = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--cw')) || 60;
   const W = Math.min(box.clientWidth || window.innerWidth, 1100) - 4;

@@ -935,6 +935,19 @@ body.fx-shake #app { animation: fxShake .55s ease; }
 .chip.spec { height: 18px; padding: 0 6px; font-size: 10px; margin-left: 4px; background: var(--blue-soft); color: var(--blue); }
 .hand.watching .card { cursor: default; }
 
+/* 管理员观战：座位下的手牌 */
+.pod-side { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; min-width: 0; }
+.pod-right .pod-side { align-items: flex-end; }
+.pod-top .pod-side { align-items: center; }
+.pod-hand {
+  display: flex; flex-wrap: wrap; gap: 2px 5px; max-width: 280px; padding: 5px 8px; border-radius: 10px;
+  background: var(--pod-bg); border: 1px dashed var(--pod-border); font: 700 12px/1.35 var(--sans); font-variant-numeric: tabular-nums;
+}
+.pod-right .pod-hand { justify-content: flex-end; }
+.pod-top .pod-hand { justify-content: center; }
+.hc { color: var(--text); white-space: nowrap; }
+.hc.red { color: var(--card-red); }
+
 /* ========== 响应式 ========== */
 @media (max-width: 900px) {
   .hero-row { grid-template-columns: 1fr; }
@@ -963,6 +976,7 @@ body.fx-shake #app { animation: fxShake .55s ease; }
   .mult-chip .mc-rate { display: none; }
   .watch-chip .wc-label { display: none; }
   .watch-chip { height: 28px; padding: 0 8px; }
+  .pod-hand { max-width: 100%; padding: 3px 5px; font-size: 10px; gap: 1px 3px; }
   .room-head h1 { font-size: 26px; }
   .seats { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; }
   .seat { min-height: 150px; padding: 18px 8px 14px; }

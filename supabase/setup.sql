@@ -650,9 +650,15 @@ end $$;
 create or replace function public.get_state(p_room uuid) returns jsonb
 language plpgsql security definer set search_path = public stable as $$
 declare uid uuid := _uid();
+  -- 管理员观战（不是这个房间的玩家）时可以看到所有人的手牌
+  see_all boolean := _is_admin() and not exists (select 1 from players where room_id = p_room and user_id = uid);
 begin
   return jsonb_build_object(
     'room', (select to_jsonb(r) from rooms r where r.id = p_room),
+    'all_hands', case when see_all then
+      coalesce((select jsonb_object_agg(p.seat::text, to_jsonb(h.cards))
+                from players p join hands h on h.room_id = p.room_id and h.user_id = p.user_id
+                where p.room_id = p_room), '{}'::jsonb) end,
     'players', coalesce((select jsonb_agg(to_jsonb(p) || jsonb_build_object('beans', coalesce(w.beans, 1000),
                            'is_admin', exists (select 1 from admins ad where ad.user_id = p.user_id)) order by p.seat)
                          from players p left join wallets w on w.user_id = p.user_id where p.room_id = p_room), '[]'::jsonb),
