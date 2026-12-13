@@ -1062,6 +1062,10 @@ function actionHtml(p, anim) {
   if (!a) return '';
   if (a.pass) return `<div class="say${anim ? ' pop' : ''}">不要</div>`;
   if (a.bid !== undefined) return `<div class="say${anim ? ' pop' : ''}${a.bid ? ' bid' : ''}">${a.bid ? a.bid + ' 分' : '不叫'}</div>`;
+  if (a.custom) {
+    return `<div class="mini-cards custom-cards${anim ? ' pop' : ''}">${a.custom.map((t, i) => `<div class="card mini custom" style="--i:${i}"><span>${esc(t)}</span></div>`).join('')}</div>` +
+      `<div class="ptype custom${anim ? ' pop' : ''}">✦ ${esc(a.name || '自定义')}</div>`;
+  }
   if (a.cards) {
     const bomb = a.t === 'bomb' || a.t === 'rocket';
     return miniCards(a.cards, anim) + (a.t ? `<div class="ptype${bomb ? ' boom' : ''}${anim && bomb ? ' pop' : ''}">${R.playName(a)}</div>` : '');
@@ -1256,7 +1260,8 @@ function renderTable() {
     controls = `
       <button class="btn" id="pass" ${last ? '' : 'disabled'}>不要</button>
       <button class="btn" id="hint">提示</button>
-      <button class="btn primary" id="play">出牌</button>`;
+      <button class="btn primary" id="play">出牌</button>
+      ${my.is_admin ? '<button class="btn admin-play" id="customPlay">✦ 自定义出牌</button>' : ''}`;
   }
   if (S.watching) {
     controls = `<div class="watch-bar">${ICON.eye}<span>观战中 · <b>${esc(my.name)}</b> 的视角</span>${allHands ? '<span class="chip accent">管理员：可看所有手牌</span>' : ''}
@@ -1312,6 +1317,8 @@ function renderTable() {
   if (hint) hint.onclick = () => doHint(last);
   const play = document.getElementById('play');
   if (play) play.onclick = () => doPlay(last);
+  const cp = document.getElementById('customPlay');
+  if (cp) cp.onclick = customPlayDialog;
   const jw = document.getElementById('joinWatch');
   if (jw) jw.onclick = () => { location.hash = `#/room/${room.id}`; };
 
@@ -1341,6 +1348,44 @@ function doHint(last) {
   S.hintIdx++;
   S.selected = new Set(h);
   renderHand();
+}
+
+// 管理员自定义出牌
+function customPlayDialog() {
+  return modal(`
+    <h3 class="serif">✦ 自定义出牌</h3>
+    <p class="muted">只有管理员能用。牌和牌型都自己填，出了之后谁都管不上，也不会用掉你的真实手牌。</p>
+    <label class="field-label">出的牌（用空格隔开，最多 20 张）</label>
+    <input id="cpCards" placeholder="例如：K S K B L" maxlength="80" autocomplete="off">
+    <label class="field-label">牌型名字</label>
+    <input id="cpName" placeholder="例如：天胡" maxlength="12" autocomplete="off">
+    <div class="cp-preview" id="cpPreview"></div>
+    <div class="modal-row">
+      <button class="btn ghost" data-x="no">取消</button>
+      <button class="btn primary" data-x="ok">出牌</button>
+    </div>`, (w, done) => {
+    const cards = w.querySelector('#cpCards');
+    const name = w.querySelector('#cpName');
+    const prev = w.querySelector('#cpPreview');
+    const labels = () => cards.value.trim().split(/[\s,，、]+/).filter(Boolean).slice(0, 20).map((x) => x.slice(0, 4));
+    const update = () => {
+      const ls = labels();
+      prev.innerHTML = ls.length
+        ? actionHtml({ last_action: { custom: ls, name: name.value.trim() || '牌型名字' } }, false)
+        : '<span class="muted small">预览会显示在这里</span>';
+    };
+    cards.oninput = update;
+    name.oninput = update;
+    update();
+    setTimeout(() => cards.focus(), 50);
+    w.querySelector('[data-x=no]').onclick = () => done(false);
+    w.querySelector('[data-x=ok]').onclick = async () => {
+      if (!labels().length) { cards.classList.remove('shake'); void cards.offsetWidth; cards.classList.add('shake'); cards.focus(); return; }
+      if (!name.value.trim()) { name.classList.remove('shake'); void name.offsetWidth; name.classList.add('shake'); name.focus(); return; }
+      if (await act('admin_custom_play', { p_cards: labels().join(' '), p_name: name.value.trim() })) { S.selected.clear(); done(true); }
+    };
+    name.onkeydown = (e) => { if (e.key === 'Enter') w.querySelector('[data-x=ok]').click(); };
+  });
 }
 
 async function doPlay(last) {

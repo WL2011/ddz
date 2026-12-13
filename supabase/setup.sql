@@ -326,6 +326,8 @@ create or replace function public._beats(a jsonb, b jsonb) returns boolean
 language plpgsql immutable as $$
 begin
   if b is null then return true; end if;
+  -- 管理员自定义出的牌谁都管不上
+  if b->>'t' = 'custom' then return false; end if;
   if a->>'t' = 'rocket' then return true; end if;
   if b->>'t' = 'rocket' then return false; end if;
   if a->>'t' = 'bomb' then
@@ -627,6 +629,31 @@ begin
   else
     update players set last_action = null where room_id = p_room and seat = nxt;
   end if;
+end $$;
+
+-- 管理员自定义出牌：牌和牌型名字自己填，谁都管不上（不消耗真实手牌）
+create or replace function public.admin_custom_play(p_room uuid, p_cards text, p_name text) returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  uid uuid := _uid(); r rooms; me int; n int; nxt int; p jsonb;
+  labels text[]; nm text := left(btrim(coalesce(p_name, '')), 12);
+begin
+  if not _is_admin() then raise exception '只有管理员可以自定义出牌'; end if;
+  select * into r from rooms where id = p_room for update;
+  if not found or r.status <> 'playing' then raise exception '现在不能出牌'; end if;
+  select seat into me from players where room_id = p_room and user_id = uid;
+  if me is null or me <> r.turn_seat then raise exception '还没轮到你'; end if;
+  labels := array(select left(x, 4) from regexp_split_to_table(btrim(coalesce(p_cards, '')), '[\s,，、]+') x where x <> '' limit 20);
+  if coalesce(array_length(labels, 1), 0) = 0 then raise exception '请填写要出的牌'; end if;
+  if nm = '' then raise exception '请填写牌型名字'; end if;
+  select count(*) into n from players where room_id = p_room;
+  p := jsonb_build_object('t', 'custom', 'name', nm, 'labels', to_jsonb(labels), 'seat', me,
+                          'r', 999, 'n', 1, 'len', array_length(labels, 1));
+  nxt := (me + 1) % n;
+  update players set last_action = jsonb_build_object('custom', to_jsonb(labels), 'name', nm)
+    where room_id = p_room and user_id = uid;
+  update players set last_action = null where room_id = p_room and seat = nxt;
+  update rooms set last_play = p, turn_seat = nxt, message = null, ver = ver + 1, updated_at = now() where id = p_room;
 end $$;
 
 create or replace function public.pass_turn(p_room uuid) returns void

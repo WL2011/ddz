@@ -24,7 +24,7 @@ export const TYPE_NAMES = {
 };
 
 // 牌型显示名
-export const playName = (p) => TYPE_NAMES[p?.t] || '';
+export const playName = (p) => (p?.t === 'custom' ? p.name || '自定义' : TYPE_NAMES[p?.t] || '');
 
 export const sortCards = (cards) =>
   [...cards].sort((a, b) => rank(b) - rank(a) || suit(a) - suit(b) || a - b);
@@ -97,6 +97,7 @@ export function classify(cards, decks) {
 
 export function beats(a, b) {
   if (!b) return true;
+  if (b.t === 'custom') return false; // 管理员自定义出的牌谁都管不上
   if (a.t === 'rocket') return true;
   if (b.t === 'rocket') return false;
   if (a.t === 'bomb') {
