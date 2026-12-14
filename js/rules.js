@@ -72,7 +72,8 @@ export function classify(cards, decks, special = true) {
     if (L === 4 && c[14] === 1 && c[13] === 1 && c[4] === 1 && c[7] === 1) add('ak47', 14);
   }
 
-  if ((decks === 1 && L === 2 && c[16] === 1 && c[17] === 1) ||
+  // 王炸：一张小王 + 一张大王（几副牌都一样）；两副牌的四张王是更大的王炸
+  if ((L === 2 && c[16] === 1 && c[17] === 1) ||
       (decks === 2 && L === 4 && c[16] === 2 && c[17] === 2)) add('rocket', 17);
 
   if (ranks.length === 1) {
@@ -129,7 +130,7 @@ export function beats(a, b) {
   if (pa !== pb) return pa > pb;
   if (a.t === 'bomb') return a.len > b.len || (a.len === b.len && a.r > b.r);
   if (a.t === 'b67' || a.t === 'ak47') return true; // 同级的 67、AK47 可以压同级的
-  if (pa > 0) return false;                  // 王炸只有一个
+  if (a.t === 'rocket') return a.len > b.len;          // 四张王压两张王
   if (a.t !== b.t || a.n !== b.n || a.len !== b.len) return false;
   // 自定义：67 可以压 67，78 可以压 78
   if (a.t === 'pair' && a.r === b.r && a.r % 1 !== 0) return true;
@@ -163,7 +164,7 @@ export function hints(hand, last, decks, special = true) {
   const wings = (need, w, exclude) => {
     const out = [];
     for (const r of pick(w, 2, exclude)) {
-      if (r >= 16 && w === 1 && cnt(16) && cnt(17) && decks === 1) continue; // 不拆王炸
+      if (r >= 16 && w === 1 && cnt(16) && cnt(17)) continue; // 不拆王炸
       out.push(...by[r].slice(0, w));
       if (out.length >= need * w) return out.slice(0, need * w);
     }
@@ -228,7 +229,7 @@ export function hints(hand, last, decks, special = true) {
   bombs.sort((a, b) => a.length - b.length || rank(a[0]) - rank(b[0]));
   res.push(...bombs);
   res.push(...b67(3));
-  if (decks === 1 && cnt(16) === 1 && cnt(17) === 1) res.push([...by[16], ...by[17]]);
+  if (cnt(16) && cnt(17)) res.push([by[16][0], by[17][0]]);
   if (decks === 2 && cnt(16) === 2 && cnt(17) === 2) res.push([...by[16], ...by[17]]);
   res.push(...b67(4));
 

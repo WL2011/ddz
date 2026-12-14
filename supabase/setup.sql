@@ -266,7 +266,8 @@ begin
   end loop;
 
   if t = 'rocket' then
-    ok := (decks = 1 and total = 2 and cnt[16] = 1 and cnt[17] = 1)
+    -- 一张小王 + 一张大王（几副牌都一样）；两副牌的四张王是更大的王炸
+    ok := (total = 2 and cnt[16] = 1 and cnt[17] = 1)
        or (decks = 2 and total = 4 and cnt[16] = 2 and cnt[17] = 2);
     if ok then return jsonb_build_object('t', 'rocket', 'r', 17, 'n', 1, 'len', total); end if;
     return null;
@@ -377,7 +378,8 @@ begin
   end if;
   -- 同级的 67、AK47 可以压同级的
   if a->>'t' in ('b67', 'ak47') then return true; end if;
-  -- 王炸只有一个
+  -- 四张王压两张王
+  if a->>'t' = 'rocket' then return (a->>'len')::int > (b->>'len')::int; end if;
   if pa > 0 then return false; end if;
   -- 自定义：67 可以压 67，78 可以压 78
   if a->>'t' = 'pair' and b->>'t' = 'pair' and (a->>'r')::numeric = (b->>'r')::numeric
