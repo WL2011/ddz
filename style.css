@@ -966,6 +966,24 @@ body.fx-shake #app { animation: fxShake .55s ease; }
 .field-label { font-size: 13px; color: var(--muted); margin-top: 4px; }
 .cp-preview { min-height: 64px; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 10px; border-radius: 12px; background: var(--bg-2); --mw: 32px; }
 
+/* ========== 全站公告 ========== */
+@keyframes annIn { from { transform: translateY(-100%); opacity: 0; } to { transform: none; opacity: 1; } }
+#announce { position: relative; z-index: 40; }
+#announce.show .ann-inner { animation: annIn .4s var(--spring) both; }
+#announce.hide { opacity: 0; transition: opacity .25s; }
+.ann-inner {
+  display: flex; align-items: center; gap: 10px; padding: 9px 14px; min-height: 42px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-2)); color: var(--on-accent);
+  font-size: 14px; font-weight: 600; box-shadow: 0 2px 10px rgba(var(--accent-rgb), .25);
+}
+.ann-icon { display: inline-flex; flex-shrink: 0; animation: floaty 2.4s ease-in-out infinite; }
+.ann-text { flex: 1; min-width: 0; word-break: break-word; line-height: 1.45; }
+.ann-inner time { font-size: 12px; font-weight: 500; opacity: .75; white-space: nowrap; }
+.ann-close { flex-shrink: 0; width: 26px; height: 26px; border: 0; border-radius: 8px; background: rgba(255, 255, 255, .18); color: inherit; cursor: pointer; font-size: 13px; transition: background .15s; }
+.ann-close:hover { background: rgba(255, 255, 255, .32); }
+textarea#annText { height: 84px; padding: 10px 12px; resize: vertical; line-height: 1.5; }
+#banAnnText:disabled { opacity: .45; }
+
 /* ========== 响应式 ========== */
 @media (max-width: 900px) {
   .hero-row { grid-template-columns: 1fr; }
@@ -1028,6 +1046,8 @@ body.fx-shake #app { animation: fxShake .55s ease; }
   .key-row { flex-direction: column; }
   .chat-fab { right: 14px; bottom: 14px; }
   .admin-btn span { display: none; }
+  .ann-inner time { display: none; }
+  .ann-inner { font-size: 13px; padding: 8px 10px; }
   .lobby .theme-btn span { display: none; }
   .lobby .theme-btn { width: 32px; padding: 0; }
   .brand { white-space: nowrap; }

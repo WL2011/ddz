@@ -15,6 +15,9 @@ create table if not exists public.app_config (
   access_hash text
 );
 alter table public.app_config drop column if exists admin_hash;
+-- 全站公告（重复运行脚本不会清掉）
+alter table public.app_config add column if not exists announcement text;
+alter table public.app_config add column if not exists announcement_at timestamptz;
 insert into public.app_config(id) values (1) on conflict (id) do nothing;
 create table if not exists public.allowed_users (
   user_id uuid primary key,
@@ -952,6 +955,23 @@ begin
   if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
   if (select count(*) from admins) <= 1 then return jsonb_build_object('error', '至少要保留一个管理员'); end if;
   delete from admins where user_id = p_user;
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- ========== 全站公告 ==========
+-- 任何人都能读（包括还没输密钥、被封禁的人），只有管理员能改
+create or replace function public.get_announcement() returns jsonb
+language sql stable security definer set search_path = public as $$
+  select case when nullif(btrim(coalesce(announcement, '')), '') is null then null
+              else jsonb_build_object('text', announcement, 'at', announcement_at) end
+  from app_config where id = 1
+$$;
+
+create or replace function public.admin_set_announcement(p_text text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  update app_config set announcement = left(nullif(btrim(coalesce(p_text, '')), ''), 200), announcement_at = now() where id = 1;
   return jsonb_build_object('ok', true);
 end $$;
 

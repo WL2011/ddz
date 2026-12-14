@@ -37,6 +37,7 @@ const ICON = {
   sun: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
   moon: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5Z"/></svg>',
   eye: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>',
+  megaphone: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>',
   lock: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
 };
 
@@ -226,6 +227,11 @@ async function main() {
     session = data.session;
   }
   S.uid = session.user.id;
+  const ann = document.createElement('div');
+  ann.id = 'announce';
+  document.body.insertBefore(ann, $app);
+  loadAnnouncement();
+  setInterval(loadAnnouncement, 60000);
   window.addEventListener('hashchange', route);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return;
@@ -251,6 +257,36 @@ function cleanup() {
 }
 
 let routeSeq = 0;
+// ---------- 全站公告 ----------
+async function loadAnnouncement() {
+  if (!S.sb) return;
+  const { data } = await S.sb.rpc('get_announcement');
+  const box = document.getElementById('announce');
+  if (!box) return;
+  const key = data ? String(data.at) : '';
+  if (!data || localStorage.getItem('ddz_ann_closed') === key) {
+    box.innerHTML = '';
+    box.className = '';
+    box.dataset.key = '';
+    return;
+  }
+  if (box.dataset.key === key && box.innerHTML) return;
+  box.dataset.key = key;
+  box.className = 'show';
+  box.innerHTML = `
+    <div class="ann-inner">
+      <span class="ann-icon">${ICON.megaphone}</span>
+      <span class="ann-text">${esc(data.text)}</span>
+      <time>${fullTime(data.at)}</time>
+      <button class="ann-close" title="关闭这条公告">✕</button>
+    </div>`;
+  box.querySelector('.ann-close').onclick = () => {
+    localStorage.setItem('ddz_ann_closed', key);
+    box.className = 'hide';
+    setTimeout(() => { box.innerHTML = ''; box.className = ''; }, 250);
+  };
+}
+
 async function route() {
   cleanup();
   const seq = ++routeSeq;
@@ -1956,15 +1992,34 @@ function banDialog(u) {
     <input id="banReason" maxlength="100" placeholder="封禁原因（可选，对方能看到）" autocomplete="off">
     <div class="ban-times">${BAN_TIMES.map(([h, t], i) => `<button type="button" class="${i === 1 ? 'on' : ''}" data-h="${h}">${t}</button>`).join('')}</div>
     <label class="check"><input type="checkbox" id="banIp"><span>同时封禁 IP${u.ip ? `（${esc(u.ip)}）` : ''}：防止换浏览器继续进。注意同一个 Wi-Fi 下的其他人也会被封</span></label>
+    <label class="check"><input type="checkbox" id="banAnn" checked><span>同时发布全站公告（所有人进网站都能看到，可以改）：</span></label>
+    <input id="banAnnText" maxlength="200" autocomplete="off">
     <div class="modal-row">
       <button class="btn ghost" data-x="no">取消</button>
       <button class="btn danger" data-x="ok">确认封禁</button>
     </div>`, (w, done) => {
     let hours = 24;
+    let edited = false;
+    const reason = w.querySelector('#banReason');
+    const annBox = w.querySelector('#banAnn');
+    const annText = w.querySelector('#banAnnText');
+    const timeLabel = () => (BAN_TIMES.find(([h]) => h === hours) || [0, '永久'])[1];
+    const autoText = () => {
+      const who = u.name || '玩家';
+      const why = reason.value.trim();
+      const how = hours ? `被封禁 ${timeLabel()}` : '被永久封禁';
+      return why ? `${who} 因为 ${why} ${how}` : `${who} ${how}`;
+    };
+    const refresh = () => { if (!edited) annText.value = autoText(); annText.disabled = !annBox.checked; };
+    annText.oninput = () => { edited = true; };
+    annBox.onchange = refresh;
+    reason.oninput = refresh;
+    refresh();
     w.querySelectorAll('[data-h]').forEach((b) => {
       b.onclick = () => {
         hours = +b.dataset.h;
         w.querySelectorAll('[data-h]').forEach((x) => x.classList.toggle('on', x === b));
+        refresh();
       };
     });
     w.querySelector('[data-x=no]').onclick = () => done(false);
@@ -1972,7 +2027,15 @@ function banDialog(u) {
       const r = await adminRpc('admin_ban', {
         p_user: u.user_id, p_reason: w.querySelector('#banReason').value, p_hours: hours, p_ip: w.querySelector('#banIp').checked,
       });
-      if (r) { toast(`已封禁「${u.name || '玩家'}」`); done(true); }
+      if (r) {
+        if (annBox.checked && annText.value.trim()) {
+          await adminRpc('admin_set_announcement', { p_text: annText.value.trim() });
+          localStorage.removeItem('ddz_ann_closed');
+          loadAnnouncement();
+        }
+        toast(`已封禁「${u.name || '玩家'}」`);
+        done(true);
+      }
     };
     setTimeout(() => w.querySelector('#banReason').focus(), 50);
   });
@@ -2048,6 +2111,15 @@ function randomKey(len = 48) {
 async function adminSettings(main) {
   main.innerHTML = `
     <div class="admin-head"><h1 class="serif">设置</h1></div>
+    <form class="admin-card key-form rise" id="fAnn">
+      <div class="card-title">${ICON.megaphone}全站公告</div>
+      <p class="muted small">所有人一进网站就能在最上面看到，包括还没输密钥和被封禁的人。最多 200 个字。</p>
+      <textarea id="annText" maxlength="200" placeholder="例如：张三 因为 挂机 被封禁 3 天"></textarea>
+      <div class="key-actions">
+        <button type="button" class="btn" id="annClear">清除公告</button>
+        <button class="btn primary" type="submit">发布公告</button>
+      </div>
+    </form>
     <form class="admin-card key-form rise" id="fAccess">
       <div class="card-title">访问密钥</div>
       <p class="muted small">玩家进入网站前需要输入的密钥。服务器只保存它的哈希值。</p>
@@ -2068,6 +2140,28 @@ async function adminSettings(main) {
       </form>
     </div>`;
   document.getElementById('genKey').onclick = () => { document.getElementById('kAccess').value = randomKey(); };
+  S.sb.rpc('get_announcement').then(({ data }) => {
+    const ta = document.getElementById('annText');
+    if (ta && data) ta.value = data.text;
+  });
+  const publishAnn = async (text) => {
+    if (await adminRpc('admin_set_announcement', { p_text: text })) {
+      toast(text ? '公告已发布' : '公告已清除');
+      localStorage.removeItem('ddz_ann_closed');
+      loadAnnouncement();
+    }
+  };
+  document.getElementById('fAnn').onsubmit = (e) => {
+    e.preventDefault();
+    const t = document.getElementById('annText').value.trim();
+    if (!t) { toast('先写点内容，或者点「清除公告」', true); return; }
+    publishAnn(t);
+  };
+  document.getElementById('annClear').onclick = async () => {
+    if (!(await confirmBox('清除公告', '所有人顶部的公告条都会消失。', '清除', true))) return;
+    document.getElementById('annText').value = '';
+    publishAnn('');
+  };
   document.getElementById('fAccess').onsubmit = async (e) => {
     e.preventDefault();
     const v = document.getElementById('kAccess').value.trim();
