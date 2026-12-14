@@ -20,11 +20,30 @@ export const isRed = (c) => {
 export const TYPE_NAMES = {
   single: '单张', pair: '对子', triple: '三张', triple1: '三带一', triple2: '三带二',
   straight: '顺子', pairs: '连对', plane: '飞机', plane1: '飞机带翅膀', plane2: '飞机带翅膀',
-  four2: '四带二', four22: '四带两对', bomb: '炸弹', rocket: '王炸',
+  four2: '四带二', four22: '四带两对', bomb: '炸弹', rocket: '王炸', ak47: 'AK47',
 };
+const B67_NAMES = { 2: '6767', 3: '676767', 4: '67676767' };
+const b67Level = (p) => p.r || (p.cards ? p.cards.length / 2 : 2);
 
 // 牌型显示名
-export const playName = (p) => (p?.t === 'custom' ? p.name || '自定义' : TYPE_NAMES[p?.t] || '');
+export const playName = (p) => {
+  if (p?.t === 'custom') return p.name || '自定义';
+  if (p?.t === 'b67') return B67_NAMES[b67Level(p)] || '67';
+  return TYPE_NAMES[p?.t] || '';
+};
+
+// 牌型等级：等级高的直接压等级低的
+// 普通牌 0 < AK47 1 < 6767 2 < 炸弹 3 < 王炸 4 < 676767 5 < 67676767 6
+export function power(p) {
+  if (!p) return 0;
+  if (p.t === 'ak47') return 1;
+  if (p.t === 'b67') return { 2: 2, 3: 5, 4: 6 }[b67Level(p)] || 0;
+  if (p.t === 'bomb') return 3;
+  if (p.t === 'rocket') return 4;
+  return 0;
+}
+// 是不是特殊牌（房间关掉特殊牌时不能出）
+export const isSpecial = (p) => !!p && (p.t === 'b67' || p.t === 'ak47' || (p.t === 'pair' && p.r % 1 !== 0));
 
 export const sortCards = (cards) =>
   [...cards].sort((a, b) => rank(b) - rank(a) || suit(a) - suit(b) || a - b);
@@ -36,7 +55,7 @@ export function counts(cards) {
 }
 
 // 返回这组牌所有可能的牌型解释 [{t,r,n,len}]
-export function classify(cards, decks) {
+export function classify(cards, decks, special = true) {
   const L = cards.length;
   const c = counts(cards);
   const out = [];
@@ -44,6 +63,14 @@ export function classify(cards, decks) {
   const ranks = [];
   for (let r = 3; r <= 17; r++) if (c[r]) ranks.push(r);
   const add = (t, r, n = 1) => out.push({ t, r, n, len: L });
+
+  // 特殊牌放在最前面：同一组牌有多种解释时优先算特殊牌
+  if (special) {
+    // 6767 / 676767 / 67676767：k 张 6 + k 张 7
+    if (ranks.length === 2 && c[6] === c[7] && c[6] >= 2 && c[6] <= 4) add('b67', c[6]);
+    // AK47：A、K、4、7 各一张
+    if (L === 4 && c[14] === 1 && c[13] === 1 && c[4] === 1 && c[7] === 1) add('ak47', 14);
+  }
 
   if ((decks === 1 && L === 2 && c[16] === 1 && c[17] === 1) ||
       (decks === 2 && L === 4 && c[16] === 2 && c[17] === 2)) add('rocket', 17);
@@ -57,8 +84,8 @@ export function classify(cards, decks) {
   }
 
   // 自定义：一张 6 + 一张 7、一张 7 + 一张 8 也算对子，大小夹在两个对子之间
-  if (L === 2 && c[6] === 1 && c[7] === 1) add('pair', 6.5);
-  if (L === 2 && c[7] === 1 && c[8] === 1) add('pair', 7.5);
+  if (special && L === 2 && c[6] === 1 && c[7] === 1) add('pair', 6.5);
+  if (special && L === 2 && c[7] === 1 && c[8] === 1) add('pair', 7.5);
 
   const seq = (t, w, minN, per) => {
     if (L % per) return;
@@ -98,13 +125,11 @@ export function classify(cards, decks) {
 export function beats(a, b) {
   if (!b) return true;
   if (b.t === 'custom') return false; // 管理员自定义出的牌谁都管不上
-  if (a.t === 'rocket') return true;
-  if (b.t === 'rocket') return false;
-  if (a.t === 'bomb') {
-    if (b.t !== 'bomb') return true;
-    return a.len > b.len || (a.len === b.len && a.r > b.r);
-  }
-  if (b.t === 'bomb') return false;
+  const pa = power(a), pb = power(b);
+  if (pa !== pb) return pa > pb;
+  if (a.t === 'bomb') return a.len > b.len || (a.len === b.len && a.r > b.r);
+  if (a.t === 'b67') return true;            // 同级的 67 可以压同级的 67
+  if (pa > 0) return false;                  // AK47 压不了 AK47，王炸只有一个
   if (a.t !== b.t || a.n !== b.n || a.len !== b.len) return false;
   // 自定义：67 可以压 67，78 可以压 78
   if (a.t === 'pair' && a.r === b.r && a.r % 1 !== 0) return true;
@@ -112,14 +137,14 @@ export function beats(a, b) {
 }
 
 // 选出一个合法且能压过 last 的牌型解释；last 为 null 表示自由出牌
-export function choosePlay(cards, last, decks) {
-  const cands = classify(cards, decks);
+export function choosePlay(cards, last, decks, special = true) {
+  const cands = classify(cards, decks, special);
   if (!last) return cands[0] || null;
   return cands.find((x) => beats(x, last)) || null;
 }
 
 // 提示：返回若干组可出的牌
-export function hints(hand, last, decks) {
+export function hints(hand, last, decks, special = true) {
   const by = {};
   for (const x of sortCards(hand).reverse()) (by[rank(x)] ||= []).push(x);
   const cnt = (r) => (by[r] ? by[r].length : 0);
@@ -128,7 +153,7 @@ export function hints(hand, last, decks) {
 
   if (!last) {
     for (const r of asc) res.push(cnt(r) >= 4 && r <= 15 ? by[r].slice() : by[r].slice(0, Math.min(3, cnt(r))));
-    return res.filter((h) => choosePlay(h, null, decks));
+    return res.filter((h) => choosePlay(h, null, decks, special));
   }
 
   // 按"不拆牌优先"排序候选点数
@@ -149,8 +174,8 @@ export function hints(hand, last, decks) {
   if (t === 'pair') {
     // 普通对子 + 自定义的 67、78 对子，按"不拆牌优先、再从小到大"排序
     const list = pick(2, last.r).map((r) => ({ v: r, split: cnt(r) >= 4 ? 2 : cnt(r) > 2 ? 1 : 0, cards: by[r].slice(0, 2) }));
-    if (last.r <= 6.5 && cnt(6) && cnt(7)) list.push({ v: 6.5, split: cnt(6) > 1 || cnt(7) > 1 ? 1 : 0, cards: [by[6][0], by[7][0]] });
-    if (last.r <= 7.5 && cnt(7) && cnt(8)) list.push({ v: 7.5, split: cnt(7) > 1 || cnt(8) > 1 ? 1 : 0, cards: [by[7][0], by[8][0]] });
+    if (special && last.r <= 6.5 && cnt(6) && cnt(7)) list.push({ v: 6.5, split: cnt(6) > 1 || cnt(7) > 1 ? 1 : 0, cards: [by[6][0], by[7][0]] });
+    if (special && last.r <= 7.5 && cnt(7) && cnt(8)) list.push({ v: 7.5, split: cnt(7) > 1 || cnt(8) > 1 ? 1 : 0, cards: [by[7][0], by[8][0]] });
     list.sort((a, b) => a.split - b.split || a.v - b.v);
     res.push(...list.map((x) => x.cards));
   } else if (t === 'single' || t === 'triple') {
@@ -184,6 +209,11 @@ export function hints(hand, last, decks) {
     }
   }
 
+  // 特殊牌：AK47、6767
+  const b67 = (k) => (special && cnt(6) >= k && cnt(7) >= k ? [[...by[6].slice(0, k), ...by[7].slice(0, k)]] : []);
+  if (special && cnt(14) && cnt(13) && cnt(4) && cnt(7)) res.push([by[14][0], by[13][0], by[4][0], by[7][0]]);
+  res.push(...b67(2));
+
   // 炸弹
   const bombs = [];
   for (const r of asc) {
@@ -199,6 +229,7 @@ export function hints(hand, last, decks) {
   res.push(...bombs);
   if (decks === 1 && cnt(16) === 1 && cnt(17) === 1) res.push([...by[16], ...by[17]]);
   if (decks === 2 && cnt(16) === 2 && cnt(17) === 2) res.push([...by[16], ...by[17]]);
+  res.push(...b67(3), ...b67(4));
 
-  return res.filter((h) => choosePlay(h, last, decks));
+  return res.filter((h) => choosePlay(h, last, decks, special));
 }

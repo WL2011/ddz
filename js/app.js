@@ -469,6 +469,7 @@ function showLobby() {
       <section class="quick">
         <div class="sec-head">
           <h2 class="serif">开一局</h2>
+          <label class="check sp-check" title="67、78、6767、676767、67676767、AK47"><input type="checkbox" id="allowSpecial" ${localStorage.getItem('ddz_special') === '0' ? '' : 'checked'}><span>允许特殊牌</span></label>
           <input id="roomname" class="room-name" maxlength="20" placeholder="房间名（可选）" autocomplete="off">
         </div>
         <div class="tiles">
@@ -520,6 +521,8 @@ function showLobby() {
     loadLobby();
   };
   document.querySelectorAll('.mode-tile').forEach((b) => { b.onclick = () => createRoom(b.dataset.mode, b); });
+  const spc = document.getElementById('allowSpecial');
+  if (spc) spc.onchange = () => localStorage.setItem('ddz_special', spc.checked ? '1' : '0');
   document.getElementById('claim').onclick = claimBeans;
   document.getElementById('myUid').onclick = async () => {
     try { await navigator.clipboard.writeText(S.uid); toast('UID 已复制'); } catch { prompt('你的 UID：', S.uid); }
@@ -605,6 +608,7 @@ async function createRoom(mode, btn) {
   try {
     const id = await rpc('create_room', {
       p_name: S.name, p_room_name: document.getElementById('roomname').value, p_mode: mode,
+      p_special: document.getElementById('allowSpecial')?.checked !== false,
     });
     location.hash = `#/room/${id}`;
   } catch {
@@ -617,7 +621,7 @@ async function createRoom(mode, btn) {
 async function loadLobby() {
   const [rooms, mine] = await Promise.all([
     S.sb.from('rooms')
-      .select('id,name,decks,min_players,max_players,status,host,updated_at,bean_rate,players(name,seat,user_id)')
+      .select('id,name,decks,min_players,max_players,status,host,updated_at,bean_rate,allow_special,players(name,seat,user_id)')
       .order('created_at', { ascending: false }).limit(100),
     S.sb.from('players').select('room_id').eq('user_id', S.uid),
   ]);
@@ -682,7 +686,7 @@ function renderRooms() {
           <div class="rc-name">${esc(r.name)}</div>
           <span class="status ${stCls}"><i></i>${stText}</span>
         </div>
-        <div class="rc-mode">${modeText(r.decks)} · 每分 ${fmt(r.bean_rate ?? 100)} 豆</div>
+        <div class="rc-mode">${modeText(r.decks)} · 每分 ${fmt(r.bean_rate ?? 100)} 豆${r.allow_special === false ? ' · 无特殊牌' : ''}</div>
         <div class="rc-foot">
           <div class="avatars">${avatars}</div>
           <span class="rc-count">${cnt}/${r.max_players}</span>
@@ -900,6 +904,9 @@ function renderWaiting() {
         <div class="rate-card">
           ${rateControl(room.bean_rate)}
           <p class="muted small">${isHost() ? '房主可以修改，' : ''}每局结算时 1 分 = ${fmt(room.bean_rate ?? 100)} 个欢乐豆</p>
+          <p class="sp-line">${room.allow_special === false
+            ? '<span class="chip">特殊牌：关闭</span><span class="muted small">只能出标准斗地主牌型</span>'
+            : '<span class="chip accent">特殊牌：开启</span><span class="muted small">67、78、6767、676767、67676767、AK47</span>'}</p>
         </div>
         <div class="seats">${seats.join('')}</div>
         <div class="room-actions">
@@ -1103,7 +1110,7 @@ function actionHtml(p, anim) {
       `<div class="ptype custom${anim ? ' pop' : ''}">✦ ${esc(a.name || '自定义')}</div>`;
   }
   if (a.cards) {
-    const bomb = a.t === 'bomb' || a.t === 'rocket';
+    const bomb = ['bomb', 'rocket', 'b67', 'ak47'].includes(a.t);
     return miniCards(a.cards, anim) + (a.t ? `<div class="ptype${bomb ? ' boom' : ''}${anim && bomb ? ' pop' : ''}">${R.playName(a)}</div>` : '');
   }
   return '';
@@ -1118,12 +1125,16 @@ function roleTag(p) {
 // ---------- 67 / 78 搞笑特效 ----------
 // 判断刚出的牌是不是自定义的 67 或 78 对子
 function specialPair(a) {
-  if (!a || a.t !== 'pair' || !a.cards || a.cards.length !== 2) return null;
+  if (!a || !a.cards) return null;
+  if (a.t === 'ak47') return 'ak47';
+  if (a.t === 'b67') return '67x' + (a.cards.length / 2);
+  if (a.t !== 'pair' || a.cards.length !== 2) return null;
   const rs = a.cards.map(R.rank).sort((x, y) => x - y).join('');
   return rs === '67' ? '67' : rs === '78' ? '78' : null;
 }
 
 let fxTimer;
+const FX_TIME = { '67': 2600, '78': 3400, '67x2': 2900, '67x3': 3400, '67x4': 4200, ak47: 3600 };
 function funnyFx({ kind, name }) {
   document.querySelector('.fx')?.remove();
   clearTimeout(fxTimer);
@@ -1131,16 +1142,49 @@ function funnyFx({ kind, name }) {
   el.className = `fx fx-${kind}`;
   const flyers = (emoji, count) => Array.from({ length: count }, (_, i) =>
     `<i style="--x:${Math.round(Math.random() * 100)}%;--d:${(Math.random() * 0.6).toFixed(2)}s;--r:${Math.round(Math.random() * 720 - 360)}deg;--s:${(0.8 + Math.random() * 0.9).toFixed(2)}">${emoji[i % emoji.length]}</i>`).join('');
-  if (kind === '67') {
+  let hard = false;
+  if (kind === '67' || kind.startsWith('67x')) {
+    // 67 家族：67 → 6767 → 676767 → 67676767，一级比一级夸张
+    const k = kind === '67' ? 1 : +kind.slice(3);
+    const digits = [...'67'.repeat(k)].map((d, i) => `<span class="d${d}" style="--i:${i}">${d}</span>`).join('');
+    const sub = { 1: 'SIX SEVEN 🤷', 2: 'SIX SEVEN ×2 🤷🤷', 3: 'SIX SEVEN ×3 · 王炸也拦不住', 4: '终极 SIX SEVEN · 天下无敌' }[k];
+    const warn = '⚠ 67 OVERLOAD ⚠ 警告 ⚠ 67 OVERLOAD ⚠ 警告 ⚠ 67 OVERLOAD ⚠ 警告 ⚠ 67 OVERLOAD ⚠ 警告 ';
+    el.className = `fx fx-67 lv${k}`;
     el.innerHTML = `
-      <div class="fx-rain">${flyers(['🤲', '🤷', '6️⃣', '7️⃣'], 16)}</div>
+      ${k >= 3 ? '<div class="fx-flash"></div>' : ''}
+      ${k === 4 ? `<div class="fx-warn top"><span>${warn}${warn}</span></div><div class="fx-warn bottom"><span>${warn}${warn}</span></div>` : ''}
+      <div class="fx-rain">${flyers(['🤲', '🤷', '6️⃣', '7️⃣'], 12 + k * 8)}</div>
       <div class="fx-stage">
         <span class="fx-hand left">🤲</span>
-        <div class="fx-big"><span class="d6">6</span><span class="d7">7</span></div>
+        <div class="fx-big">${digits}</div>
         <span class="fx-hand right">🤲</span>
       </div>
-      <div class="fx-sub">SIX SEVEN 🤷</div>
-      <div class="fx-who">${esc(name)} 打出了 67！</div>`;
+      <div class="fx-sub">${sub}</div>
+      <div class="fx-who">${esc(name)} 打出了 ${'67'.repeat(k)}${k >= 3 ? '！！！' : '！'}</div>`;
+    hard = k >= 3;
+  } else if (kind === 'ak47') {
+    // AK47：瞄准镜 → 一梭子子弹把屏幕打裂 → AK-47 大字砸下来
+    const shots = 9;
+    const holes = Array.from({ length: shots }, (_, i) =>
+      `<i class="hole" style="--x:${(10 + Math.random() * 80).toFixed(1)}%;--y:${(12 + Math.random() * 70).toFixed(1)}%;--i:${i};--rot:${Math.round(Math.random() * 360)}deg;--hs:${(0.75 + Math.random() * 0.5).toFixed(2)}"></i>`).join('');
+    const shells = Array.from({ length: 16 }, () =>
+      `<i class="shell" style="--x:${Math.round(Math.random() * 100)}%;--d:${(Math.random() * 1.1).toFixed(2)}s;--r:${Math.round(Math.random() * 900 - 450)}deg;--s:${(0.8 + Math.random() * 0.5).toFixed(2)}"></i>`).join('');
+    const tat = Array.from({ length: shots }, (_, i) => `<span style="--i:${i}">哒</span>`).join('');
+    el.innerHTML = `
+      <div class="ak-flash"></div>
+      <div class="ak-holes">${holes}</div>
+      <div class="ak-shells">${shells}</div>
+      <svg class="ak-scope" viewBox="0 0 100 100" aria-hidden="true">
+        <circle cx="50" cy="50" r="44" /><circle cx="50" cy="50" r="30" class="thin" /><circle cx="50" cy="50" r="2.2" class="dot" />
+        <path d="M50 4v26M50 70v26M4 50h26M70 50h26" />
+      </svg>
+      <div class="ak-tat">${tat}<span style="--i:${shots}">！</span></div>
+      <div class="ak-title">AK<span>-</span>47</div>
+      <div class="fx-sub ak">突突突！全体趴下！</div>
+      <div class="fx-who">${esc(name)} 掏出了 AK47！</div>`;
+    document.body.classList.remove('fx-burst');
+    void document.body.offsetWidth;
+    document.body.classList.add('fx-burst');
   } else {
     // 78：数学课代表，黑板上写 78 + 13 = 91
     const formula = '78 + 13 = 91';
@@ -1157,10 +1201,11 @@ function funnyFx({ kind, name }) {
       <div class="fx-who">${esc(name)} 打出了 78！</div>`;
   }
   document.body.appendChild(el);
-  document.body.classList.remove('fx-shake');
+  document.body.classList.remove('fx-shake', 'hard');
   void document.body.offsetWidth;
-  document.body.classList.add('fx-shake');
-  fxTimer = setTimeout(() => { el.remove(); document.body.classList.remove('fx-shake'); }, kind === '78' ? 3400 : 2600);
+  if (kind !== 'ak47') document.body.classList.add('fx-shake');
+  if (hard) document.body.classList.add('hard');
+  fxTimer = setTimeout(() => { el.remove(); document.body.classList.remove('fx-shake', 'hard', 'fx-burst'); }, FX_TIME[kind] || 2600);
 }
 
 function confetti() {
@@ -1373,7 +1418,7 @@ function autoPass(room, my, myTurn, last) {
     document.getElementById('play')?.setAttribute('disabled', '');
   };
   if (S.autoPassKey === key) { showIt(); return; }
-  if (R.hints(S.st.hand || [], last, room.decks).length) return;
+  if (R.hints(S.st.hand || [], last, room.decks, sp()).length) return;
   S.autoPassKey = key;
   showIt();
   setTimeout(() => {
@@ -1385,6 +1430,9 @@ function autoPass(room, my, myTurn, last) {
   }, 1000);
 }
 
+// 这个房间是否允许特殊牌
+const sp = () => S.st?.room?.allow_special !== false;
+
 function selInfo() {
   const el = document.getElementById('selInfo');
   const play = document.getElementById('play');
@@ -1395,13 +1443,13 @@ function selInfo() {
   const last = room.last_play && room.last_play.seat !== my.seat ? room.last_play : null;
   const cards = [...S.selected];
   if (!cards.length) { el.textContent = ''; el.className = 'sel-info'; play.disabled = true; return; }
-  const ok = R.choosePlay(cards, last, room.decks);
+  const ok = R.choosePlay(cards, last, room.decks, sp());
   if (ok) { el.textContent = R.playName(ok); el.className = 'sel-info ok'; play.disabled = false; }
-  else { el.textContent = R.classify(cards, room.decks).length ? '管不上' : '不是有效牌型'; el.className = 'sel-info bad'; play.disabled = true; }
+  else { el.textContent = R.classify(cards, room.decks, sp()).length ? '管不上' : '不是有效牌型'; el.className = 'sel-info bad'; play.disabled = true; }
 }
 
 function doHint(last) {
-  if (!S.hints) { S.hints = R.hints(S.st.hand || [], last, S.st.room.decks); S.hintIdx = 0; }
+  if (!S.hints) { S.hints = R.hints(S.st.hand || [], last, S.st.room.decks, sp()); S.hintIdx = 0; }
   if (!S.hints.length) { toast('没有能大过上家的牌'); return; }
   const h = S.hints[S.hintIdx % S.hints.length];
   S.hintIdx++;
@@ -1450,8 +1498,8 @@ function customPlayDialog() {
 async function doPlay(last) {
   const cards = [...S.selected];
   if (!cards.length) { toast('请先选牌'); return; }
-  const claim = R.choosePlay(cards, last, S.st.room.decks);
-  if (!claim) { toast(R.classify(cards, S.st.room.decks).length ? '管不上' : '不是有效牌型', true); return; }
+  const claim = R.choosePlay(cards, last, S.st.room.decks, sp());
+  if (!claim) { toast(R.classify(cards, S.st.room.decks, sp()).length ? '管不上' : '不是有效牌型', true); return; }
   const ok = await act('play_cards', { p_cards: cards, p_claim: claim });
   if (ok) S.selected.clear();
 }

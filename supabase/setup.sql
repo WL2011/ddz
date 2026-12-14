@@ -130,6 +130,7 @@ create table public.rooms (
   last_play jsonb,
   multiplier int not null default 1,
   bean_rate int not null default 100,         -- 每分多少欢乐豆
+  allow_special boolean not null default true, -- 是否允许 67、78、6767、AK47 等特殊牌
   result jsonb,
   message text,
   created_at timestamptz not null default now(),
@@ -275,6 +276,21 @@ begin
     return null;
   end;
 
+  -- 特殊牌：6767 / 676767 / 67676767（k 张 6 + k 张 7）
+  if t = 'b67' then
+    if rn in (2, 3, 4) and total = 2 * rn and cnt[6] = rn and cnt[7] = rn then
+      return jsonb_build_object('t', 'b67', 'r', rn::int, 'n', 1, 'len', total);
+    end if;
+    return null;
+  end if;
+  -- 特殊牌：AK47（A、K、4、7 各一张）
+  if t = 'ak47' then
+    if total = 4 and cnt[14] = 1 and cnt[13] = 1 and cnt[4] = 1 and cnt[7] = 1 then
+      return jsonb_build_object('t', 'ak47', 'r', 14, 'n', 1, 'len', 4);
+    end if;
+    return null;
+  end if;
+
   -- 自定义：一张 6 + 一张 7（6.5）、一张 7 + 一张 8（7.5）算对子
   if t = 'pair' and rn in (6.5, 7.5) then
     if total = 2 and cnt[floor(rn)::int] = 1 and cnt[floor(rn)::int + 1] = 1 then
@@ -325,20 +341,42 @@ begin
   return null;
 end $$;
 
+-- 牌型等级：等级高的直接压等级低的
+-- 普通牌 0 < AK47 1 < 6767 2 < 炸弹 3 < 王炸 4 < 676767 5 < 67676767 6
+create or replace function public._power(p jsonb) returns int
+language sql immutable as $$
+  select case
+    when p->>'t' = 'ak47' then 1
+    when p->>'t' = 'b67' and p->>'r' = '2' then 2
+    when p->>'t' = 'bomb' then 3
+    when p->>'t' = 'rocket' then 4
+    when p->>'t' = 'b67' and p->>'r' = '3' then 5
+    when p->>'t' = 'b67' and p->>'r' = '4' then 6
+    else 0 end
+$$;
+
+-- 是不是特殊牌（房间关掉特殊牌时不能出）
+create or replace function public._is_special(p jsonb) returns boolean
+language sql immutable as $$
+  select p->>'t' in ('b67', 'ak47') or (p->>'t' = 'pair' and (p->>'r')::numeric <> floor((p->>'r')::numeric))
+$$;
+
 create or replace function public._beats(a jsonb, b jsonb) returns boolean
 language plpgsql immutable as $$
+declare pa int := public._power(a); pb int := public._power(b);
 begin
   if b is null then return true; end if;
   -- 管理员自定义出的牌谁都管不上
   if b->>'t' = 'custom' then return false; end if;
-  if a->>'t' = 'rocket' then return true; end if;
-  if b->>'t' = 'rocket' then return false; end if;
+  if pa <> pb then return pa > pb; end if;
   if a->>'t' = 'bomb' then
-    if b->>'t' <> 'bomb' then return true; end if;
     return (a->>'len')::int > (b->>'len')::int
         or ((a->>'len')::int = (b->>'len')::int and (a->>'r')::numeric > (b->>'r')::numeric);
   end if;
-  if b->>'t' = 'bomb' then return false; end if;
+  -- 同级的 67 可以压同级的 67
+  if a->>'t' = 'b67' then return true; end if;
+  -- AK47 压不了 AK47
+  if pa > 0 then return false; end if;
   -- 自定义：67 可以压 67，78 可以压 78
   if a->>'t' = 'pair' and b->>'t' = 'pair' and (a->>'r')::numeric = (b->>'r')::numeric
      and (a->>'r')::numeric in (6.5, 7.5) then return true; end if;
@@ -464,7 +502,8 @@ begin
 end $$;
 
 -- ========== 对外调用的函数（RPC） ==========
-create or replace function public.create_room(p_name text, p_room_name text, p_mode text) returns uuid
+drop function if exists public.create_room(text, text, text);
+create or replace function public.create_room(p_name text, p_room_name text, p_mode text, p_special boolean default true) returns uuid
 language plpgsql security definer set search_path = public as $$
 declare uid uuid := _uid(); rid uuid; nm text := _clean_name(p_name); multi boolean := p_mode = 'multi';
 begin
@@ -472,9 +511,10 @@ begin
   delete from spectators where user_id = uid;
   perform _wallet(uid, nm);
   delete from rooms where updated_at < now() - interval '6 hours';
-  insert into rooms(name, host, decks, min_players, max_players)
+  insert into rooms(name, host, decks, min_players, max_players, allow_special)
   values (coalesce(nullif(left(btrim(coalesce(p_room_name, '')), 20), ''), nm || '的房间'), uid,
-          case when multi then 2 else 1 end, case when multi then 4 else 3 end, case when multi then 6 else 3 end)
+          case when multi then 2 else 1 end, case when multi then 4 else 3 end, case when multi then 6 else 3 end,
+          coalesce(p_special, true))
   returning id into rid;
   insert into players(room_id, user_id, seat, name) values (rid, uid, 0, nm);
   return rid;
@@ -610,6 +650,7 @@ begin
 
   p := _norm_play(p_cards, p_claim, r.decks);
   if p is null then raise exception '牌型不合法'; end if;
+  if not r.allow_special and _is_special(p) then raise exception '这个房间没有开启特殊牌'; end if;
   if r.last_play is not null and (r.last_play->>'seat')::int <> me and not _beats(p, r.last_play) then
     raise exception '管不上';
   end if;
@@ -618,7 +659,12 @@ begin
   newhand := coalesce(array(select c from unnest(hand) c where c <> all (p_cards)), '{}');
   update hands set cards = newhand where room_id = p_room and user_id = uid;
   p := p || jsonb_build_object('seat', me, 'cards', to_jsonb(p_cards));
-  mult := r.multiplier * case when p->>'t' in ('bomb', 'rocket') then 2 else 1 end;
+  -- 炸弹、王炸、676767 翻倍，67676767 翻 4 倍；AK47、6767 不翻倍
+  mult := r.multiplier * case
+    when p->>'t' in ('bomb', 'rocket') then 2
+    when p->>'t' = 'b67' and p->>'r' = '3' then 2
+    when p->>'t' = 'b67' and p->>'r' = '4' then 4
+    else 1 end;
   update players set card_count = coalesce(array_length(newhand, 1), 0), plays = plays + 1,
     last_action = jsonb_build_object('cards', to_jsonb(p_cards), 't', p->>'t')
   where room_id = p_room and user_id = uid;

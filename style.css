@@ -926,6 +926,80 @@ body.fx-shake #app { animation: fxShake .55s ease; }
   -webkit-text-stroke: 1.5px #fff; filter: drop-shadow(0 3px 0 rgba(0, 0, 0, .2));
 }
 
+/* 67 家族分级：6767 / 676767 / 67676767 */
+@keyframes fxFlash { 0%, 100% { opacity: 0; } 10%, 30%, 50% { opacity: .55; } 20%, 40% { opacity: .1; } }
+@keyframes fxHue { from { filter: hue-rotate(0deg) drop-shadow(0 8px 0 rgba(0, 0, 0, .25)); } to { filter: hue-rotate(360deg) drop-shadow(0 8px 0 rgba(0, 0, 0, .25)); } }
+@keyframes fxMarquee { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+.fx-67.lv2 { animation-duration: 2.9s; }
+.fx-67.lv3 { animation-duration: 3.4s; }
+.fx-67.lv4 { animation-duration: 4.2s; background: radial-gradient(circle at 50% 48%, rgba(40, 0, 20, .55), rgba(0, 0, 0, .35) 75%); }
+.fx-67.lv2 .fx-big { font-size: clamp(80px, 17vw, 190px); }
+.fx-67.lv3 .fx-big { font-size: clamp(56px, 12vw, 160px); }
+.fx-67.lv4 .fx-big { font-size: clamp(38px, 9vw, 130px); }
+.fx-67:not(.lv1) .d6, .fx-67:not(.lv1) .d7 { animation-delay: calc(.5s + var(--i) * .07s); }
+.fx-67.lv3 .fx-hand, .fx-67.lv4 .fx-hand { font-size: clamp(40px, 8vw, 90px); }
+.fx-67.lv3 .fx-big span, .fx-67.lv4 .fx-big span { background: linear-gradient(180deg, #FFF3A6 0%, #FF9F43 40%, #FF3D7F 75%, #B14DFF 100%); -webkit-background-clip: text; background-clip: text; }
+.fx-67.lv4 .fx-big { animation: fxHue 1.1s linear infinite; }
+.fx-67.lv3 .fx-sub { background: linear-gradient(90deg, #FF3D7F, #B14DFF); }
+.fx-67.lv4 .fx-sub { background: linear-gradient(90deg, #FF3D3D, #FF9F43, #FFE27A, #3DDC84, #3DA5FF, #B14DFF); background-size: 200% 100%; animation: popIn .5s var(--spring) .35s both, fxBgSlide 2s linear infinite; }
+@keyframes fxBgSlide { to { background-position: 200% 0; } }
+.fx-flash { position: absolute; inset: 0; background: conic-gradient(from 0deg, #FF4D6D, #FFE27A, #3DDC84, #3DA5FF, #B14DFF, #FF4D6D); mix-blend-mode: overlay; animation: fxFlash 1.4s steps(1) .3s both; }
+.fx-67.lv4 .fx-flash { animation: fxFlash 1.4s steps(1) .3s 2 both; }
+.fx-warn { position: absolute; left: 0; right: 0; height: 34px; overflow: hidden; display: flex; align-items: center;
+  background: repeating-linear-gradient(-45deg, #FFD60A 0 18px, #141413 18px 36px); box-shadow: 0 4px 16px rgba(0, 0, 0, .4); }
+.fx-warn.top { top: 9%; }
+.fx-warn.bottom { bottom: 9%; }
+.fx-warn span { white-space: nowrap; font: 900 15px/1 var(--sans); letter-spacing: .08em; color: #fff; padding: 4px 0; background: #D00000;
+  animation: fxMarquee 3s linear infinite; }
+.fx-warn.bottom span { animation-direction: reverse; }
+body.fx-shake.hard #app { animation: fxShake .45s ease 4; }
+
+/* AK47：瞄准镜 + 一梭子 + 弹壳 + 大字 */
+@keyframes akScope { 0% { transform: scale(2.4) rotate(-120deg); opacity: 0; } 22% { transform: scale(1) rotate(0); opacity: 1; } 70% { transform: scale(1); opacity: 1; } 100% { transform: scale(.6); opacity: 0; } }
+@keyframes akHole { 0% { transform: rotate(var(--rot)) scale(0); opacity: 0; } 60% { transform: rotate(var(--rot)) scale(calc(var(--hs) * 1.25)); opacity: 1; } 100% { transform: rotate(var(--rot)) scale(var(--hs)); opacity: 1; } }
+@keyframes akFlash { 0% { opacity: 1; } 50%, 100% { opacity: 0; } }
+@keyframes akBurst { 0%, 100% { transform: none; } 25% { transform: translate(-4px, 3px); } 50% { transform: translate(3px, -3px); } 75% { transform: translate(-2px, -2px); } }
+@keyframes akSlam { 0% { transform: scale(3.2) skew(-8deg); opacity: 0; filter: blur(6px); } 70% { transform: scale(.92) skew(-8deg); opacity: 1; filter: blur(0); } 100% { transform: scale(1) skew(-8deg); opacity: 1; } }
+@keyframes akTat { 0% { opacity: 0; transform: scale(1.8) rotate(var(--tr, -8deg)); } 100% { opacity: 1; transform: scale(1) rotate(var(--tr, -8deg)); } }
+.fx-ak47 { animation-duration: 3.6s; background: radial-gradient(circle at 50% 50%, rgba(60, 10, 0, .35), rgba(0, 0, 0, .45) 80%); }
+.ak-flash { position: absolute; inset: 0; opacity: 0; background: radial-gradient(circle at 50% 55%, rgba(255, 214, 110, .5), transparent 60%); animation: akFlash .12s steps(1) .55s 9; }
+body.fx-burst #app { animation: akBurst .12s linear .55s 9; }
+.ak-holes .hole { position: absolute; left: var(--x); top: var(--y); width: 64px; height: 64px; margin: -32px; opacity: 0;
+  animation: akHole .14s ease-out calc(.55s + var(--i) * .12s) both; }
+.ak-holes .hole::before { content: ""; position: absolute; inset: -34px;
+  background: repeating-conic-gradient(from 7deg, rgba(255, 255, 255, .8) 0 1.4deg, transparent 1.4deg 31deg);
+  -webkit-mask: radial-gradient(circle, #000 18%, transparent 66%); mask: radial-gradient(circle, #000 18%, transparent 66%); }
+.ak-holes .hole::after { content: ""; position: absolute; inset: 20px; border-radius: 50%;
+  background: radial-gradient(circle, #050505 38%, #2a2a2a 52%, rgba(255, 255, 255, .55) 60%, transparent 70%);
+  box-shadow: 0 0 0 3px rgba(0, 0, 0, .25), 0 0 18px rgba(0, 0, 0, .4); }
+.ak-shells .shell { position: absolute; top: 0; left: var(--x); width: 9px; height: 24px; border-radius: 4px 4px 2px 2px;
+  background: linear-gradient(90deg, #7A4E0E, #E8B33F 40%, #FFF0A8 52%, #C98A20 70%, #7A4E0E);
+  box-shadow: inset 0 -5px 0 rgba(0, 0, 0, .18); animation: fxRain 1.7s cubic-bezier(.3, .5, .5, 1) calc(.55s + var(--d)) both; }
+.ak-scope { position: absolute; left: 50%; top: 50%; width: min(52vmin, 420px); height: min(52vmin, 420px); margin: calc(min(52vmin, 420px) / -2) 0 0 calc(min(52vmin, 420px) / -2);
+  animation: akScope 1.9s cubic-bezier(.2, .9, .3, 1) both; }
+.ak-scope circle, .ak-scope path { fill: none; stroke: rgba(255, 255, 255, .9); stroke-width: 1.6; }
+.ak-scope .thin { stroke-width: .6; stroke-dasharray: 2 3; }
+.ak-scope .dot { fill: #FF3B30; stroke: none; }
+.ak-scope path { stroke: #FF3B30; stroke-width: 1.8; }
+.ak-tat { position: relative; display: flex; gap: 2px; font: 900 clamp(22px, 5vw, 40px)/1 var(--sans); color: #FFE27A;
+  -webkit-text-stroke: 1.5px #3A1A00; filter: drop-shadow(0 3px 0 rgba(0, 0, 0, .35)); }
+.ak-tat span { display: inline-block; opacity: 0; animation: akTat .1s ease-out calc(.55s + var(--i) * .12s) both; }
+.ak-tat span:nth-child(even) { --tr: 9deg; }
+.ak-title { position: relative; font: 900 clamp(70px, 17vw, 180px)/1 Impact, "Haettenschweiler", "Arial Black", var(--sans); letter-spacing: .03em;
+  background: linear-gradient(180deg, #F1EBCB 0%, #C2AE6C 45%, #6E5D2C 100%); -webkit-background-clip: text; background-clip: text;
+  color: transparent; -webkit-text-fill-color: transparent; -webkit-text-stroke: 3px #1C1A10;
+  -webkit-mask: linear-gradient(#000 0 46%, transparent 46% 52%, #000 52%); mask: linear-gradient(#000 0 46%, transparent 46% 52%, #000 52%);
+  filter: drop-shadow(0 6px 0 rgba(0, 0, 0, .35)); animation: akSlam .4s cubic-bezier(.2, 1.3, .4, 1) 1.75s both; }
+.ak-title span { background: linear-gradient(180deg, #FF6B5B, #C0150A); -webkit-background-clip: text; background-clip: text; }
+.fx-sub.ak { background: linear-gradient(90deg, #3F4A26, #7A6A2E); box-shadow: 0 10px 30px rgba(0, 0, 0, .45); animation-delay: 2.05s; }
+.fx-ak47 .fx-who { animation-delay: 2.25s; }
+@media (prefers-reduced-motion: reduce) { body.fx-burst #app, body.fx-shake #app { animation: none; } }
+
+/* 特殊牌开关 */
+.sp-check { white-space: nowrap; margin-left: auto; }
+.sp-check + .room-name { margin-left: 0; }
+.sp-line { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; margin: 2px 0 0; }
+
 
 /* ========== 观战 ========== */
 .watch-chip { display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 10px; border-radius: 99px; background: var(--surface); border: 1px solid var(--border); font-size: 13px; color: var(--muted); white-space: nowrap; }
