@@ -564,10 +564,10 @@ async function loadRank() {
   if (!box || error) return;
   if (!data.length) { box.innerHTML = '<div class="empty small"><p>还没有人上榜</p></div>'; return; }
   box.innerHTML = data.map((r, i) => `
-    <div class="rank-row rise${r.me ? ' me' : ''}" style="--i:${i}">
+    <div class="rank-row rise${r.me ? ' me' : ''}${r.banned ? ' banned' : ''}" style="--i:${i}">
       <span class="rank-no n${i + 1}">${i + 1}</span>
       <span class="avatar xs${r.admin ? ' is-admin' : ''}">${initial(r.name)}</span>
-      <span class="rank-name">${nameHtml(r.name, r.admin)}${r.admin ? adminTag(true) : ''}${r.me ? ' <span class="chip">我</span>' : ''}</span>
+      <span class="rank-name">${nameHtml(r.name, r.admin)}${r.admin ? adminTag(true) : ''}${r.banned ? ' <span class="chip warn">封禁中</span>' : ''}${r.me ? ' <span class="chip">我</span>' : ''}</span>
       ${beans(r.beans)}
     </div>`).join('');
 }

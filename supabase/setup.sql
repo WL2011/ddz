@@ -777,7 +777,11 @@ language plpgsql security definer set search_path = public stable as $$
 begin
   perform _uid();
   return coalesce((select jsonb_agg(jsonb_build_object('name', coalesce(name, '玩家'), 'beans', beans, 'me', user_id = auth.uid(),
-                                       'admin', exists (select 1 from admins ad where ad.user_id = w.user_id)) order by beans desc)
+                                       'admin', exists (select 1 from admins ad where ad.user_id = w.user_id),
+                                       'banned', not exists (select 1 from admins ad where ad.user_id = w.user_id) and exists (
+                                         select 1 from bans b left join allowed_users au on au.user_id = w.user_id
+                                         where (b.user_id = w.user_id or (au.ip is not null and b.ip = au.ip))
+                                           and (b.until is null or b.until > now()))) order by beans desc)
     from (select * from wallets order by beans desc limit 10) w), '[]'::jsonb);
 end $$;
 

@@ -387,6 +387,8 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .rank-no.n1 { color: #D4A017; }
 .rank-no.n2 { color: #9AA0A6; }
 .rank-no.n3 { color: #C07A45; }
+.rank-row.banned .rank-name > span:first-child { text-decoration: line-through; opacity: .6; }
+.rank-row.banned .avatar, .rank-row.banned .beans { opacity: .5; filter: grayscale(1); }
 .rank-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
 
 .foot { text-align: center; padding: 10px 0 30px; }
