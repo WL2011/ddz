@@ -469,7 +469,7 @@ function showLobby() {
       <section class="quick">
         <div class="sec-head">
           <h2 class="serif">开一局</h2>
-          <label class="check sp-check" title="67、78、6767、676767、67676767、AK47"><input type="checkbox" id="allowSpecial" ${localStorage.getItem('ddz_special') === '0' ? '' : 'checked'}><span>允许特殊牌</span></label>
+          <label class="check sp-check"><input type="checkbox" id="allowSpecial" ${localStorage.getItem('ddz_special') === '0' ? '' : 'checked'}><span>允许特殊牌</span></label>
           <input id="roomname" class="room-name" maxlength="20" placeholder="房间名（可选）" autocomplete="off">
         </div>
         <div class="tiles">
@@ -832,6 +832,19 @@ function rateControl(rate, compact = false) {
       <span class="rate-label">豆</span>
     </div>`;
 }
+// 特殊牌开关：房主可以在等待中、一局结束后切换
+function specialControl(on, compact = false) {
+  on = on !== false;
+  if (!isHost()) return `<span class="chip${on ? ' accent' : ''}">特殊牌：${on ? '开启' : '关闭'}</span>`;
+  return `
+    <div class="rate${compact ? ' compact' : ''}">
+      <span class="rate-label">特殊牌</span>
+      <div class="rate-opts">
+        <button class="${on ? 'on' : ''}" data-special="1">开启</button>
+        <button class="${on ? '' : 'on'}" data-special="0">关闭</button>
+      </div>
+    </div>`;
+}
 function askRate(cur) {
   return modal(`
     <h3 class="serif">自定义每分欢乐豆</h3>
@@ -863,6 +876,13 @@ function bindRate() {
       }
       if (+v === S.st.room.bean_rate) return;
       if (await act('set_bean_rate', { p_rate: +v })) toast(`已设置为每分 ${fmt(v)} 豆`);
+    };
+  });
+  $app.querySelectorAll('[data-special]').forEach((b) => {
+    b.onclick = async () => {
+      const on = b.dataset.special === '1';
+      if (on === (S.st.room.allow_special !== false)) return;
+      if (await act('set_special', { p_on: on })) toast(on ? '已开启特殊牌' : '已关闭特殊牌');
     };
   });
 }
@@ -904,9 +924,7 @@ function renderWaiting() {
         <div class="rate-card">
           ${rateControl(room.bean_rate)}
           <p class="muted small">${isHost() ? '房主可以修改，' : ''}每局结算时 1 分 = ${fmt(room.bean_rate ?? 100)} 个欢乐豆</p>
-          <p class="sp-line">${room.allow_special === false
-            ? '<span class="chip">特殊牌：关闭</span><span class="muted small">只能出标准斗地主牌型</span>'
-            : '<span class="chip accent">特殊牌：开启</span><span class="muted small">67、78、6767、676767、67676767、AK47</span>'}</p>
+          <div class="sp-line">${specialControl(room.allow_special)}</div>
         </div>
         <div class="seats">${seats.join('')}</div>
         <div class="room-actions">
@@ -1327,6 +1345,7 @@ function renderTable() {
         <div class="result-sub">${result.winner === 'landlord' ? '地主' : '农民'}获胜${result.spring ? ' · <b>春天</b>' : ''} · 底分 ${room.bid} × ${result.multiplier} 倍 · 每分 ${fmt(result.bean_rate ?? room.bean_rate ?? 100)} 豆</div>
         <div class="result-delta">${beanDelta(d, 26)}</div>
         <div class="result-rate">${rateControl(room.bean_rate, true)}</div>
+        <div class="result-rate">${specialControl(room.allow_special, true)}</div>
         ${isHost()
           ? `<button class="btn primary" id="again" ${n >= room.min_players ? '' : 'disabled'}>再来一局</button>${n < room.min_players ? `<p class="muted small">人数不足 ${room.min_players} 人</p>` : ''}`
           : '<div class="waiting-pill"><span class="pulse-dot"></span>等待房主开始下一局</div>'}

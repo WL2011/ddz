@@ -568,6 +568,18 @@ begin
   end loop;
 end $$;
 
+-- 房主开关特殊牌（等待中或一局结束后）
+create or replace function public.set_special(p_room uuid, p_on boolean) returns void
+language plpgsql security definer set search_path = public as $$
+declare r rooms;
+begin
+  select * into r from rooms where id = p_room for update;
+  if not found then raise exception '房间不存在'; end if;
+  if r.host <> _uid() then raise exception '只有房主可以设置'; end if;
+  if r.status in ('bidding', 'playing') then raise exception '对局进行中，不能修改'; end if;
+  update rooms set allow_special = coalesce(p_on, true), ver = ver + 1, updated_at = now() where id = p_room;
+end $$;
+
 create or replace function public.set_bean_rate(p_room uuid, p_rate int) returns void
 language plpgsql security definer set search_path = public as $$
 declare r rooms;
