@@ -100,6 +100,7 @@ create table if not exists public.wallets (
   last_claim date,
   updated_at timestamptz not null default now()
 );
+alter table public.wallets add column if not exists name_reset boolean not null default false; -- 名字被管理员重置过，等本人下次上线同步
 alter table public.wallets enable row level security;
 revoke all on public.wallets from anon, authenticated;
 
@@ -107,7 +108,8 @@ create or replace function public._wallet(u uuid, nm text default null) returns 
 language plpgsql security definer set search_path = public as $$
 begin
   insert into wallets(user_id, name) values (u, nm)
-  on conflict (user_id) do update set name = coalesce(excluded.name, wallets.name);
+  on conflict (user_id) do update set
+    name = case when wallets.name_reset then wallets.name else coalesce(excluded.name, wallets.name) end;
 end $$;
 
 -- ========== 表 ==========
@@ -809,12 +811,16 @@ end $$;
 drop function if exists public.my_wallet();
 create or replace function public.my_wallet(p_name text default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare uid uuid := _uid();
+declare uid uuid := _uid(); v_reset boolean;
 begin
   perform _wallet(uid, case when p_name is null then null else _clean_name(p_name) end);
   update allowed_users set ip = coalesce(_req_ip(), ip), last_seen = now() where user_id = uid;
+  -- 名字被管理员重置过：告诉本人新名字，之后可以自己再改
+  select name_reset into v_reset from wallets where user_id = uid;
+  if v_reset then update wallets set name_reset = false where user_id = uid; end if;
   return (select jsonb_build_object('beans', beans,
-            'can_claim', last_claim is distinct from (now() at time zone 'Asia/Shanghai')::date)
+            'can_claim', last_claim is distinct from (now() at time zone 'Asia/Shanghai')::date,
+            'name_reset', coalesce(v_reset, false), 'name', name)
           from wallets where user_id = uid);
 end $$;
 
@@ -1077,6 +1083,8 @@ begin
   insert into bans(user_id, ip, name, reason, until)
   values (p_user, case when p_ip then v_ip end, coalesce(v_name, '玩家'), left(nullif(btrim(coalesce(p_reason, '')), ''), 100),
           case when p_hours is null or p_hours <= 0 then null else now() + make_interval(hours => p_hours) end);
+  -- 重置名字（原名字保存在封禁记录里）
+  update wallets set name = '玩家' || upper(left(replace(p_user::text, '-', ''), 6)), name_reset = true where user_id = p_user;
   -- 把被封的人踢出房间（封 IP 时，同 IP 的其他设备也一起）
   perform _leave_all(p_user);
   if p_ip and v_ip is not null then

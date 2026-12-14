@@ -30,6 +30,7 @@ const ICON = {
   back: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>',
   link: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>',
   crown: '<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M3 7l4.5 4L12 4l4.5 7L21 7l-2 12H5z"/></svg>',
+  banMark: '<svg class="ban-mark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2.6"/><path d="M5 5l14 14" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>',
   arrow: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>',
   chat: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/></svg>',
   ban: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="m5.7 5.7 12.6 12.6"/></svg>',
@@ -556,6 +557,14 @@ async function loadWallet() {
   if (error && isBanErr(error.message)) { showBanned(error.message); return; }
   if (error || !data) return;
   S.wallet = data;
+  // 名字被管理员重置过：用新名字
+  if (data.name_reset && data.name) {
+    S.name = data.name;
+    localStorage.setItem('ddz_name', data.name);
+    document.querySelectorAll('.js-myname').forEach((el) => { el.textContent = data.name; });
+    document.querySelectorAll('.js-myinitial').forEach((el) => { el.textContent = initial(data.name); });
+    toast(`你的名字已被管理员重置为「${data.name}」`);
+  }
   document.querySelectorAll('.js-beans').forEach((el) => countUp(el, data.beans));
   const c = document.getElementById('claim');
   if (c) { c.disabled = !data.can_claim; c.textContent = data.can_claim ? '每日领取 +500' : '今日已领取'; }
@@ -566,28 +575,15 @@ async function loadRank() {
   const box = document.getElementById('rank');
   if (!box || error) return;
   if (!data.length) { box.innerHTML = '<div class="empty small"><p>还没有人上榜</p></div>'; return; }
-  const tags = (r, compact) => `${r.admin ? adminTag(true) : ''}${r.banned ? ` <span class="chip warn">${compact ? '封禁' : '封禁中'}</span>` : ''}${r.me ? ' <span class="chip">我</span>' : ''}`;
-  // 前三名：领奖台，按 2-1-3 摆放
-  const crown = `<svg class="pd-crown" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5z"/></svg>`;
-  const pod = (r, n) => !r ? '<div class="pd empty"></div>' : `
-    <div class="pd p${n}${r.me ? ' me' : ''}${r.banned ? ' banned' : ''}">
-      <div class="pd-top">
-        ${n === 1 ? crown : ''}
-        <span class="pd-ring"><span class="avatar">${initial(r.name)}</span></span>
-        <span class="pd-no">${n}</span>
-      </div>
-      <div class="pd-name">${nameHtml(r.name, r.admin)}</div>
-      <div class="pd-tags">${tags(r, true)}</div>
-      <div class="pd-beans">${beans(r.beans, 13)}</div>
-    </div>`;
-  const rest = data.slice(3).map((r, i) => `
-    <div class="rank-row rise${r.me ? ' me' : ''}${r.banned ? ' banned' : ''}" style="--i:${i + 3}">
-      <span class="rank-no">${i + 4}</span>
-      <span class="avatar xs${r.admin ? ' is-admin' : ''}">${initial(r.name)}</span>
-      <span class="rank-name">${nameHtml(r.name, r.admin)}${tags(r)}</span>
+  box.innerHTML = data.map((r, i) => `
+    <div class="rank-row rise${r.me ? ' me' : ''}${r.banned ? ' banned' : ''}" style="--i:${i}">
+      <span class="rank-no n${i + 1}">${i + 1}</span>
+      ${r.banned
+        ? `<span class="ava-ban" title="封禁中"><span class="avatar xs">${initial(r.name)}</span>${ICON.banMark}</span>`
+        : `<span class="avatar xs${r.admin ? ' is-admin' : ''}">${initial(r.name)}</span>`}
+      <span class="rank-name">${nameHtml(r.name, r.admin)}${r.admin ? adminTag(true) : ''}${r.me ? ' <span class="chip">我</span>' : ''}</span>
       ${beans(r.beans)}
     </div>`).join('');
-  box.innerHTML = `<div class="podium">${pod(data[1], 2)}${pod(data[0], 1)}${pod(data[2], 3)}</div>${rest ? `<div class="rank-rest">${rest}</div>` : ''}`;
 }
 
 async function claimBeans(e) {
