@@ -566,13 +566,33 @@ async function loadRank() {
   const box = document.getElementById('rank');
   if (!box || error) return;
   if (!data.length) { box.innerHTML = '<div class="empty small"><p>还没有人上榜</p></div>'; return; }
-  box.innerHTML = data.map((r, i) => `
-    <div class="rank-row rise${r.me ? ' me' : ''}${r.banned ? ' banned' : ''}" style="--i:${i}">
-      <span class="rank-no n${i + 1}">${i + 1}</span>
+  const tags = (r, compact) => `${r.admin ? adminTag(true) : ''}${r.banned ? ` <span class="chip warn">${compact ? '封禁' : '封禁中'}</span>` : ''}${r.me ? ' <span class="chip">我</span>' : ''}`;
+  // 前三名：领奖台，按 2-1-3 摆放
+  const crown = `<svg class="pd-crown" viewBox="0 0 64 44" aria-hidden="true">
+      <defs><linearGradient id="crownG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFF3B0"/><stop offset=".5" stop-color="#FFC531"/><stop offset="1" stop-color="#D88A00"/></linearGradient></defs>
+      <path d="M6 14 L19 26 L32 6 L45 26 L58 14 L53 40 H11 Z" fill="url(#crownG)" stroke="#A86A00" stroke-width="2" stroke-linejoin="round"/>
+      <circle cx="32" cy="6" r="4" fill="#FF4D6D" stroke="#A86A00" stroke-width="1.5"/><circle cx="6" cy="14" r="3.4" fill="#3DA5FF" stroke="#A86A00" stroke-width="1.5"/><circle cx="58" cy="14" r="3.4" fill="#3DDC84" stroke="#A86A00" stroke-width="1.5"/>
+      <rect x="13" y="32" width="38" height="4" rx="2" fill="#FFF3B0" opacity=".7"/>
+    </svg>`;
+  const pod = (r, n) => !r ? '<div class="pd empty"></div>' : `
+    <div class="pd p${n}${r.me ? ' me' : ''}${r.banned ? ' banned' : ''}">
+      <div class="pd-top">
+        ${n === 1 ? crown + '<i class="pd-spark s1">✦</i><i class="pd-spark s2">✦</i><i class="pd-spark s3">✦</i>' : ''}
+        <span class="pd-ring"><span class="avatar">${initial(r.name)}</span></span>
+      </div>
+      <div class="pd-name">${nameHtml(r.name, r.admin)}</div>
+      <div class="pd-tags">${tags(r, true)}</div>
+      <div class="pd-beans">${beans(r.beans, 13)}</div>
+      <div class="pd-block"><span>${n}</span></div>
+    </div>`;
+  const rest = data.slice(3).map((r, i) => `
+    <div class="rank-row rise${r.me ? ' me' : ''}${r.banned ? ' banned' : ''}" style="--i:${i + 3}">
+      <span class="rank-no">${i + 4}</span>
       <span class="avatar xs${r.admin ? ' is-admin' : ''}">${initial(r.name)}</span>
-      <span class="rank-name">${nameHtml(r.name, r.admin)}${r.admin ? adminTag(true) : ''}${r.banned ? ' <span class="chip warn">封禁中</span>' : ''}${r.me ? ' <span class="chip">我</span>' : ''}</span>
+      <span class="rank-name">${nameHtml(r.name, r.admin)}${tags(r)}</span>
       ${beans(r.beans)}
     </div>`).join('');
+  box.innerHTML = `<div class="podium">${pod(data[1], 2)}${pod(data[0], 1)}${pod(data[2], 3)}</div>${rest ? `<div class="rank-rest">${rest}</div>` : ''}`;
 }
 
 async function claimBeans(e) {
