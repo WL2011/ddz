@@ -1360,6 +1360,29 @@ function renderTable() {
 
   renderHand();
   if (fxQueue.length) funnyFx(fxQueue[fxQueue.length - 1]);
+  autoPass(room, my, myTurn, last);
+}
+
+// 要不起时自动不要（管理员除外：他们还可以用自定义出牌）
+function autoPass(room, my, myTurn, last) {
+  if (room.status !== 'playing' || !myTurn || !last || my.is_admin) return;
+  const key = `${room.id}:${room.round}:${JSON.stringify(room.last_play)}`;
+  const showIt = () => {
+    const st = document.querySelector('.table-status');
+    if (st) st.textContent = '要不起，自动不要…';
+    document.getElementById('play')?.setAttribute('disabled', '');
+  };
+  if (S.autoPassKey === key) { showIt(); return; }
+  if (R.hints(S.st.hand || [], last, room.decks).length) return;
+  S.autoPassKey = key;
+  showIt();
+  setTimeout(() => {
+    const r = S.st?.room;
+    if (!r || r.id !== room.id || r.status !== 'playing' || r.turn_seat !== my.seat) return;
+    if (`${r.id}:${r.round}:${JSON.stringify(r.last_play)}` !== key) return;
+    S.selected.clear();
+    act('pass_turn', {});
+  }, 1000);
 }
 
 function selInfo() {
