@@ -733,7 +733,8 @@ begin
   if nm is null then raise exception '你不在这个房间'; end if;
   if t = '' then raise exception '消息不能为空'; end if;
   if length(t) > 100 then raise exception '消息最多 100 个字'; end if;
-  if (select count(*) from messages where user_id = uid and created_at > now() - interval '10 seconds') >= 5 then
+  -- 防刷屏：10 秒内最多 5 条（管理员不受限制）
+  if not _is_admin() and (select count(*) from messages where user_id = uid and created_at > now() - interval '10 seconds') >= 5 then
     raise exception '发太快了，歇一会儿';
   end if;
   insert into messages(room_id, user_id, name, text, spectator) values (p_room, uid, nm, t, spec) returning * into m;
