@@ -574,11 +574,11 @@ async function loadRank() {
       <div class="pd-top">
         ${n === 1 ? crown : ''}
         <span class="pd-ring"><span class="avatar">${initial(r.name)}</span></span>
+        <span class="pd-no">${n}</span>
       </div>
       <div class="pd-name">${nameHtml(r.name, r.admin)}</div>
       <div class="pd-tags">${tags(r, true)}</div>
       <div class="pd-beans">${beans(r.beans, 13)}</div>
-      <div class="pd-block"><span>${n}</span></div>
     </div>`;
   const rest = data.slice(3).map((r, i) => `
     <div class="rank-row rise${r.me ? ' me' : ''}${r.banned ? ' banned' : ''}" style="--i:${i + 3}">
