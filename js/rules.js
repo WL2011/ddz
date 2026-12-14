@@ -33,13 +33,13 @@ export const playName = (p) => {
 };
 
 // 牌型等级：等级高的直接压等级低的
-// 普通牌 0 < AK47 1 < 6767 2 < 炸弹 3 < 王炸 4 < 676767 5 < 67676767 6
+// 普通牌 0 < AK47 1 < 6767 2 < 炸弹 3 < 676767 4 < 王炸 5 < 67676767 6
 export function power(p) {
   if (!p) return 0;
   if (p.t === 'ak47') return 1;
-  if (p.t === 'b67') return { 2: 2, 3: 5, 4: 6 }[b67Level(p)] || 0;
+  if (p.t === 'b67') return { 2: 2, 3: 4, 4: 6 }[b67Level(p)] || 0;
   if (p.t === 'bomb') return 3;
-  if (p.t === 'rocket') return 4;
+  if (p.t === 'rocket') return 5;
   return 0;
 }
 // 是不是特殊牌（房间关掉特殊牌时不能出）
@@ -128,8 +128,8 @@ export function beats(a, b) {
   const pa = power(a), pb = power(b);
   if (pa !== pb) return pa > pb;
   if (a.t === 'bomb') return a.len > b.len || (a.len === b.len && a.r > b.r);
-  if (a.t === 'b67') return true;            // 同级的 67 可以压同级的 67
-  if (pa > 0) return false;                  // AK47 压不了 AK47，王炸只有一个
+  if (a.t === 'b67' || a.t === 'ak47') return true; // 同级的 67、AK47 可以压同级的
+  if (pa > 0) return false;                  // 王炸只有一个
   if (a.t !== b.t || a.n !== b.n || a.len !== b.len) return false;
   // 自定义：67 可以压 67，78 可以压 78
   if (a.t === 'pair' && a.r === b.r && a.r % 1 !== 0) return true;
@@ -227,9 +227,10 @@ export function hints(hand, last, decks, special = true) {
   }
   bombs.sort((a, b) => a.length - b.length || rank(a[0]) - rank(b[0]));
   res.push(...bombs);
+  res.push(...b67(3));
   if (decks === 1 && cnt(16) === 1 && cnt(17) === 1) res.push([...by[16], ...by[17]]);
   if (decks === 2 && cnt(16) === 2 && cnt(17) === 2) res.push([...by[16], ...by[17]]);
-  res.push(...b67(3), ...b67(4));
+  res.push(...b67(4));
 
   return res.filter((h) => choosePlay(h, last, decks, special));
 }

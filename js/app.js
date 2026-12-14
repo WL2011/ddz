@@ -1176,7 +1176,7 @@ function funnyFx({ kind, name }) {
     // 67 家族：67 → 6767 → 676767 → 67676767，一级比一级夸张
     const k = kind === '67' ? 1 : +kind.slice(3);
     const digits = [...'67'.repeat(k)].map((d, i) => `<span class="d${d}" style="--i:${i}">${d}</span>`).join('');
-    const sub = { 1: 'SIX SEVEN 🤷', 2: 'SIX SEVEN ×2 🤷🤷', 3: 'SIX SEVEN ×3 · 王炸也拦不住', 4: '终极 SIX SEVEN · 天下无敌' }[k];
+    const sub = { 1: 'SIX SEVEN 🤷', 2: 'SIX SEVEN ×2 🤷🤷', 3: 'SIX SEVEN ×3 · 炸弹都拦不住', 4: '终极 SIX SEVEN · 天下无敌' }[k];
     const warn = '⚠ 67 OVERLOAD ⚠ 警告 ⚠ 67 OVERLOAD ⚠ 警告 ⚠ 67 OVERLOAD ⚠ 警告 ⚠ 67 OVERLOAD ⚠ 警告 ';
     el.className = `fx fx-67 lv${k}`;
     el.innerHTML = `

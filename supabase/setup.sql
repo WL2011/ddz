@@ -344,15 +344,15 @@ begin
 end $$;
 
 -- 牌型等级：等级高的直接压等级低的
--- 普通牌 0 < AK47 1 < 6767 2 < 炸弹 3 < 王炸 4 < 676767 5 < 67676767 6
+-- 普通牌 0 < AK47 1 < 6767 2 < 炸弹 3 < 676767 4 < 王炸 5 < 67676767 6
 create or replace function public._power(p jsonb) returns int
 language sql immutable as $$
   select case
     when p->>'t' = 'ak47' then 1
     when p->>'t' = 'b67' and p->>'r' = '2' then 2
     when p->>'t' = 'bomb' then 3
-    when p->>'t' = 'rocket' then 4
-    when p->>'t' = 'b67' and p->>'r' = '3' then 5
+    when p->>'t' = 'b67' and p->>'r' = '3' then 4
+    when p->>'t' = 'rocket' then 5
     when p->>'t' = 'b67' and p->>'r' = '4' then 6
     else 0 end
 $$;
@@ -375,9 +375,9 @@ begin
     return (a->>'len')::int > (b->>'len')::int
         or ((a->>'len')::int = (b->>'len')::int and (a->>'r')::numeric > (b->>'r')::numeric);
   end if;
-  -- 同级的 67 可以压同级的 67
-  if a->>'t' = 'b67' then return true; end if;
-  -- AK47 压不了 AK47
+  -- 同级的 67、AK47 可以压同级的
+  if a->>'t' in ('b67', 'ak47') then return true; end if;
+  -- 王炸只有一个
   if pa > 0 then return false; end if;
   -- 自定义：67 可以压 67，78 可以压 78
   if a->>'t' = 'pair' and b->>'t' = 'pair' and (a->>'r')::numeric = (b->>'r')::numeric
