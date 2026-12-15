@@ -528,7 +528,7 @@ function showLobby() {
   document.getElementById('myUid').onclick = async () => {
     try { await navigator.clipboard.writeText(S.uid); toast('UID 已复制'); } catch { prompt('你的 UID：', S.uid); }
   };
-  refreshAdmin();
+  refreshAdmin().then(loadRoomLock);
   loadWallet();
   loadRank();
   document.querySelectorAll('#tabs button').forEach((b) => {
@@ -543,6 +543,23 @@ function showLobby() {
     .subscribe();
   S.poll = setInterval(loadLobby, 15000);
   loadLobby();
+}
+
+// 管理员是否暂停了创建房间
+async function loadRoomLock() {
+  const { data } = await S.sb.rpc('room_lock');
+  const sec = document.querySelector('.quick');
+  if (!sec || !data) return;
+  sec.querySelector('.lock-note')?.remove();
+  const locked = !!data.locked;
+  const blocked = locked && !S.isAdmin;
+  sec.classList.toggle('locked', blocked);
+  sec.querySelectorAll('.mode-tile').forEach((b) => { b.disabled = blocked; });
+  if (!locked) return;
+  const note = document.createElement('div');
+  note.className = 'lock-note';
+  note.innerHTML = `${ICON.lock}<span>${esc(data.msg || '管理员暂时关闭了创建房间')}${S.isAdmin ? '（你是管理员，仍然可以创建）' : '，可以先加入已有的房间'}</span>`;
+  sec.querySelector('.sec-head').after(note);
 }
 
 async function refreshAdmin() {
@@ -2212,6 +2229,15 @@ function randomKey(len = 48) {
 async function adminSettings(main) {
   main.innerHTML = `
     <div class="admin-head"><h1 class="serif">设置</h1></div>
+    <form class="admin-card key-form rise" id="fLock">
+      <div class="card-title">${ICON.lock}创建房间 <span class="chip" id="lockState">…</span></div>
+      <p class="muted small">暂停后，普通玩家不能创建新房间（已有的房间照常玩，也能加入）。管理员自己不受影响。</p>
+      <input id="lockMsg" maxlength="60" placeholder="提示语（可选），例如：维护中，晚上 8 点恢复" autocomplete="off">
+      <div class="key-actions">
+        <button type="button" class="btn" id="lockOff">恢复创建</button>
+        <button class="btn primary" type="submit">暂停创建</button>
+      </div>
+    </form>
     <form class="admin-card key-form rise" id="fAnn">
       <div class="card-title">${ICON.megaphone}全站公告</div>
       <p class="muted small">所有人一进网站就能在最上面看到，包括还没输密钥和被封禁的人。最多 200 个字。</p>
@@ -2241,6 +2267,22 @@ async function adminSettings(main) {
       </form>
     </div>`;
   document.getElementById('genKey').onclick = () => { document.getElementById('kAccess').value = randomKey(); };
+  const showLock = (d) => {
+    const st = document.getElementById('lockState');
+    if (!st) return;
+    st.textContent = d?.locked ? '已暂停' : '正常';
+    st.className = 'chip' + (d?.locked ? ' warn' : ' ok');
+    if (d?.msg) document.getElementById('lockMsg').value = d.msg;
+  };
+  S.sb.rpc('room_lock').then(({ data }) => showLock(data));
+  document.getElementById('fLock').onsubmit = async (e) => {
+    e.preventDefault();
+    const msg = document.getElementById('lockMsg').value.trim();
+    if (await adminRpc('admin_set_room_lock', { p_on: true, p_msg: msg })) { toast('已暂停创建房间'); showLock({ locked: true, msg }); }
+  };
+  document.getElementById('lockOff').onclick = async () => {
+    if (await adminRpc('admin_set_room_lock', { p_on: false, p_msg: document.getElementById('lockMsg').value.trim() })) { toast('已恢复创建房间'); showLock({ locked: false }); }
+  };
   S.sb.rpc('get_announcement').then(({ data }) => {
     const ta = document.getElementById('annText');
     if (ta && data) ta.value = data.text;

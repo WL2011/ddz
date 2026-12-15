@@ -138,6 +138,13 @@ h1, h2, h3 { margin: 0; }
 }
 .chip.accent { background: var(--accent-soft); color: var(--accent-ink); }
 .chip.warn { background: var(--danger-soft); color: var(--danger); }
+.chip.ok { background: var(--green-soft, rgba(106, 155, 110, .14)); color: var(--green, #4F7F53); }
+.lock-note { display: flex; align-items: center; gap: 8px; margin: -4px 0 12px; padding: 10px 14px; border-radius: 12px; font-size: 14px;
+  background: var(--danger-soft); color: var(--danger); }
+.lock-note svg { flex-shrink: 0; width: 16px; height: 16px; }
+.quick.locked .mode-tile { opacity: .5; filter: grayscale(.6); cursor: not-allowed; transform: none; box-shadow: none; }
+.quick.locked .mode-tile:hover { transform: none; box-shadow: none; }
+.quick.locked .mode-tile .tile-go { visibility: hidden; }
 
 input:not([type=checkbox]):not([type=radio]), textarea {
   width: 100%; height: 42px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--border-2);

@@ -18,6 +18,8 @@ alter table public.app_config drop column if exists admin_hash;
 -- 全站公告（重复运行脚本不会清掉）
 alter table public.app_config add column if not exists announcement text;
 alter table public.app_config add column if not exists announcement_at timestamptz;
+alter table public.app_config add column if not exists rooms_locked boolean not null default false; -- 管理员暂停创建房间
+alter table public.app_config add column if not exists rooms_lock_msg text;
 insert into public.app_config(id) values (1) on conflict (id) do nothing;
 create table if not exists public.allowed_users (
   user_id uuid primary key,
@@ -509,8 +511,13 @@ end $$;
 drop function if exists public.create_room(text, text, text);
 create or replace function public.create_room(p_name text, p_room_name text, p_mode text, p_special boolean default true) returns uuid
 language plpgsql security definer set search_path = public as $$
-declare uid uuid := _uid(); rid uuid; nm text := _clean_name(p_name); multi boolean := p_mode = 'multi';
+declare uid uuid := _uid(); rid uuid; nm text := _clean_name(p_name); multi boolean := p_mode = 'multi'; lk app_config;
 begin
+  -- 管理员暂停了创建房间（管理员自己不受限制）
+  select * into lk from app_config where id = 1;
+  if lk.rooms_locked and not _is_admin() then
+    raise exception '%', coalesce(nullif(btrim(coalesce(lk.rooms_lock_msg, '')), ''), '管理员暂时关闭了创建房间');
+  end if;
   perform _leave_all(uid);
   delete from spectators where user_id = uid;
   perform _wallet(uid, nm);
@@ -1036,6 +1043,21 @@ language sql stable security definer set search_path = public as $$
               else jsonb_build_object('text', announcement, 'at', announcement_at) end
   from app_config where id = 1
 $$;
+
+-- 创建房间是否被暂停
+create or replace function public.room_lock() returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object('locked', rooms_locked, 'msg', rooms_lock_msg) from app_config where id = 1
+$$;
+
+create or replace function public.admin_set_room_lock(p_on boolean, p_msg text default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  update app_config set rooms_locked = coalesce(p_on, false),
+    rooms_lock_msg = left(nullif(btrim(coalesce(p_msg, '')), ''), 60) where id = 1;
+  return jsonb_build_object('ok', true);
+end $$;
 
 create or replace function public.admin_set_announcement(p_text text) returns jsonb
 language plpgsql security definer set search_path = public as $$
