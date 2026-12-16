@@ -20,6 +20,8 @@ alter table public.app_config add column if not exists announcement text;
 alter table public.app_config add column if not exists announcement_at timestamptz;
 alter table public.app_config add column if not exists rooms_locked boolean not null default false; -- 管理员暂停创建房间
 alter table public.app_config add column if not exists rooms_lock_msg text;
+alter table public.app_config add column if not exists names_locked boolean not null default false;   -- 禁止改名（管理员除外）
+alter table public.app_config add column if not exists signups_locked boolean not null default false; -- 禁止注册新号（管理员除外）
 insert into public.app_config(id) values (1) on conflict (id) do nothing;
 create table if not exists public.allowed_users (
   user_id uuid primary key,
@@ -106,12 +108,27 @@ alter table public.wallets add column if not exists name_reset boolean not null 
 alter table public.wallets enable row level security;
 revoke all on public.wallets from anon, authenticated;
 
+-- 禁止改名开着、而且这个人已经有名字（管理员不受限）
+create or replace function public._name_locked(u uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce((select names_locked from app_config where id = 1), false)
+     and not exists (select 1 from admins where user_id = u)
+     and exists (select 1 from wallets where user_id = u and nullif(btrim(coalesce(name, '')), '') is not null)
+$$;
+-- 在房间里用的名字：禁止改名时一律用已经登记的名字
+create or replace function public._name_for(u uuid, p text) returns text
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if public._name_locked(u) then return (select name from wallets where user_id = u); end if;
+  return public._clean_name(p);
+end $$;
+
 create or replace function public._wallet(u uuid, nm text default null) returns void
 language plpgsql security definer set search_path = public as $$
 begin
   insert into wallets(user_id, name) values (u, nm)
   on conflict (user_id) do update set
-    name = case when wallets.name_reset then wallets.name else coalesce(excluded.name, wallets.name) end;
+    name = case when wallets.name_reset or public._name_locked(u) then wallets.name else coalesce(excluded.name, wallets.name) end;
 end $$;
 
 -- ========== 表 ==========
@@ -518,7 +535,7 @@ end $$;
 drop function if exists public.create_room(text, text, text);
 create or replace function public.create_room(p_name text, p_room_name text, p_mode text, p_special boolean default true) returns uuid
 language plpgsql security definer set search_path = public as $$
-declare uid uuid := _uid(); rid uuid; nm text := _clean_name(p_name); multi boolean := p_mode = 'multi'; lk app_config;
+declare uid uuid := _uid(); rid uuid; nm text := _name_for(uid, p_name); multi boolean := p_mode = 'multi'; lk app_config;
 begin
   -- 管理员暂停了创建房间（管理员自己不受限制）
   select * into lk from app_config where id = 1;
@@ -554,7 +571,7 @@ begin
   if n >= r.max_players then raise exception '房间已满'; end if;
   select min(g) into s from generate_series(0, r.max_players - 1) g
     where g not in (select seat from players where room_id = p_room);
-  insert into players(room_id, user_id, seat, name) values (p_room, uid, s, _clean_name(p_name));
+  insert into players(room_id, user_id, seat, name) values (p_room, uid, s, _name_for(uid, p_name));
   perform _wallet(uid, _clean_name(p_name));
   perform _touch(p_room);
 end $$;
@@ -579,6 +596,7 @@ create or replace function public.set_name(p_name text) returns void
 language plpgsql security definer set search_path = public as $$
 declare uid uuid := _uid(); x uuid;
 begin
+  if _name_locked(uid) then raise exception '管理员暂时禁止修改名字'; end if;
   perform _wallet(uid, _clean_name(p_name));
   update wallets set name = _clean_name(p_name) where user_id = uid;
   for x in update players set name = _clean_name(p_name) where user_id = uid returning room_id loop
@@ -779,7 +797,7 @@ end $$;
 -- 进入观战（也用作心跳：观战页面每 20 秒调用一次）。返回 'player' 表示你本来就是这个房间的玩家
 create or replace function public.spectate_room(p_room uuid, p_name text) returns text
 language plpgsql security definer set search_path = public as $$
-declare uid uuid := _uid(); nm text := _clean_name(p_name); fresh boolean;
+declare uid uuid := _uid(); nm text := _name_for(uid, p_name); fresh boolean;
 begin
   if not exists (select 1 from rooms where id = p_room) then raise exception '房间不存在'; end if;
   if exists (select 1 from players where room_id = p_room and user_id = uid) then return 'player'; end if;
@@ -836,7 +854,7 @@ begin
   if v_reset then update wallets set name_reset = false where user_id = uid; end if;
   return (select jsonb_build_object('beans', beans,
             'can_claim', last_claim is distinct from (now() at time zone 'Asia/Shanghai')::date,
-            'name_reset', coalesce(v_reset, false), 'name', name)
+            'name_reset', coalesce(v_reset, false), 'name', name, 'names_locked', public._name_locked(uid))
           from wallets where user_id = uid);
 end $$;
 
@@ -919,6 +937,12 @@ begin
   delete from auth_failures where at < now() - interval '1 day';
   select access_hash into h from app_config where id = 1;
   if h is not null and h = _hash(p_key) then
+    -- 禁止注册新号：只有以前来过的人（有欢乐豆账户）和管理员能进
+    if (select signups_locked from app_config where id = 1)
+       and not exists (select 1 from wallets where user_id = u)
+       and not exists (select 1 from admins where user_id = u) then
+      return jsonb_build_object('ok', false, 'msg', '暂时不开放新账号');
+    end if;
     insert into allowed_users(user_id, ip, last_seen) values (u, _req_ip(), now())
       on conflict (user_id) do update set ip = coalesce(excluded.ip, allowed_users.ip), last_seen = now();
     perform _wallet(u);
@@ -1054,7 +1078,7 @@ $$;
 -- 创建房间是否被暂停
 create or replace function public.room_lock() returns jsonb
 language sql stable security definer set search_path = public as $$
-  select jsonb_build_object('locked', rooms_locked, 'msg', rooms_lock_msg) from app_config where id = 1
+  select jsonb_build_object('locked', rooms_locked, 'msg', rooms_lock_msg, 'names_locked', names_locked, 'signups_locked', signups_locked) from app_config where id = 1
 $$;
 
 create or replace function public.admin_set_room_lock(p_on boolean, p_msg text default null) returns jsonb
@@ -1063,6 +1087,15 @@ begin
   if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
   update app_config set rooms_locked = coalesce(p_on, false),
     rooms_lock_msg = left(nullif(btrim(coalesce(p_msg, '')), ''), 60) where id = 1;
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- 禁止改名 / 禁止注册新号
+create or replace function public.admin_set_account_locks(p_names boolean, p_signups boolean) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  update app_config set names_locked = coalesce(p_names, names_locked), signups_locked = coalesce(p_signups, signups_locked) where id = 1;
   return jsonb_build_object('ok', true);
 end $$;
 

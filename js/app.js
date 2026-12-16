@@ -183,6 +183,7 @@ function askName(initialName = '') {
 }
 
 async function changeName() {
+  if (S.wallet?.names_locked) { toast('管理员暂时禁止修改名字', true); return; }
   const n = await askName(S.name);
   if (!n) return;
   try { await rpc('set_name', { p_name: n }); } catch { return; }
@@ -574,6 +575,13 @@ async function loadWallet() {
   if (error && isBanErr(error.message)) { showBanned(error.message); return; }
   if (error || !data) return;
   S.wallet = data;
+  // 禁止改名时，以服务器登记的名字为准
+  if (data.names_locked && data.name && data.name !== S.name && !data.name_reset) {
+    S.name = data.name;
+    localStorage.setItem('ddz_name', data.name);
+    document.querySelectorAll('.js-myname').forEach((el) => { el.textContent = data.name; });
+    document.querySelectorAll('.js-myinitial').forEach((el) => { el.textContent = initial(data.name); });
+  }
   // 名字被管理员重置过：用新名字
   if (data.name_reset && data.name) {
     S.name = data.name;
@@ -2262,6 +2270,11 @@ async function adminSettings(main) {
         <button class="btn primary" type="submit">暂停创建</button>
       </div>
     </form>
+    <div class="admin-card key-form rise">
+      <div class="card-title">账号</div>
+      <label class="check"><input type="checkbox" id="lkNames"><span>禁止改名（管理员除外）</span></label>
+      <label class="check"><input type="checkbox" id="lkSignups"><span>禁止注册新号：只有以前来过的人能进，新设备输对密钥也进不来（管理员除外）</span></label>
+    </div>
     <form class="admin-card key-form rise" id="fAnn">
       <div class="card-title">${ICON.megaphone}全站公告</div>
       <p class="muted small">所有人一进网站就能在最上面看到，包括还没输密钥和被封禁的人。最多 200 个字。</p>
@@ -2298,7 +2311,20 @@ async function adminSettings(main) {
     st.className = 'chip' + (d?.locked ? ' warn' : ' ok');
     if (d?.msg) document.getElementById('lockMsg').value = d.msg;
   };
-  S.sb.rpc('room_lock').then(({ data }) => showLock(data));
+  S.sb.rpc('room_lock').then(({ data }) => {
+    showLock(data);
+    const n = document.getElementById('lkNames'), g = document.getElementById('lkSignups');
+    if (n) n.checked = !!data?.names_locked;
+    if (g) g.checked = !!data?.signups_locked;
+  });
+  const saveLocks = async (e) => {
+    const n = document.getElementById('lkNames'), g = document.getElementById('lkSignups');
+    if (await adminRpc('admin_set_account_locks', { p_names: n.checked, p_signups: g.checked })) {
+      toast(e.target === n ? (n.checked ? '已禁止改名' : '已允许改名') : (g.checked ? '已禁止注册新号' : '已允许注册新号'));
+    } else e.target.checked = !e.target.checked;
+  };
+  document.getElementById('lkNames').onchange = saveLocks;
+  document.getElementById('lkSignups').onchange = saveLocks;
   document.getElementById('fLock').onsubmit = async (e) => {
     e.preventDefault();
     const msg = document.getElementById('lockMsg').value.trim();
