@@ -599,7 +599,7 @@ begin
   if not found then raise exception '房间不存在'; end if;
   if r.host <> _uid() then raise exception '只有房主可以设置'; end if;
   if r.status in ('bidding', 'playing') then raise exception '对局进行中，不能修改'; end if;
-  if p_rate is null or p_rate < 1 or p_rate > 100000 then raise exception '每分欢乐豆需要在 1 到 100000 之间'; end if;
+  if p_rate is null or p_rate < 1 or p_rate > 10000 then raise exception '每分欢乐豆需要在 1 到 10000 之间'; end if;
   update rooms set bean_rate = p_rate, ver = ver + 1, updated_at = now() where id = p_room;
 end $$;
 
@@ -1208,7 +1208,7 @@ begin
   if v is null and p_col in ('name', 'text', 'beans', 'bean_rate', 'score') then return jsonb_build_object('error', '不能为空'); end if;
   begin
     if p_col = 'beans' and v::int < 0 then return jsonb_build_object('error', '欢乐豆不能是负数'); end if;
-    if p_col = 'bean_rate' and (v::int < 1 or v::int > 100000) then return jsonb_build_object('error', '每分欢乐豆需要在 1 到 100000 之间'); end if;
+    if p_col = 'bean_rate' and (v::int < 1 or v::int > 10000) then return jsonb_build_object('error', '每分欢乐豆需要在 1 到 10000 之间'); end if;
     if p_table = 'players' then
       execute format('update players set %I = $1::%s where room_id = $2::uuid and user_id = $3::uuid', p_col, typ)
         using v, split_part(p_key, ':', 1), split_part(p_key, ':', 2);
