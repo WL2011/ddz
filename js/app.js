@@ -854,7 +854,7 @@ function rateControl(rate, compact = false) {
     <div class="rate${compact ? ' compact' : ''}">
       <span class="rate-label">${bean(16)}每分</span>
       <div class="rate-opts">
-        ${RATES.map((v) => `<button class="${v === rate ? 'on' : ''}" data-rate="${v}">${v >= 10000 ? v / 10000 + "万" : fmt(v)}</button>`).join('')}
+        ${RATES.map((v) => `<button class="${v === rate ? 'on' : ''}" data-rate="${v}">${fmt(v)}</button>`).join('')}
         <button class="${custom ? 'on' : ''}" data-rate="custom">${custom ? fmt(rate) : '自定义'}</button>
       </div>
       <span class="rate-label">豆</span>
