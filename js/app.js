@@ -1143,8 +1143,23 @@ const handText = (cards) => R.sortCards(cards).map((c) => {
   const label = r >= 16 ? R.rankLabel(r) : R.rankLabel(r) + R.SUITS[R.suit(c)];
   return `<span class="hc${R.isRed(c) ? ' red' : ''}">${label}</span>`;
 }).join('');
-const miniCards = (cards, anim = false) =>
-  `<div class="mini-cards${anim ? ' pop' : ''}">${R.sortCards(cards).map((c, i) => cardHtml(c, 'mini', `--i:${i}`)).join('')}</div>`;
+const miniCards = (cards, anim = false, ordered = null) =>
+  `<div class="mini-cards${anim ? ' pop' : ''}">${(ordered || R.sortCards(cards)).map((c, i) => cardHtml(c, 'mini', `--i:${i}`)).join('')}</div>`;
+
+// 特殊牌按读法排：AK47 → A K 4 7，6767 → 6 7 6 7，67 / 78 → 小的在前
+function playOrder(a) {
+  const cs = R.sortCards(a.cards);
+  if (a.t === 'ak47') {
+    const want = [14, 13, 4, 7];
+    return [...cs].sort((x, y) => want.indexOf(R.rank(x)) - want.indexOf(R.rank(y)));
+  }
+  if (a.t === 'b67' || (a.t === 'pair' && cs.length === 2 && R.rank(cs[0]) !== R.rank(cs[1]))) {
+    const lo = cs.filter((c) => R.rank(c) === Math.min(...cs.map(R.rank)));
+    const hi = cs.filter((c) => !lo.includes(c));
+    return lo.flatMap((c, i) => [c, hi[i]]).filter((c) => c !== undefined);
+  }
+  return null;
+}
 
 function actionHtml(p, anim) {
   const a = p.last_action;
@@ -1157,7 +1172,7 @@ function actionHtml(p, anim) {
   }
   if (a.cards) {
     const bomb = ['bomb', 'rocket', 'b67', 'ak47'].includes(a.t);
-    return miniCards(a.cards, anim) + (a.t ? `<div class="ptype${bomb ? ' boom' : ''}${anim && bomb ? ' pop' : ''}">${R.playName(a)}</div>` : '');
+    return miniCards(a.cards, anim, playOrder(a)) + (a.t ? `<div class="ptype${bomb ? ' boom' : ''}${anim && bomb ? ' pop' : ''}">${R.playName(a)}</div>` : '');
   }
   return '';
 }
