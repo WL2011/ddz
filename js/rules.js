@@ -33,15 +33,19 @@ export const playName = (p) => {
 };
 
 // 牌型等级：等级高的直接压等级低的
-// 普通牌 0 < AK47 1 < 6767 2 < 炸弹 3 < 676767 4 < 王炸 5 < 67676767 6
+// 普通牌（含 AK47、6767）0 < 炸弹 3 < 676767 4 < 王炸 5 < 67676767 6
 export function power(p) {
   if (!p) return 0;
-  if (p.t === 'ak47') return 1;
-  if (p.t === 'b67') return { 2: 2, 3: 4, 4: 6 }[b67Level(p)] || 0;
+  if (p.t === 'b67') return { 3: 4, 4: 6 }[b67Level(p)] || 0;
   if (p.t === 'bomb') return 3;
   if (p.t === 'rocket') return 5;
   return 0;
 }
+// AK47 和 6767：能压单张、对子、三张、三带一、三带二（大小王除外），大小王能压它们
+const gunRank = (p) => (p?.t === 'ak47' ? 1 : p?.t === 'b67' && b67Level(p) === 2 ? 2 : 0);
+const SMALL = ['single', 'pair', 'triple', 'triple1', 'triple2'];
+const isJoker = (p) => (p.t === 'single' || p.t === 'pair') && p.r >= 16;
+
 // 是不是特殊牌（房间关掉特殊牌时不能出）
 export const isSpecial = (p) => !!p && (p.t === 'b67' || p.t === 'ak47' || (p.t === 'pair' && p.r % 1 !== 0));
 
@@ -129,7 +133,10 @@ export function beats(a, b) {
   const pa = power(a), pb = power(b);
   if (pa !== pb) return pa > pb;
   if (a.t === 'bomb') return a.len > b.len || (a.len === b.len && a.r > b.r);
-  if (a.t === 'b67' || a.t === 'ak47') return true; // 同级的 67、AK47 可以压同级的
+  const ga = gunRank(a), gb = gunRank(b);
+  if (ga) return gb ? ga >= gb : SMALL.includes(b.t) && !isJoker(b); // 6767 压 AK47，同样的能互压
+  if (gb) return isJoker(a);                                          // 只有大小王能压它们
+  if (a.t === 'b67') return true;                                     // 同级的 676767 / 67676767 互压
   if (a.t === 'rocket') return a.len > b.len;          // 四张王压两张王
   if (a.t !== b.t || a.n !== b.n || a.len !== b.len) return false;
   // 自定义：67 可以压 67，78 可以压 78
@@ -210,6 +217,11 @@ export function hints(hand, last, decks, special = true) {
     }
   }
 
+  // 别人出了 AK47 / 6767：大小王可以压
+  if (gunRank(last)) {
+    for (const r of [16, 17]) if (cnt(r)) res.push([by[r][0]]);
+    for (const r of [16, 17]) if (cnt(r) >= 2) res.push(by[r].slice(0, 2));
+  }
   // 特殊牌：AK47、6767
   const b67 = (k) => (special && cnt(6) >= k && cnt(7) >= k ? [[...by[6].slice(0, k), ...by[7].slice(0, k)]] : []);
   if (special && cnt(14) && cnt(13) && cnt(4) && cnt(7)) res.push([by[14][0], by[13][0], by[4][0], by[7][0]]);

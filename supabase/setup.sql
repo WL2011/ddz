@@ -347,12 +347,10 @@ begin
 end $$;
 
 -- 牌型等级：等级高的直接压等级低的
--- 普通牌 0 < AK47 1 < 6767 2 < 炸弹 3 < 676767 4 < 王炸 5 < 67676767 6
+-- 普通牌（含 AK47、6767）0 < 炸弹 3 < 676767 4 < 王炸 5 < 67676767 6
 create or replace function public._power(p jsonb) returns int
 language sql immutable as $$
   select case
-    when p->>'t' = 'ak47' then 1
-    when p->>'t' = 'b67' and p->>'r' = '2' then 2
     when p->>'t' = 'bomb' then 3
     when p->>'t' = 'b67' and p->>'r' = '3' then 4
     when p->>'t' = 'rocket' then 5
@@ -368,7 +366,7 @@ $$;
 
 create or replace function public._beats(a jsonb, b jsonb) returns boolean
 language plpgsql immutable as $$
-declare pa int := public._power(a); pb int := public._power(b);
+declare pa int := public._power(a); pb int := public._power(b); ga int; gb int;
 begin
   if b is null then return true; end if;
   -- 管理员自定义出的牌谁都管不上
@@ -378,8 +376,17 @@ begin
     return (a->>'len')::int > (b->>'len')::int
         or ((a->>'len')::int = (b->>'len')::int and (a->>'r')::numeric > (b->>'r')::numeric);
   end if;
-  -- 同级的 67、AK47 可以压同级的
-  if a->>'t' in ('b67', 'ak47') then return true; end if;
+  -- AK47 和 6767：能压单张、对子、三张、三带一、三带二（大小王除外），大小王能压它们；6767 压 AK47，同样的能互压
+  ga := case when a->>'t' = 'ak47' then 1 when a->>'t' = 'b67' and a->>'r' = '2' then 2 else 0 end;
+  gb := case when b->>'t' = 'ak47' then 1 when b->>'t' = 'b67' and b->>'r' = '2' then 2 else 0 end;
+  if ga > 0 then
+    if gb > 0 then return ga >= gb; end if;
+    return b->>'t' in ('single', 'pair', 'triple', 'triple1', 'triple2')
+       and not (b->>'t' in ('single', 'pair') and (b->>'r')::numeric >= 16);
+  end if;
+  if gb > 0 then return a->>'t' in ('single', 'pair') and (a->>'r')::numeric >= 16; end if;
+  -- 同级的 676767 / 67676767 互压
+  if a->>'t' = 'b67' then return true; end if;
   -- 四张王压两张王
   if a->>'t' = 'rocket' then return (a->>'len')::int > (b->>'len')::int; end if;
   if pa > 0 then return false; end if;
