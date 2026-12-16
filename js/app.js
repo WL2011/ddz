@@ -1194,6 +1194,25 @@ function specialPair(a) {
   return rs === '67' ? '67' : rs === '78' ? '78' : null;
 }
 
+// 卡通 AK47 侧面剪影（枪口朝右），muzzle 是枪口火焰
+const AK_GUN = `
+  <svg class="ak-gun" viewBox="0 0 220 64" aria-hidden="true">
+    <path d="M2 26 L44 20 L46 33 L10 44 Q4 44 2 38 Z" fill="#8B4A1E" stroke="#3A1C08" stroke-width="2" stroke-linejoin="round"/>
+    <rect x="42" y="17" width="66" height="16" rx="3" fill="#2E2F33" stroke="#111" stroke-width="2"/>
+    <path d="M66 32 L76 32 L71 50 L61 50 Z" fill="#6B3A17" stroke="#2A1406" stroke-width="2" stroke-linejoin="round"/>
+    <path d="M86 32 Q90 48 104 58 L113 51 Q101 44 97 32 Z" fill="#3A3B40" stroke="#111" stroke-width="2" stroke-linejoin="round"/>
+    <rect x="106" y="19" width="38" height="12" rx="3" fill="#A0582A" stroke="#3A1C08" stroke-width="2"/>
+    <rect x="106" y="13" width="44" height="5" rx="2" fill="#2E2F33" stroke="#111" stroke-width="1.5"/>
+    <rect x="143" y="21" width="52" height="5" rx="1.5" fill="#2E2F33" stroke="#111" stroke-width="1.5"/>
+    <rect x="183" y="12" width="4" height="10" fill="#2E2F33" stroke="#111" stroke-width="1.2"/>
+    <rect x="193" y="19.5" width="10" height="8" rx="1.5" fill="#1D1E21" stroke="#111" stroke-width="1.5"/>
+    <rect x="50" y="20" width="40" height="3" rx="1.5" fill="#55575E"/>
+    <g class="muzzle">
+      <path d="M204 23 L222 14 L216 22 L236 23 L216 25 L222 33 Z" fill="#FFD23F"/>
+      <path d="M204 23 L214 18 L212 22 L224 23 L212 24 L214 28 Z" fill="#FFF6C7"/>
+    </g>
+  </svg>`;
+
 let fxTimer;
 const FX_TIME = { '67': 2600, '78': 3400, '67x2': 2900, '67x3': 3400, '67x4': 4200, ak47: 3600 };
 function funnyFx({ kind, name }) {
@@ -1224,24 +1243,14 @@ function funnyFx({ kind, name }) {
       <div class="fx-who">${esc(name)} 打出了 ${'67'.repeat(k)}${k >= 3 ? '！！！' : '！'}</div>`;
     hard = k >= 3;
   } else if (kind === 'ak47') {
-    // AK47：瞄准镜 → 一梭子子弹把屏幕打裂 → AK-47 大字砸下来
-    const shots = 9;
-    const holes = Array.from({ length: shots }, (_, i) =>
-      `<i class="hole" style="--x:${(10 + Math.random() * 80).toFixed(1)}%;--y:${(12 + Math.random() * 70).toFixed(1)}%;--i:${i};--rot:${Math.round(Math.random() * 360)}deg;--hs:${(0.75 + Math.random() * 0.5).toFixed(2)}"></i>`).join('');
-    const shells = Array.from({ length: 16 }, () =>
-      `<i class="shell" style="--x:${Math.round(Math.random() * 100)}%;--d:${(Math.random() * 1.1).toFixed(2)}s;--r:${Math.round(Math.random() * 900 - 450)}deg;--s:${(0.8 + Math.random() * 0.5).toFixed(2)}"></i>`).join('');
-    const tat = Array.from({ length: shots }, (_, i) => `<span style="--i:${i}">哒</span>`).join('');
+    // AK47：枪滑进来连射 9 发，「AK-47」一个字一个字砸下来，弹壳乱飞
+    const letters = ['A', 'K', '-', '4', '7'].map((ch, i) =>
+      `<span class="${ch === '-' ? 'dash' : ''}" style="--i:${i};--lr:${[-6, 4, 0, -3, 7][i]}deg">${ch}</span>`).join('');
+    const shells = Array.from({ length: 9 }, (_, i) => `<i style="--i:${i};--sx:${40 + Math.round(Math.random() * 70)}px"></i>`).join('');
     el.innerHTML = `
-      <div class="ak-flash"></div>
-      <div class="ak-holes">${holes}</div>
-      <div class="ak-shells">${shells}</div>
-      <svg class="ak-scope" viewBox="0 0 100 100" aria-hidden="true">
-        <circle cx="50" cy="50" r="44" /><circle cx="50" cy="50" r="30" class="thin" /><circle cx="50" cy="50" r="2.2" class="dot" />
-        <path d="M50 4v26M50 70v26M4 50h26M70 50h26" />
-      </svg>
-      <div class="ak-tat">${tat}<span style="--i:${shots}">！</span></div>
-      <div class="ak-title">AK<span>-</span>47</div>
-      <div class="fx-sub ak">突突突！全体趴下！</div>
+      <div class="ak-word">${letters}</div>
+      <div class="ak-gunwrap">${AK_GUN}<div class="ak-shells">${shells}</div></div>
+      <div class="fx-sub ak">突突突！给我掉！</div>
       <div class="fx-who">${esc(name)} 掏出了 AK47！</div>`;
     document.body.classList.remove('fx-burst');
     void document.body.offsetWidth;
