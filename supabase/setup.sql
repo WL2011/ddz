@@ -1,6 +1,23 @@
--- 斗地主 Supabase 初始化脚本
--- 在 Supabase 控制台 SQL Editor 中整段运行即可（可重复运行，会清空旧的房间数据）
+-- 小游戏合集（斗地主 + 狼人杀）Supabase 初始化脚本
+-- 在 Supabase 控制台 SQL Editor 中整段运行即可（可重复运行，会清空进行中的房间，账号、欢乐豆、封禁、管理员都会保留）
+-- 命名：hub_ 是两个游戏共用的（账号、欢乐豆、封禁、管理员、设置），ddz_ 是斗地主，lls_ 是狼人杀
 
+-- ========== 升级：旧表改名（保留数据），删掉旧的房间表和旧函数 ==========
+do $$
+declare t text[]; f record;
+begin
+  foreach t slice 1 in array array[
+    ['app_config', 'hub_config'], ['allowed_users', 'hub_allowed_users'], ['admins', 'hub_admins'],
+    ['bans', 'hub_bans'], ['auth_failures', 'hub_auth_failures'], ['wallets', 'hub_wallets']] loop
+    if to_regclass('public.' || t[1]) is not null and to_regclass('public.' || t[2]) is null then
+      execute format('alter table public.%I rename to %I', t[1], t[2]);
+    end if;
+  end loop;
+  for f in select p.oid::regprocedure as sig from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+           where n.nspname = 'public' and p.proname = any (array['_uid', '_allowed', '_ban_msg', '_clean_name', '_hash', '_is_admin', '_req_ip', '_wallet', '_name_for', '_name_locked', '_admin_cols', 'access_status', 'add_admin', 'admin_add_admin', 'admin_add_beans', 'admin_admins', 'admin_ban', 'admin_bans', 'admin_cleanup', 'admin_delete', 'admin_edit', 'admin_overview', 'admin_remove_admin', 'admin_revoke_access', 'admin_set_access_key', 'admin_set_account_locks', 'admin_set_announcement', 'admin_set_room_lock', 'admin_sql', 'admin_table', 'admin_unban', 'admin_users', 'am_admin', 'bean_rank', 'claim_beans', 'get_announcement', 'has_access', 'my_wallet', 'room_lock', 'set_access_key', 'set_name', 'verify_access', '_abort', '_beats', '_deal', '_finish', '_is_special', '_leave', '_leave_all', '_norm_play', '_power', '_touch', 'admin_custom_play', 'admin_room_action', 'bid', 'card_rank', 'create_room', 'get_state', 'join_room', 'kick_player', 'leave_room', 'leave_spectate', 'pass_turn', 'play_cards', 'send_message', 'set_bean_rate', 'set_special', 'spectate_room', 'start_game']) loop
+    execute 'drop function if exists ' || f.sig || ' cascade';
+  end loop;
+end $$;
 drop table if exists public.spectators cascade;
 drop table if exists public.messages cascade;
 drop table if exists public.room_secrets cascade;
@@ -8,35 +25,42 @@ drop table if exists public.hands cascade;
 drop table if exists public.players cascade;
 drop table if exists public.rooms cascade;
 
+drop table if exists public.ddz_spectators cascade;
+drop table if exists public.ddz_messages cascade;
+drop table if exists public.ddz_room_secrets cascade;
+drop table if exists public.ddz_hands cascade;
+drop table if exists public.ddz_players cascade;
+drop table if exists public.ddz_rooms cascade;
+
 -- ========== 访问控制（密钥只存哈希；重复运行脚本不会清掉） ==========
-create table if not exists public.app_config (
+create table if not exists public.hub_config (
   id int primary key default 1 check (id = 1),
   salt text not null default md5(random()::text || clock_timestamp()::text),
   access_hash text
 );
-alter table public.app_config drop column if exists admin_hash;
+alter table public.hub_config drop column if exists admin_hash;
 -- 全站公告（重复运行脚本不会清掉）
-alter table public.app_config add column if not exists announcement text;
-alter table public.app_config add column if not exists announcement_at timestamptz;
-alter table public.app_config add column if not exists rooms_locked boolean not null default false; -- 管理员暂停创建房间
-alter table public.app_config add column if not exists rooms_lock_msg text;
-alter table public.app_config add column if not exists names_locked boolean not null default false;   -- 禁止改名（管理员除外）
-alter table public.app_config add column if not exists signups_locked boolean not null default false; -- 禁止注册新号（管理员除外）
-insert into public.app_config(id) values (1) on conflict (id) do nothing;
-create table if not exists public.allowed_users (
+alter table public.hub_config add column if not exists announcement text;
+alter table public.hub_config add column if not exists announcement_at timestamptz;
+alter table public.hub_config add column if not exists rooms_locked boolean not null default false; -- 管理员暂停创建房间
+alter table public.hub_config add column if not exists rooms_lock_msg text;
+alter table public.hub_config add column if not exists names_locked boolean not null default false;   -- 禁止改名（管理员除外）
+alter table public.hub_config add column if not exists signups_locked boolean not null default false; -- 禁止注册新号（管理员除外）
+insert into public.hub_config(id) values (1) on conflict (id) do nothing;
+create table if not exists public.hub_allowed_users (
   user_id uuid primary key,
   created_at timestamptz not null default now()
 );
 -- 管理员名单（按 UID，重复运行脚本不会清掉）
-create table if not exists public.admins (
+create table if not exists public.hub_admins (
   user_id uuid primary key,
   created_at timestamptz not null default now()
 );
-alter table public.admins enable row level security;
-alter table public.allowed_users add column if not exists ip text;
-alter table public.allowed_users add column if not exists last_seen timestamptz;
+alter table public.hub_admins enable row level security;
+alter table public.hub_allowed_users add column if not exists ip text;
+alter table public.hub_allowed_users add column if not exists last_seen timestamptz;
 -- 封禁（重复运行脚本不会清掉）
-create table if not exists public.bans (
+create table if not exists public.hub_bans (
   id bigserial primary key,
   user_id uuid,
   ip text,
@@ -45,27 +69,27 @@ create table if not exists public.bans (
   until timestamptz,                -- 为空表示永久
   created_at timestamptz not null default now()
 );
-create index if not exists bans_user_idx on public.bans(user_id);
-create index if not exists bans_ip_idx on public.bans(ip);
-create table if not exists public.auth_failures (
+create index if not exists bans_user_idx on public.hub_bans(user_id);
+create index if not exists bans_ip_idx on public.hub_bans(ip);
+create table if not exists public.hub_auth_failures (
   id bigserial primary key,
   user_id uuid,
   kind text not null,
   at timestamptz not null default now()
 );
-alter table public.app_config enable row level security;
-alter table public.allowed_users enable row level security;
-alter table public.auth_failures enable row level security;
-alter table public.bans enable row level security;
-revoke all on public.app_config, public.allowed_users, public.auth_failures, public.bans, public.admins from anon, authenticated;
+alter table public.hub_config enable row level security;
+alter table public.hub_allowed_users enable row level security;
+alter table public.hub_auth_failures enable row level security;
+alter table public.hub_bans enable row level security;
+revoke all on public.hub_config, public.hub_allowed_users, public.hub_auth_failures, public.hub_bans, public.hub_admins from anon, authenticated;
 
-create or replace function public._hash(k text) returns text
+create or replace function public._hub_hash(k text) returns text
 language sql stable security definer set search_path = public as $$
-  select encode(sha256(convert_to((select salt from app_config where id = 1) || coalesce(k, ''), 'UTF8')), 'hex')
+  select encode(sha256(convert_to((select salt from hub_config where id = 1) || coalesce(k, ''), 'UTF8')), 'hex')
 $$;
 
 -- 请求者的 IP（Supabase 会把请求头传进来）
-create or replace function public._req_ip() returns text
+create or replace function public._hub_req_ip() returns text
 language plpgsql stable as $$
 declare h json;
 begin
@@ -77,62 +101,71 @@ exception when others then
 end $$;
 
 -- 当前用户是否被封禁；被封返回提示文字，没被封返回 null
-create or replace function public._ban_msg() returns text
+create or replace function public._hub_ban_msg() returns text
 language plpgsql stable security definer set search_path = public as $$
-declare b bans; v_ip text := public._req_ip();
+declare b hub_bans; v_ip text := public._hub_req_ip();
 begin
-  select * into b from bans
-  where (bans.user_id = auth.uid() or (v_ip is not null and bans.ip = v_ip))
+  select * into b from hub_bans
+  where (hub_bans.user_id = auth.uid() or (v_ip is not null and hub_bans.ip = v_ip))
     and (until is null or until > now())
   order by until desc nulls first limit 1;
-  if not found or exists (select 1 from admins where user_id = auth.uid()) then return null; end if;
+  if not found or exists (select 1 from hub_admins where user_id = auth.uid()) then return null; end if;
   return '你已被封禁' || coalesce('，原因：' || nullif(b.reason, ''), '')
     || case when b.until is null then '（永久）'
             else '，解封时间：' || to_char(b.until at time zone 'Asia/Shanghai', 'MM-DD HH24:MI') end;
 end $$;
 
-create or replace function public._allowed() returns boolean
+create or replace function public._hub_allowed() returns boolean
 language sql stable security definer set search_path = public as $$
-  select exists (select 1 from allowed_users where user_id = auth.uid()) and public._ban_msg() is null
+  select exists (select 1 from hub_allowed_users where user_id = auth.uid()) and public._hub_ban_msg() is null
 $$;
 
 -- 欢乐豆钱包（重复运行脚本不会清掉）
-create table if not exists public.wallets (
+create table if not exists public.hub_wallets (
   user_id uuid primary key,
   name text,
-  beans int not null default 1000,
+  beans int not null default 10000,
   last_claim date,
   updated_at timestamptz not null default now()
 );
-alter table public.wallets add column if not exists name_reset boolean not null default false; -- 名字被管理员重置过，等本人下次上线同步
-alter table public.wallets enable row level security;
-revoke all on public.wallets from anon, authenticated;
+alter table public.hub_wallets alter column beans set default 10000;
+alter table public.hub_config add column if not exists beans_10k_done boolean not null default false;
+-- 一次性：低于 10000 豆的账户补到 10000（只执行一次，之后重复运行脚本不会再补）
+do $$ begin
+  if not (select beans_10k_done from public.hub_config where id = 1) then
+    update public.hub_wallets set beans = 10000, updated_at = now() where beans < 10000;
+    update public.hub_config set beans_10k_done = true where id = 1;
+  end if;
+end $$;
+alter table public.hub_wallets add column if not exists name_reset boolean not null default false; -- 名字被管理员重置过，等本人下次上线同步
+alter table public.hub_wallets enable row level security;
+revoke all on public.hub_wallets from anon, authenticated;
 
 -- 禁止改名开着、而且这个人已经有名字（管理员不受限）
-create or replace function public._name_locked(u uuid) returns boolean
+create or replace function public._hub_name_locked(u uuid) returns boolean
 language sql stable security definer set search_path = public as $$
-  select coalesce((select names_locked from app_config where id = 1), false)
-     and not exists (select 1 from admins where user_id = u)
-     and exists (select 1 from wallets where user_id = u and nullif(btrim(coalesce(name, '')), '') is not null)
+  select coalesce((select names_locked from hub_config where id = 1), false)
+     and not exists (select 1 from hub_admins where user_id = u)
+     and exists (select 1 from hub_wallets where user_id = u and nullif(btrim(coalesce(name, '')), '') is not null)
 $$;
 -- 在房间里用的名字：禁止改名时一律用已经登记的名字
-create or replace function public._name_for(u uuid, p text) returns text
+create or replace function public._hub_name_for(u uuid, p text) returns text
 language plpgsql stable security definer set search_path = public as $$
 begin
-  if public._name_locked(u) then return (select name from wallets where user_id = u); end if;
-  return public._clean_name(p);
+  if public._hub_name_locked(u) then return (select name from hub_wallets where user_id = u); end if;
+  return public._hub_clean_name(p);
 end $$;
 
-create or replace function public._wallet(u uuid, nm text default null) returns void
+create or replace function public._hub_wallet(u uuid, nm text default null) returns void
 language plpgsql security definer set search_path = public as $$
 begin
-  insert into wallets(user_id, name) values (u, nm)
+  insert into hub_wallets(user_id, name) values (u, nm)
   on conflict (user_id) do update set
-    name = case when wallets.name_reset or public._name_locked(u) then wallets.name else coalesce(excluded.name, wallets.name) end;
+    name = case when hub_wallets.name_reset or public._hub_name_locked(u) then hub_wallets.name else coalesce(excluded.name, hub_wallets.name) end;
 end $$;
 
 -- ========== 表 ==========
-create table public.rooms (
+create table public.ddz_rooms (
   id uuid primary key default gen_random_uuid(),
   name text not null,
   host uuid not null,
@@ -158,8 +191,8 @@ create table public.rooms (
   updated_at timestamptz not null default now()
 );
 
-create table public.players (
-  room_id uuid not null references public.rooms(id) on delete cascade,
+create table public.ddz_players (
+  room_id uuid not null references public.ddz_rooms(id) on delete cascade,
   user_id uuid not null,
   seat int not null,
   name text not null,
@@ -170,103 +203,103 @@ create table public.players (
   joined_at timestamptz not null default now(),
   primary key (room_id, user_id)
 );
-create index players_user_idx on public.players(user_id);
+create index players_user_idx on public.ddz_players(user_id);
 
-create table public.hands (
+create table public.ddz_hands (
   room_id uuid not null,
   user_id uuid not null,
   cards int[] not null,
   primary key (room_id, user_id),
-  foreign key (room_id, user_id) references public.players(room_id, user_id) on delete cascade
+  foreign key (room_id, user_id) references public.ddz_players(room_id, user_id) on delete cascade
 );
 
 -- 观战者（只看不打，看不到任何人的手牌）
-create table public.spectators (
-  room_id uuid not null references public.rooms(id) on delete cascade,
+create table public.ddz_spectators (
+  room_id uuid not null references public.ddz_rooms(id) on delete cascade,
   user_id uuid not null,
   name text not null,
   last_seen timestamptz not null default now(),
   primary key (room_id, user_id)
 );
 
-create table public.messages (
+create table public.ddz_messages (
   id bigserial primary key,
-  room_id uuid not null references public.rooms(id) on delete cascade,
+  room_id uuid not null references public.ddz_rooms(id) on delete cascade,
   user_id uuid not null,
   name text not null,
   text text not null,
   spectator boolean not null default false,
   created_at timestamptz not null default now()
 );
-create index messages_room_idx on public.messages(room_id, id);
+create index messages_room_idx on public.ddz_messages(room_id, id);
 
-create table public.room_secrets (
-  room_id uuid primary key references public.rooms(id) on delete cascade,
+create table public.ddz_room_secrets (
+  room_id uuid primary key references public.ddz_rooms(id) on delete cascade,
   bottom int[]
 );
 
 -- ========== 权限：所有人可读房间和玩家，手牌只能看自己的，写操作全部走函数 ==========
-alter table public.rooms enable row level security;
-alter table public.players enable row level security;
-alter table public.hands enable row level security;
-alter table public.room_secrets enable row level security;
+alter table public.ddz_rooms enable row level security;
+alter table public.ddz_players enable row level security;
+alter table public.ddz_hands enable row level security;
+alter table public.ddz_room_secrets enable row level security;
 
-create policy rooms_read on public.rooms for select using (public._allowed());
-create policy players_read on public.players for select using (public._allowed());
-create policy hands_read_own on public.hands for select using (user_id = auth.uid());
-alter table public.messages enable row level security;
-create policy messages_read on public.messages for select using (public._allowed());
-alter table public.spectators enable row level security;
-revoke all on public.spectators from anon, authenticated;
+create policy rooms_read on public.ddz_rooms for select using (public._hub_allowed());
+create policy players_read on public.ddz_players for select using (public._hub_allowed());
+create policy hands_read_own on public.ddz_hands for select using (user_id = auth.uid());
+alter table public.ddz_messages enable row level security;
+create policy messages_read on public.ddz_messages for select using (public._hub_allowed());
+alter table public.ddz_spectators enable row level security;
+revoke all on public.ddz_spectators from anon, authenticated;
 
 grant usage on schema public to anon, authenticated;
-grant select on public.rooms, public.players, public.hands, public.messages to anon, authenticated;
-revoke insert, update, delete on public.messages from anon, authenticated;
-revoke insert, update, delete on public.rooms, public.players, public.hands, public.room_secrets from anon, authenticated;
-revoke select on public.room_secrets from anon, authenticated;
+grant select on public.ddz_rooms, public.ddz_players, public.ddz_hands, public.ddz_messages to anon, authenticated;
+revoke insert, update, delete on public.ddz_messages from anon, authenticated;
+revoke insert, update, delete on public.ddz_rooms, public.ddz_players, public.ddz_hands, public.ddz_room_secrets from anon, authenticated;
+revoke select on public.ddz_room_secrets from anon, authenticated;
 
 -- ========== 实时推送 ==========
 do $$
 begin
   if not exists (select 1 from pg_publication_tables
-                 where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'rooms') then
-    alter publication supabase_realtime add table public.rooms;
+                 where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'ddz_rooms') then
+    alter publication supabase_realtime add table public.ddz_rooms;
   end if;
   if not exists (select 1 from pg_publication_tables
-                 where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'messages') then
-    alter publication supabase_realtime add table public.messages;
+                 where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'ddz_messages') then
+    alter publication supabase_realtime add table public.ddz_messages;
   end if;
 end $$;
 
 -- ========== 工具函数 ==========
-create or replace function public.card_rank(c int) returns int
+create or replace function public.ddz_card_rank(c int) returns int
 language sql immutable as $$
   select case when c % 54 = 52 then 16 when c % 54 = 53 then 17 else (c % 54) / 4 + 3 end
 $$;
 
-create or replace function public._uid() returns uuid
+create or replace function public._hub_uid() returns uuid
 language plpgsql stable security definer set search_path = public as $$
 declare u uuid := auth.uid(); m text;
 begin
   if u is null then raise exception '请先登录'; end if;
-  m := public._ban_msg();
+  m := public._hub_ban_msg();
   if m is not null then raise exception '%', m; end if;
-  if not exists (select 1 from public.allowed_users where user_id = u) then raise exception '请先输入访问密钥'; end if;
+  if not exists (select 1 from public.hub_allowed_users where user_id = u) then raise exception '请先输入访问密钥'; end if;
   return u;
 end $$;
 
-create or replace function public._clean_name(p text) returns text
+create or replace function public._hub_clean_name(p text) returns text
 language sql immutable as $$
   select coalesce(nullif(left(btrim(coalesce(p, '')), 12), ''), '玩家')
 $$;
 
-create or replace function public._touch(rid uuid) returns void
+create or replace function public._ddz_touch(rid uuid) returns void
 language sql as $$
-  update public.rooms set ver = ver + 1, updated_at = now() where id = rid
+  update public.ddz_rooms set ver = ver + 1, updated_at = now() where id = rid
 $$;
 
 -- 校验出牌：cards 是否符合客户端声明的牌型 c，合法则返回规范化后的 {t,r,n,len}，否则返回 null
-create or replace function public._norm_play(cards int[], c jsonb, decks int) returns jsonb
+create or replace function public._ddz_norm_play(cards int[], c jsonb, decks int) returns jsonb
 language plpgsql immutable as $$
 declare
   cnt int[] := array_fill(0, array[17]);
@@ -281,7 +314,7 @@ begin
   if total = 0 or t is null then return null; end if;
   foreach x in array cards loop
     if x < 0 or x >= 54 * decks then return null; end if;
-    cnt[public.card_rank(x)] := cnt[public.card_rank(x)] + 1;
+    cnt[public.ddz_card_rank(x)] := cnt[public.ddz_card_rank(x)] + 1;
   end loop;
 
   if t = 'rocket' then
@@ -365,7 +398,7 @@ end $$;
 
 -- 牌型等级：等级高的直接压等级低的
 -- 普通牌（含 AK47、6767）0 < 炸弹 3 < 676767 4 < 王炸 5 < 67676767 6
-create or replace function public._power(p jsonb) returns int
+create or replace function public._ddz_power(p jsonb) returns int
 language sql immutable as $$
   select case
     when p->>'t' = 'bomb' then 3
@@ -376,14 +409,14 @@ language sql immutable as $$
 $$;
 
 -- 是不是特殊牌（房间关掉特殊牌时不能出）
-create or replace function public._is_special(p jsonb) returns boolean
+create or replace function public._ddz_is_special(p jsonb) returns boolean
 language sql immutable as $$
   select p->>'t' in ('b67', 'ak47') or (p->>'t' = 'pair' and (p->>'r')::numeric <> floor((p->>'r')::numeric))
 $$;
 
-create or replace function public._beats(a jsonb, b jsonb) returns boolean
+create or replace function public._ddz_beats(a jsonb, b jsonb) returns boolean
 language plpgsql immutable as $$
-declare pa int := public._power(a); pb int := public._power(b); ga int; gb int;
+declare pa int := public._ddz_power(a); pb int := public._ddz_power(b); ga int; gb int;
 begin
   if b is null then return true; end if;
   -- 管理员自定义出的牌谁都管不上
@@ -415,91 +448,91 @@ begin
 end $$;
 
 -- 取消本局，回到等待状态
-create or replace function public._abort(rid uuid, msg text) returns void
+create or replace function public._ddz_abort(rid uuid, msg text) returns void
 language plpgsql security definer set search_path = public as $$
 begin
-  delete from hands where room_id = rid;
-  delete from room_secrets where room_id = rid;
-  update players set card_count = 0, plays = 0, last_action = null where room_id = rid;
-  update rooms set status = 'waiting', turn_seat = null, bid = 0, bid_seat = null, bid_count = 0,
+  delete from ddz_hands where room_id = rid;
+  delete from ddz_room_secrets where room_id = rid;
+  update ddz_players set card_count = 0, plays = 0, last_action = null where room_id = rid;
+  update ddz_rooms set status = 'waiting', turn_seat = null, bid = 0, bid_seat = null, bid_count = 0,
     landlord_seat = null, bottom = null, last_play = null, multiplier = 1, result = null,
     message = msg, ver = ver + 1, updated_at = now()
   where id = rid;
 end $$;
 
 -- 洗牌发牌，进入叫分阶段
-create or replace function public._deal(rid uuid) returns void
+create or replace function public._ddz_deal(rid uuid) returns void
 language plpgsql security definer set search_path = public as $$
 declare
-  r rooms; n int; deck int[]; bcount int; per int; pl record;
+  r ddz_rooms; n int; deck int[]; bcount int; per int; pl record;
 begin
-  select * into r from rooms where id = rid;
-  select count(*) into n from players where room_id = rid;
+  select * into r from ddz_rooms where id = rid;
+  select count(*) into n from ddz_players where room_id = rid;
   select array_agg(c order by random()) into deck from generate_series(0, 54 * r.decks - 1) c;
   bcount := case n when 3 then 3 when 4 then 8 when 5 then 8 else 6 end;
   per := (54 * r.decks - bcount) / n;
-  delete from hands where room_id = rid;
-  for pl in select user_id, seat from players where room_id = rid order by seat loop
-    insert into hands(room_id, user_id, cards) values (rid, pl.user_id, deck[pl.seat * per + 1 : (pl.seat + 1) * per]);
+  delete from ddz_hands where room_id = rid;
+  for pl in select user_id, seat from ddz_players where room_id = rid order by seat loop
+    insert into ddz_hands(room_id, user_id, cards) values (rid, pl.user_id, deck[pl.seat * per + 1 : (pl.seat + 1) * per]);
   end loop;
-  insert into room_secrets(room_id, bottom) values (rid, deck[n * per + 1 : n * per + bcount])
+  insert into ddz_room_secrets(room_id, bottom) values (rid, deck[n * per + 1 : n * per + bcount])
     on conflict (room_id) do update set bottom = excluded.bottom;
-  update players set card_count = per, plays = 0, last_action = null where room_id = rid;
-  update rooms set status = 'bidding', round = round + 1, turn_seat = floor(random() * n)::int,
+  update ddz_players set card_count = per, plays = 0, last_action = null where room_id = rid;
+  update ddz_rooms set status = 'bidding', round = round + 1, turn_seat = floor(random() * n)::int,
     bid = 0, bid_seat = null, bid_count = 0, landlord_seat = null, bottom = null, last_play = null,
     multiplier = 1, result = null, message = null, ver = ver + 1, updated_at = now()
   where id = rid;
 end $$;
 
-create or replace function public._leave(rid uuid, uid uuid) returns void
+create or replace function public._ddz_leave(rid uuid, uid uuid) returns void
 language plpgsql security definer set search_path = public as $$
-declare r rooms; p players;
+declare r ddz_rooms; p ddz_players;
 begin
-  select * into r from rooms where id = rid for update;
+  select * into r from ddz_rooms where id = rid for update;
   if not found then return; end if;
-  select * into p from players where room_id = rid and user_id = uid;
+  select * into p from ddz_players where room_id = rid and user_id = uid;
   if not found then return; end if;
   if r.status in ('bidding', 'playing') then
-    perform _abort(rid, p.name || ' 离开了房间，本局取消');
+    perform _ddz_abort(rid, p.name || ' 离开了房间，本局取消');
   end if;
-  delete from players where room_id = rid and user_id = uid;
-  if not exists (select 1 from players where room_id = rid) then
-    delete from rooms where id = rid;
+  delete from ddz_players where room_id = rid and user_id = uid;
+  if not exists (select 1 from ddz_players where room_id = rid) then
+    delete from ddz_rooms where id = rid;
     return;
   end if;
   if r.host = uid then
-    update rooms set host = (select user_id from players where room_id = rid order by seat limit 1) where id = rid;
+    update ddz_rooms set host = (select user_id from ddz_players where room_id = rid order by seat limit 1) where id = rid;
   end if;
-  perform _touch(rid);
+  perform _ddz_touch(rid);
 end $$;
 
-create or replace function public._leave_all(uid uuid) returns void
+create or replace function public._ddz_leave_all(uid uuid) returns void
 language plpgsql security definer set search_path = public as $$
 declare x uuid;
 begin
-  for x in select room_id from players where user_id = uid loop
-    perform _leave(x, uid);
+  for x in select room_id from ddz_players where user_id = uid loop
+    perform _ddz_leave(x, uid);
   end loop;
 end $$;
 
-create or replace function public._finish(rid uuid, winner int) returns void
+create or replace function public._ddz_finish(rid uuid, winner int) returns void
 language plpgsql security definer set search_path = public as $$
 declare
-  r rooms; n int; lwin boolean; spring boolean; mult int; unit int; deltas jsonb; reveal jsonb;
+  r ddz_rooms; n int; lwin boolean; spring boolean; mult int; unit int; deltas jsonb; reveal jsonb;
   pl record; d int; oldb int; newb int; bd jsonb := '{}'::jsonb;
 begin
-  select * into r from rooms where id = rid;
-  select count(*) into n from players where room_id = rid;
+  select * into r from ddz_rooms where id = rid;
+  select count(*) into n from ddz_players where room_id = rid;
   lwin := winner = r.landlord_seat;
   if lwin then
-    spring := not exists (select 1 from players where room_id = rid and seat <> r.landlord_seat and plays > 0);
+    spring := not exists (select 1 from ddz_players where room_id = rid and seat <> r.landlord_seat and plays > 0);
   else
-    spring := (select plays from players where room_id = rid and seat = r.landlord_seat) = 1;
+    spring := (select plays from ddz_players where room_id = rid and seat = r.landlord_seat) = 1;
   end if;
   mult := r.multiplier * case when spring then 2 else 1 end;
   unit := greatest(r.bid, 1) * mult;
 
-  update players set score = score + case
+  update ddz_players set score = score + case
       when seat = r.landlord_seat then (case when lwin then unit * (n - 1) else -unit * (n - 1) end)
       else (case when lwin then -unit else unit end) end
   where room_id = rid;
@@ -507,23 +540,23 @@ begin
   select jsonb_object_agg(seat::text, case
       when seat = r.landlord_seat then (case when lwin then unit * (n - 1) else -unit * (n - 1) end)
       else (case when lwin then -unit else unit end) end)
-    into deltas from players where room_id = rid;
+    into deltas from ddz_players where room_id = rid;
   select jsonb_object_agg(p.seat::text, to_jsonb(h.cards)) into reveal
-    from players p join hands h on h.room_id = p.room_id and h.user_id = p.user_id
+    from ddz_players p join ddz_hands h on h.room_id = p.room_id and h.user_id = p.user_id
     where p.room_id = rid;
 
   -- 欢乐豆：每分 bean_rate 豆（房主设置），最多输光
-  for pl in select user_id, seat, name from players where room_id = rid loop
+  for pl in select user_id, seat, name from ddz_players where room_id = rid loop
     d := coalesce((deltas->>(pl.seat::text))::int, 0) * r.bean_rate;
-    perform _wallet(pl.user_id, pl.name);
-    select beans into oldb from wallets where user_id = pl.user_id for update;
+    perform _hub_wallet(pl.user_id, pl.name);
+    select beans into oldb from hub_wallets where user_id = pl.user_id for update;
     newb := greatest(0, oldb + d);
-    update wallets set beans = newb, updated_at = now() where user_id = pl.user_id;
+    update hub_wallets set beans = newb, updated_at = now() where user_id = pl.user_id;
     bd := bd || jsonb_build_object(pl.seat::text, newb - oldb);
   end loop;
 
-  delete from hands where room_id = rid;
-  update rooms set status = 'finished', turn_seat = null, multiplier = mult,
+  delete from ddz_hands where room_id = rid;
+  update ddz_rooms set status = 'finished', turn_seat = null, multiplier = mult,
     result = jsonb_build_object('winner', case when lwin then 'landlord' else 'farmers' end,
       'winner_seat', winner, 'spring', spring, 'multiplier', mult, 'unit', unit, 'bean_rate', r.bean_rate,
       'delta', deltas, 'beans', bd, 'hands', coalesce(reveal, '{}'::jsonb)),
@@ -532,180 +565,195 @@ begin
 end $$;
 
 -- ========== 对外调用的函数（RPC） ==========
-drop function if exists public.create_room(text, text, text);
-create or replace function public.create_room(p_name text, p_room_name text, p_mode text, p_special boolean default true) returns uuid
+drop function if exists public.ddz_create_room(text, text, text);
+create or replace function public.ddz_create_room(p_name text, p_room_name text, p_mode text, p_special boolean default true) returns uuid
 language plpgsql security definer set search_path = public as $$
-declare uid uuid := _uid(); rid uuid; nm text := _name_for(uid, p_name); multi boolean := p_mode = 'multi'; lk app_config;
+declare uid uuid := _hub_uid(); rid uuid; nm text := _hub_name_for(uid, p_name); multi boolean := p_mode = 'multi'; lk hub_config;
 begin
   -- 管理员暂停了创建房间（管理员自己不受限制）
-  select * into lk from app_config where id = 1;
-  if lk.rooms_locked and not _is_admin() then
+  select * into lk from hub_config where id = 1;
+  if lk.rooms_locked and not _hub_is_admin() then
     raise exception '%', coalesce(nullif(btrim(coalesce(lk.rooms_lock_msg, '')), ''), '管理员暂时关闭了创建房间');
   end if;
-  perform _leave_all(uid);
-  delete from spectators where user_id = uid;
-  perform _wallet(uid, nm);
-  delete from rooms where updated_at < now() - interval '6 hours';
-  insert into rooms(name, host, decks, min_players, max_players, allow_special)
+  perform _ddz_leave_all(uid);
+  perform _lls_leave_all(uid);
+  delete from ddz_spectators where user_id = uid;
+  perform _hub_wallet(uid, nm);
+  delete from ddz_rooms where updated_at < now() - interval '6 hours';
+  insert into ddz_rooms(name, host, decks, min_players, max_players, allow_special)
   values (coalesce(nullif(left(btrim(coalesce(p_room_name, '')), 20), ''), nm || '的房间'), uid,
           case when multi then 2 else 1 end, case when multi then 4 else 3 end, case when multi then 6 else 3 end,
           coalesce(p_special, true))
   returning id into rid;
-  insert into players(room_id, user_id, seat, name) values (rid, uid, 0, nm);
+  insert into ddz_players(room_id, user_id, seat, name) values (rid, uid, 0, nm);
   return rid;
 end $$;
 
-create or replace function public.join_room(p_room uuid, p_name text) returns void
+create or replace function public.ddz_join_room(p_room uuid, p_name text) returns void
 language plpgsql security definer set search_path = public as $$
-declare uid uuid := _uid(); r rooms; n int; s int;
+declare uid uuid := _hub_uid(); r ddz_rooms; n int; s int;
 begin
-  if exists (select 1 from players where room_id = p_room and user_id = uid) then
+  if exists (select 1 from ddz_players where room_id = p_room and user_id = uid) then
     return;
   end if;
-  perform _leave_all(uid);
-  select * into r from rooms where id = p_room for update;
+  select * into r from ddz_rooms where id = p_room;
+  if found and coalesce((select beans from hub_wallets where user_id = uid), 10000) < _ddz_stake(r.bean_rate) then
+    raise exception '欢乐豆不够，这个房间至少需要 % 豆', _ddz_stake(r.bean_rate);
+  end if;
+  perform _ddz_leave_all(uid);
+  select * into r from ddz_rooms where id = p_room for update;
   if not found then raise exception '房间不存在'; end if;
   if r.status in ('bidding', 'playing') then raise exception '游戏进行中，无法加入'; end if;
-  delete from spectators where user_id = uid;
-  select count(*) into n from players where room_id = p_room;
+  delete from ddz_spectators where user_id = uid;
+  select count(*) into n from ddz_players where room_id = p_room;
   if n >= r.max_players then raise exception '房间已满'; end if;
   select min(g) into s from generate_series(0, r.max_players - 1) g
-    where g not in (select seat from players where room_id = p_room);
-  insert into players(room_id, user_id, seat, name) values (p_room, uid, s, _name_for(uid, p_name));
-  perform _wallet(uid, _clean_name(p_name));
-  perform _touch(p_room);
+    where g not in (select seat from ddz_players where room_id = p_room);
+  insert into ddz_players(room_id, user_id, seat, name) values (p_room, uid, s, _hub_name_for(uid, p_name));
+  perform _hub_wallet(uid, _hub_clean_name(p_name));
+  perform _ddz_touch(p_room);
 end $$;
 
-create or replace function public.leave_room(p_room uuid) returns void
+create or replace function public.ddz_leave_room(p_room uuid) returns void
 language plpgsql security definer set search_path = public as $$
 begin
-  perform _leave(p_room, _uid());
+  perform _ddz_leave(p_room, _hub_uid());
 end $$;
 
-create or replace function public.kick_player(p_room uuid, p_user uuid) returns void
+create or replace function public.ddz_kick_player(p_room uuid, p_user uuid) returns void
 language plpgsql security definer set search_path = public as $$
-declare r rooms;
+declare r ddz_rooms;
 begin
-  select * into r from rooms where id = p_room;
-  if not found or r.host <> _uid() then raise exception '只有房主可以踢人'; end if;
+  select * into r from ddz_rooms where id = p_room;
+  if not found or r.host <> _hub_uid() then raise exception '只有房主可以踢人'; end if;
   if p_user = r.host then raise exception '不能踢自己'; end if;
-  perform _leave(p_room, p_user);
+  perform _ddz_leave(p_room, p_user);
 end $$;
 
-create or replace function public.set_name(p_name text) returns void
+create or replace function public.hub_set_name(p_name text) returns void
 language plpgsql security definer set search_path = public as $$
-declare uid uuid := _uid(); x uuid;
+declare uid uuid := _hub_uid(); x uuid;
 begin
-  if _name_locked(uid) then raise exception '管理员暂时禁止修改名字'; end if;
-  perform _wallet(uid, _clean_name(p_name));
-  update wallets set name = _clean_name(p_name) where user_id = uid;
-  for x in update players set name = _clean_name(p_name) where user_id = uid returning room_id loop
-    perform _touch(x);
+  if _hub_name_locked(uid) then raise exception '管理员暂时禁止修改名字'; end if;
+  perform _hub_wallet(uid, _hub_clean_name(p_name));
+  update hub_wallets set name = _hub_clean_name(p_name) where user_id = uid;
+  for x in update ddz_players set name = _hub_clean_name(p_name) where user_id = uid returning room_id loop
+    perform _ddz_touch(x);
+  end loop;
+  for x in update lls_players set name = _hub_clean_name(p_name) where user_id = uid returning room_id loop
+    perform _lls_touch(x);
   end loop;
 end $$;
 
 -- 房主开关特殊牌（等待中或一局结束后）
-create or replace function public.set_special(p_room uuid, p_on boolean) returns void
+create or replace function public.ddz_set_special(p_room uuid, p_on boolean) returns void
 language plpgsql security definer set search_path = public as $$
-declare r rooms;
+declare r ddz_rooms;
 begin
-  select * into r from rooms where id = p_room for update;
+  select * into r from ddz_rooms where id = p_room for update;
   if not found then raise exception '房间不存在'; end if;
-  if r.host <> _uid() then raise exception '只有房主可以设置'; end if;
+  if r.host <> _hub_uid() then raise exception '只有房主可以设置'; end if;
   if r.status in ('bidding', 'playing') then raise exception '对局进行中，不能修改'; end if;
-  update rooms set allow_special = coalesce(p_on, true), ver = ver + 1, updated_at = now() where id = p_room;
+  update ddz_rooms set allow_special = coalesce(p_on, true), ver = ver + 1, updated_at = now() where id = p_room;
 end $$;
 
-create or replace function public.set_bean_rate(p_room uuid, p_rate int) returns void
+create or replace function public.ddz_set_bean_rate(p_room uuid, p_rate int) returns void
 language plpgsql security definer set search_path = public as $$
-declare r rooms;
+declare r ddz_rooms;
 begin
-  select * into r from rooms where id = p_room for update;
+  select * into r from ddz_rooms where id = p_room for update;
   if not found then raise exception '房间不存在'; end if;
-  if r.host <> _uid() then raise exception '只有房主可以设置'; end if;
+  if r.host <> _hub_uid() then raise exception '只有房主可以设置'; end if;
   if r.status in ('bidding', 'playing') then raise exception '对局进行中，不能修改'; end if;
   if p_rate is null or p_rate < 1 or p_rate > 10000 then raise exception '每分欢乐豆需要在 1 到 10000 之间'; end if;
-  update rooms set bean_rate = p_rate, ver = ver + 1, updated_at = now() where id = p_room;
+  update ddz_rooms set bean_rate = p_rate, ver = ver + 1, updated_at = now() where id = p_room;
 end $$;
 
-create or replace function public.start_game(p_room uuid) returns void
+-- 斗地主入场门槛：至少要有「每分豆数 × 3」个欢乐豆（叫满 3 分输一局的量）
+create or replace function public._ddz_stake(rate int) returns int
+language sql immutable as $$ select coalesce(rate, 100) * 3 $$;
+
+create or replace function public.ddz_start_game(p_room uuid) returns void
 language plpgsql security definer set search_path = public as $$
-declare r rooms; n int;
+declare r ddz_rooms; n int; poor text;
 begin
-  select * into r from rooms where id = p_room for update;
+  select * into r from ddz_rooms where id = p_room for update;
   if not found then raise exception '房间不存在'; end if;
-  if r.host <> _uid() then raise exception '只有房主可以开始'; end if;
+  if r.host <> _hub_uid() then raise exception '只有房主可以开始'; end if;
   if r.status not in ('waiting', 'finished') then raise exception '游戏已经开始'; end if;
-  select count(*) into n from players where room_id = p_room;
+  select count(*) into n from ddz_players where room_id = p_room;
   if n < r.min_players or n > r.max_players then
     raise exception '需要 % - % 名玩家才能开始', r.min_players, r.max_players;
   end if;
-  with o as (select user_id, (row_number() over (order by seat) - 1)::int as s from players where room_id = p_room)
-  update players p set seat = o.s from o where p.room_id = p_room and p.user_id = o.user_id;
-  perform _deal(p_room);
+  select string_agg(p.name, '、') into poor from ddz_players p left join hub_wallets w using (user_id)
+    where p.room_id = p_room and coalesce(w.beans, 0) < _ddz_stake(r.bean_rate);
+  if poor is not null then raise exception '欢乐豆不够这局的门槛（% 豆）：%', _ddz_stake(r.bean_rate), poor; end if;
+  with o as (select user_id, (row_number() over (order by seat) - 1)::int as s from ddz_players where room_id = p_room)
+  update ddz_players p set seat = o.s from o where p.room_id = p_room and p.user_id = o.user_id;
+  perform _ddz_deal(p_room);
 end $$;
 
-create or replace function public.bid(p_room uuid, p_amount int) returns void
+create or replace function public.ddz_bid(p_room uuid, p_amount int) returns void
 language plpgsql security definer set search_path = public as $$
-declare uid uuid := _uid(); r rooms; me int; n int; b int[]; lid uuid;
+declare uid uuid := _hub_uid(); r ddz_rooms; me int; n int; b int[]; lid uuid;
 begin
-  select * into r from rooms where id = p_room for update;
+  select * into r from ddz_rooms where id = p_room for update;
   if not found or r.status <> 'bidding' then raise exception '现在不是叫分阶段'; end if;
-  select seat into me from players where room_id = p_room and user_id = uid;
+  select seat into me from ddz_players where room_id = p_room and user_id = uid;
   if me is null or me <> r.turn_seat then raise exception '还没轮到你'; end if;
   if p_amount not in (0, 1, 2, 3) then raise exception '叫分无效'; end if;
   if p_amount > 0 and p_amount <= r.bid then raise exception '必须比当前叫分高'; end if;
-  select count(*) into n from players where room_id = p_room;
+  select count(*) into n from ddz_players where room_id = p_room;
 
-  update players set last_action = jsonb_build_object('bid', p_amount) where room_id = p_room and user_id = uid;
+  update ddz_players set last_action = jsonb_build_object('bid', p_amount) where room_id = p_room and user_id = uid;
   if p_amount > 0 then r.bid := p_amount; r.bid_seat := me; end if;
   r.bid_count := r.bid_count + 1;
 
   if p_amount = 3 or r.bid_count >= n then
     if r.bid_seat is null then
-      perform _deal(p_room);
-      update rooms set message = '没有人叫地主，重新发牌' where id = p_room;
+      perform _ddz_deal(p_room);
+      update ddz_rooms set message = '没有人叫地主，重新发牌' where id = p_room;
       return;
     end if;
-    select bottom into b from room_secrets where room_id = p_room;
-    select user_id into lid from players where room_id = p_room and seat = r.bid_seat;
-    update hands set cards = cards || b where room_id = p_room and user_id = lid;
-    update players set card_count = card_count + coalesce(array_length(b, 1), 0) where room_id = p_room and user_id = lid;
-    update players set last_action = null where room_id = p_room;
-    update rooms set status = 'playing', bid = r.bid, bid_seat = r.bid_seat, bid_count = r.bid_count,
+    select bottom into b from ddz_room_secrets where room_id = p_room;
+    select user_id into lid from ddz_players where room_id = p_room and seat = r.bid_seat;
+    update ddz_hands set cards = cards || b where room_id = p_room and user_id = lid;
+    update ddz_players set card_count = card_count + coalesce(array_length(b, 1), 0) where room_id = p_room and user_id = lid;
+    update ddz_players set last_action = null where room_id = p_room;
+    update ddz_rooms set status = 'playing', bid = r.bid, bid_seat = r.bid_seat, bid_count = r.bid_count,
       landlord_seat = r.bid_seat, bottom = b, turn_seat = r.bid_seat, last_play = null, message = null,
       ver = ver + 1, updated_at = now()
     where id = p_room;
   else
-    update rooms set bid = r.bid, bid_seat = r.bid_seat, bid_count = r.bid_count, turn_seat = (me + 1) % n,
+    update ddz_rooms set bid = r.bid, bid_seat = r.bid_seat, bid_count = r.bid_count, turn_seat = (me + 1) % n,
       message = null, ver = ver + 1, updated_at = now()
     where id = p_room;
   end if;
 end $$;
 
-create or replace function public.play_cards(p_room uuid, p_cards int[], p_claim jsonb) returns void
+create or replace function public.ddz_play_cards(p_room uuid, p_cards int[], p_claim jsonb) returns void
 language plpgsql security definer set search_path = public as $$
-declare uid uuid := _uid(); r rooms; me int; n int; hand int[]; newhand int[]; p jsonb; nxt int; mult int;
+declare uid uuid := _hub_uid(); r ddz_rooms; me int; n int; hand int[]; newhand int[]; p jsonb; nxt int; mult int;
 begin
-  select * into r from rooms where id = p_room for update;
+  select * into r from ddz_rooms where id = p_room for update;
   if not found or r.status <> 'playing' then raise exception '现在不能出牌'; end if;
-  select seat into me from players where room_id = p_room and user_id = uid;
+  select seat into me from ddz_players where room_id = p_room and user_id = uid;
   if me is null or me <> r.turn_seat then raise exception '还没轮到你'; end if;
   if p_cards is null or coalesce(array_length(p_cards, 1), 0) = 0 then raise exception '请选择要出的牌'; end if;
   if (select count(distinct c) from unnest(p_cards) c) <> array_length(p_cards, 1) then raise exception '牌有重复'; end if;
-  select cards into hand from hands where room_id = p_room and user_id = uid;
+  select cards into hand from ddz_hands where room_id = p_room and user_id = uid;
   if hand is null or not (p_cards <@ hand) then raise exception '你没有这些牌'; end if;
 
-  p := _norm_play(p_cards, p_claim, r.decks);
+  p := _ddz_norm_play(p_cards, p_claim, r.decks);
   if p is null then raise exception '牌型不合法'; end if;
-  if not r.allow_special and _is_special(p) then raise exception '这个房间没有开启特殊牌'; end if;
-  if r.last_play is not null and (r.last_play->>'seat')::int <> me and not _beats(p, r.last_play) then
+  if not r.allow_special and _ddz_is_special(p) then raise exception '这个房间没有开启特殊牌'; end if;
+  if r.last_play is not null and (r.last_play->>'seat')::int <> me and not _ddz_beats(p, r.last_play) then
     raise exception '管不上';
   end if;
 
-  select count(*) into n from players where room_id = p_room;
+  select count(*) into n from ddz_players where room_id = p_room;
   newhand := coalesce(array(select c from unnest(hand) c where c <> all (p_cards)), '{}');
-  update hands set cards = newhand where room_id = p_room and user_id = uid;
+  update ddz_hands set cards = newhand where room_id = p_room and user_id = uid;
   p := p || jsonb_build_object('seat', me, 'cards', to_jsonb(p_cards));
   -- 炸弹、王炸、676767 翻倍，67676767 翻 4 倍；AK47、6767 不翻倍
   mult := r.multiplier * case
@@ -713,174 +761,174 @@ begin
     when p->>'t' = 'b67' and p->>'r' = '3' then 2
     when p->>'t' = 'b67' and p->>'r' = '4' then 4
     else 1 end;
-  update players set card_count = coalesce(array_length(newhand, 1), 0), plays = plays + 1,
+  update ddz_players set card_count = coalesce(array_length(newhand, 1), 0), plays = plays + 1,
     last_action = jsonb_build_object('cards', to_jsonb(p_cards), 't', p->>'t')
   where room_id = p_room and user_id = uid;
 
   nxt := (me + 1) % n;
-  update rooms set last_play = p, multiplier = mult, turn_seat = nxt, message = null,
+  update ddz_rooms set last_play = p, multiplier = mult, turn_seat = nxt, message = null,
     ver = ver + 1, updated_at = now() where id = p_room;
 
   if coalesce(array_length(newhand, 1), 0) = 0 then
-    perform _finish(p_room, me);
+    perform _ddz_finish(p_room, me);
   else
-    update players set last_action = null where room_id = p_room and seat = nxt;
+    update ddz_players set last_action = null where room_id = p_room and seat = nxt;
   end if;
 end $$;
 
 -- 管理员自定义出牌：牌和牌型名字自己填，谁都管不上（不消耗真实手牌）
-create or replace function public.admin_custom_play(p_room uuid, p_cards text, p_name text) returns void
+create or replace function public.ddz_admin_custom_play(p_room uuid, p_cards text, p_name text) returns void
 language plpgsql security definer set search_path = public as $$
 declare
-  uid uuid := _uid(); r rooms; me int; n int; nxt int; p jsonb;
+  uid uuid := _hub_uid(); r ddz_rooms; me int; n int; nxt int; p jsonb;
   labels text[]; nm text := left(btrim(coalesce(p_name, '')), 12);
 begin
-  if not _is_admin() then raise exception '只有管理员可以自定义出牌'; end if;
-  select * into r from rooms where id = p_room for update;
+  if not _hub_is_admin() then raise exception '只有管理员可以自定义出牌'; end if;
+  select * into r from ddz_rooms where id = p_room for update;
   if not found or r.status <> 'playing' then raise exception '现在不能出牌'; end if;
-  select seat into me from players where room_id = p_room and user_id = uid;
+  select seat into me from ddz_players where room_id = p_room and user_id = uid;
   if me is null or me <> r.turn_seat then raise exception '还没轮到你'; end if;
   labels := array(select left(x, 4) from regexp_split_to_table(btrim(coalesce(p_cards, '')), '[\s,，、]+') x where x <> '' limit 20);
   if coalesce(array_length(labels, 1), 0) = 0 then raise exception '请填写要出的牌'; end if;
   if nm = '' then raise exception '请填写牌型名字'; end if;
-  select count(*) into n from players where room_id = p_room;
+  select count(*) into n from ddz_players where room_id = p_room;
   p := jsonb_build_object('t', 'custom', 'name', nm, 'labels', to_jsonb(labels), 'seat', me,
                           'r', 999, 'n', 1, 'len', array_length(labels, 1));
   nxt := (me + 1) % n;
-  update players set last_action = jsonb_build_object('custom', to_jsonb(labels), 'name', nm)
+  update ddz_players set last_action = jsonb_build_object('custom', to_jsonb(labels), 'name', nm)
     where room_id = p_room and user_id = uid;
-  update players set last_action = null where room_id = p_room and seat = nxt;
-  update rooms set last_play = p, turn_seat = nxt, message = null, ver = ver + 1, updated_at = now() where id = p_room;
+  update ddz_players set last_action = null where room_id = p_room and seat = nxt;
+  update ddz_rooms set last_play = p, turn_seat = nxt, message = null, ver = ver + 1, updated_at = now() where id = p_room;
 end $$;
 
-create or replace function public.pass_turn(p_room uuid) returns void
+create or replace function public.ddz_pass_turn(p_room uuid) returns void
 language plpgsql security definer set search_path = public as $$
-declare uid uuid := _uid(); r rooms; me int; n int; nxt int; lp jsonb;
+declare uid uuid := _hub_uid(); r ddz_rooms; me int; n int; nxt int; lp jsonb;
 begin
-  select * into r from rooms where id = p_room for update;
+  select * into r from ddz_rooms where id = p_room for update;
   if not found or r.status <> 'playing' then raise exception '现在不能操作'; end if;
-  select seat into me from players where room_id = p_room and user_id = uid;
+  select seat into me from ddz_players where room_id = p_room and user_id = uid;
   if me is null or me <> r.turn_seat then raise exception '还没轮到你'; end if;
   if r.last_play is null or (r.last_play->>'seat')::int = me then raise exception '你需要出牌'; end if;
-  select count(*) into n from players where room_id = p_room;
+  select count(*) into n from ddz_players where room_id = p_room;
   nxt := (me + 1) % n;
   lp := case when nxt = (r.last_play->>'seat')::int then null else r.last_play end;
-  update players set last_action = '{"pass": true}'::jsonb where room_id = p_room and user_id = uid;
-  update players set last_action = null where room_id = p_room and seat = nxt;
-  update rooms set turn_seat = nxt, last_play = lp, ver = ver + 1, updated_at = now() where id = p_room;
+  update ddz_players set last_action = '{"pass": true}'::jsonb where room_id = p_room and user_id = uid;
+  update ddz_players set last_action = null where room_id = p_room and seat = nxt;
+  update ddz_rooms set turn_seat = nxt, last_play = lp, ver = ver + 1, updated_at = now() where id = p_room;
 end $$;
 
 -- 一次性取得房间、玩家和自己的手牌
-create or replace function public.get_state(p_room uuid) returns jsonb
+create or replace function public.ddz_get_state(p_room uuid) returns jsonb
 language plpgsql security definer set search_path = public stable as $$
-declare uid uuid := _uid();
+declare uid uuid := _hub_uid();
   -- 管理员观战（不是这个房间的玩家）时可以看到所有人的手牌
-  see_all boolean := _is_admin() and not exists (select 1 from players where room_id = p_room and user_id = uid);
+  see_all boolean := _hub_is_admin() and not exists (select 1 from ddz_players where room_id = p_room and user_id = uid);
 begin
   return jsonb_build_object(
-    'room', (select to_jsonb(r) from rooms r where r.id = p_room),
+    'room', (select to_jsonb(r) from ddz_rooms r where r.id = p_room),
     'all_hands', case when see_all then
       coalesce((select jsonb_object_agg(p.seat::text, to_jsonb(h.cards))
-                from players p join hands h on h.room_id = p.room_id and h.user_id = p.user_id
+                from ddz_players p join ddz_hands h on h.room_id = p.room_id and h.user_id = p.user_id
                 where p.room_id = p_room), '{}'::jsonb) end,
-    'players', coalesce((select jsonb_agg(to_jsonb(p) || jsonb_build_object('beans', coalesce(w.beans, 1000),
-                           'is_admin', exists (select 1 from admins ad where ad.user_id = p.user_id)) order by p.seat)
-                         from players p left join wallets w on w.user_id = p.user_id where p.room_id = p_room), '[]'::jsonb),
-    'hand', (select to_jsonb(h.cards) from hands h where h.room_id = p_room and h.user_id = uid),
+    'players', coalesce((select jsonb_agg(to_jsonb(p) || jsonb_build_object('beans', coalesce(w.beans, 10000),
+                           'is_admin', exists (select 1 from hub_admins ad where ad.user_id = p.user_id)) order by p.seat)
+                         from ddz_players p left join hub_wallets w on w.user_id = p.user_id where p.room_id = p_room), '[]'::jsonb),
+    'hand', (select to_jsonb(h.cards) from ddz_hands h where h.room_id = p_room and h.user_id = uid),
     'spectators', coalesce((select jsonb_agg(jsonb_build_object('user_id', sp.user_id, 'name', sp.name) order by sp.last_seen)
-                            from spectators sp where sp.room_id = p_room and sp.last_seen > now() - interval '60 seconds'), '[]'::jsonb)
+                            from ddz_spectators sp where sp.room_id = p_room and sp.last_seen > now() - interval '60 seconds'), '[]'::jsonb)
   );
 end $$;
 
 
 -- ========== 观战 ==========
 -- 进入观战（也用作心跳：观战页面每 20 秒调用一次）。返回 'player' 表示你本来就是这个房间的玩家
-create or replace function public.spectate_room(p_room uuid, p_name text) returns text
+create or replace function public.ddz_spectate_room(p_room uuid, p_name text) returns text
 language plpgsql security definer set search_path = public as $$
-declare uid uuid := _uid(); nm text := _name_for(uid, p_name); fresh boolean;
+declare uid uuid := _hub_uid(); nm text := _hub_name_for(uid, p_name); fresh boolean;
 begin
-  if not exists (select 1 from rooms where id = p_room) then raise exception '房间不存在'; end if;
-  if exists (select 1 from players where room_id = p_room and user_id = uid) then return 'player'; end if;
-  delete from spectators where user_id = uid and room_id <> p_room;
-  delete from spectators where last_seen < now() - interval '10 minutes';
-  fresh := not exists (select 1 from spectators where room_id = p_room and user_id = uid and last_seen > now() - interval '60 seconds');
-  insert into spectators(room_id, user_id, name) values (p_room, uid, nm)
+  if not exists (select 1 from ddz_rooms where id = p_room) then raise exception '房间不存在'; end if;
+  if exists (select 1 from ddz_players where room_id = p_room and user_id = uid) then return 'player'; end if;
+  delete from ddz_spectators where user_id = uid and room_id <> p_room;
+  delete from ddz_spectators where last_seen < now() - interval '10 minutes';
+  fresh := not exists (select 1 from ddz_spectators where room_id = p_room and user_id = uid and last_seen > now() - interval '60 seconds');
+  insert into ddz_spectators(room_id, user_id, name) values (p_room, uid, nm)
     on conflict (room_id, user_id) do update set name = excluded.name, last_seen = now();
-  if fresh then perform _touch(p_room); end if;
+  if fresh then perform _ddz_touch(p_room); end if;
   return 'ok';
 end $$;
 
-create or replace function public.leave_spectate(p_room uuid) returns void
+create or replace function public.ddz_leave_spectate(p_room uuid) returns void
 language plpgsql security definer set search_path = public as $$
 begin
-  delete from spectators where room_id = p_room and user_id = _uid();
-  if found then perform _touch(p_room); end if;
+  delete from ddz_spectators where room_id = p_room and user_id = _hub_uid();
+  if found then perform _ddz_touch(p_room); end if;
 end $$;
 
 -- ========== 聊天 ==========
-create or replace function public.send_message(p_room uuid, p_text text) returns jsonb
+create or replace function public.ddz_send_message(p_room uuid, p_text text) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare uid uuid := _uid(); nm text; t text := btrim(coalesce(p_text, '')); m messages; spec boolean := false;
+declare uid uuid := _hub_uid(); nm text; t text := btrim(coalesce(p_text, '')); m ddz_messages; spec boolean := false;
 begin
-  select name into nm from players where room_id = p_room and user_id = uid;
+  select name into nm from ddz_players where room_id = p_room and user_id = uid;
   if nm is null then
-    select name into nm from spectators where room_id = p_room and user_id = uid;
+    select name into nm from ddz_spectators where room_id = p_room and user_id = uid;
     spec := nm is not null;
   end if;
   if nm is null then raise exception '你不在这个房间'; end if;
   if t = '' then raise exception '消息不能为空'; end if;
   if length(t) > 100 then raise exception '消息最多 100 个字'; end if;
   -- 防刷屏：10 秒内最多 5 条（管理员不受限制）
-  if not _is_admin() and (select count(*) from messages where user_id = uid and created_at > now() - interval '10 seconds') >= 5 then
+  if not _hub_is_admin() and (select count(*) from ddz_messages where user_id = uid and created_at > now() - interval '10 seconds') >= 5 then
     raise exception '发太快了，歇一会儿';
   end if;
-  insert into messages(room_id, user_id, name, text, spectator) values (p_room, uid, nm, t, spec) returning * into m;
+  insert into ddz_messages(room_id, user_id, name, text, spectator) values (p_room, uid, nm, t, spec) returning * into m;
   -- 每个房间只保留最近 200 条
-  delete from messages where room_id = p_room
-    and id < (select id from messages where room_id = p_room order by id desc offset 199 limit 1);
+  delete from ddz_messages where room_id = p_room
+    and id < (select id from ddz_messages where room_id = p_room order by id desc offset 199 limit 1);
   return to_jsonb(m);
 end $$;
 
 -- ========== 欢乐豆 ==========
-drop function if exists public.my_wallet();
-create or replace function public.my_wallet(p_name text default null) returns jsonb
+drop function if exists public.hub_my_wallet();
+create or replace function public.hub_my_wallet(p_name text default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare uid uuid := _uid(); v_reset boolean;
+declare uid uuid := _hub_uid(); v_reset boolean;
 begin
-  perform _wallet(uid, case when p_name is null then null else _clean_name(p_name) end);
-  update allowed_users set ip = coalesce(_req_ip(), ip), last_seen = now() where user_id = uid;
+  perform _hub_wallet(uid, case when p_name is null then null else _hub_clean_name(p_name) end);
+  update hub_allowed_users set ip = coalesce(_hub_req_ip(), ip), last_seen = now() where user_id = uid;
   -- 名字被管理员重置过：告诉本人新名字，之后可以自己再改
-  select name_reset into v_reset from wallets where user_id = uid;
-  if v_reset then update wallets set name_reset = false where user_id = uid; end if;
+  select name_reset into v_reset from hub_wallets where user_id = uid;
+  if v_reset then update hub_wallets set name_reset = false where user_id = uid; end if;
   return (select jsonb_build_object('beans', beans,
             'can_claim', last_claim is distinct from (now() at time zone 'Asia/Shanghai')::date,
-            'name_reset', coalesce(v_reset, false), 'name', name, 'names_locked', public._name_locked(uid))
-          from wallets where user_id = uid);
+            'name_reset', coalesce(v_reset, false), 'name', name, 'names_locked', public._hub_name_locked(uid))
+          from hub_wallets where user_id = uid);
 end $$;
 
-create or replace function public.claim_beans() returns jsonb
+create or replace function public.hub_claim_beans() returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare uid uuid := _uid(); today date := (now() at time zone 'Asia/Shanghai')::date; b int;
+declare uid uuid := _hub_uid(); today date := (now() at time zone 'Asia/Shanghai')::date; b int;
 begin
-  perform _wallet(uid);
-  update wallets set beans = beans + 500, last_claim = today, updated_at = now()
+  perform _hub_wallet(uid);
+  update hub_wallets set beans = beans + 500, last_claim = today, updated_at = now()
   where user_id = uid and last_claim is distinct from today
   returning beans into b;
   if b is null then raise exception '今天已经领过了，明天再来吧'; end if;
   return jsonb_build_object('beans', b, 'added', 500);
 end $$;
 
-create or replace function public.bean_rank() returns jsonb
+create or replace function public.hub_bean_rank() returns jsonb
 language plpgsql security definer set search_path = public stable as $$
 begin
-  perform _uid();
+  perform _hub_uid();
   return coalesce((select jsonb_agg(jsonb_build_object('name', coalesce(name, '玩家'), 'beans', beans, 'me', user_id = auth.uid(),
-                                       'admin', exists (select 1 from admins ad where ad.user_id = w.user_id),
-                                       'banned', not exists (select 1 from admins ad where ad.user_id = w.user_id) and exists (
-                                         select 1 from bans b left join allowed_users au on au.user_id = w.user_id
+                                       'admin', exists (select 1 from hub_admins ad where ad.user_id = w.user_id),
+                                       'banned', not exists (select 1 from hub_admins ad where ad.user_id = w.user_id) and exists (
+                                         select 1 from hub_bans b left join hub_allowed_users au on au.user_id = w.user_id
                                          where (b.user_id = w.user_id or (au.ip is not null and b.ip = au.ip))
                                            and (b.until is null or b.until > now()))) order by beans desc)
-    from (select * from wallets order by beans desc limit 10) w), '[]'::jsonb);
+    from (select * from hub_wallets order by beans desc limit 10) w), '[]'::jsonb);
 end $$;
 
 -- ========== 访问密钥 ==========
@@ -888,287 +936,298 @@ end $$;
 drop function if exists public.set_keys(text, text);
 drop function if exists public._admin_ok(text);
 drop function if exists public.admin_check(text);
-drop function if exists public.admin_overview(text);
-drop function if exists public.admin_room_action(text, uuid, text, uuid);
-drop function if exists public.admin_cleanup(text, int);
-drop function if exists public.admin_revoke_access(text);
+drop function if exists public.hub_admin_overview(text);
+drop function if exists public.ddz_admin_room_action(text, uuid, text, uuid);
+drop function if exists public.hub_admin_cleanup(text, int);
+drop function if exists public.hub_admin_revoke_access(text);
 drop function if exists public.admin_set_key(text, text, text, boolean);
-drop function if exists public.admin_users(text, text);
-drop function if exists public.admin_bans(text);
-drop function if exists public.admin_ban(text, uuid, text, int, boolean);
-drop function if exists public.admin_unban(text, bigint, uuid);
-drop function if exists public.admin_sql(text, text);
+drop function if exists public.hub_admin_users(text, text);
+drop function if exists public.hub_admin_bans(text);
+drop function if exists public.hub_admin_ban(text, uuid, text, int, boolean);
+drop function if exists public.hub_admin_unban(text, bigint, uuid);
+drop function if exists public.hub_admin_sql(text, text);
 
--- 只能在 SQL Editor 里调用：select public.set_access_key('访问密钥');
-create or replace function public.set_access_key(p_key text) returns void
+-- 只能在 SQL Editor 里调用：select public.hub_set_access_key('访问密钥');
+create or replace function public.hub_set_access_key(p_key text) returns void
 language plpgsql security definer set search_path = public as $$
 begin
-  insert into app_config(id) values (1) on conflict (id) do nothing;
-  update app_config set access_hash = _hash(p_key) where id = 1;
+  insert into hub_config(id) values (1) on conflict (id) do nothing;
+  update hub_config set access_hash = _hub_hash(p_key) where id = 1;
 end $$;
 
--- 只能在 SQL Editor 里调用：select public.add_admin('用户 UID');
-create or replace function public.add_admin(p_user uuid) returns void
+-- 只能在 SQL Editor 里调用：select public.hub_add_admin('用户 UID');
+create or replace function public.hub_add_admin(p_user uuid) returns void
 language sql security definer set search_path = public as $$
-  insert into admins(user_id) values (p_user) on conflict do nothing
+  insert into hub_admins(user_id) values (p_user) on conflict do nothing
 $$;
 
 -- 不再限制密钥尝试次数（错误记录仍保存在 auth_failures，用于后台统计）
 drop function if exists public._throttled(text);
 
-create or replace function public.access_status() returns jsonb
+create or replace function public.hub_access_status() returns jsonb
 language sql stable security definer set search_path = public as $$
   select jsonb_build_object(
-    'allowed', exists (select 1 from allowed_users where user_id = auth.uid()),
-    'ban', public._ban_msg())
+    'allowed', exists (select 1 from hub_allowed_users where user_id = auth.uid()),
+    'ban', public._hub_ban_msg())
 $$;
 
-create or replace function public.has_access() returns boolean
+create or replace function public.hub_has_access() returns boolean
 language sql stable security definer set search_path = public as $$
-  select public._allowed()
+  select public._hub_allowed()
 $$;
 
-create or replace function public.verify_access(p_key text) returns jsonb
+create or replace function public.hub_verify_access(p_key text) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare u uuid := auth.uid(); h text;
 begin
   if u is null then return jsonb_build_object('ok', false, 'msg', '请先登录'); end if;
-  if _ban_msg() is not null then return jsonb_build_object('ok', false, 'banned', true, 'msg', _ban_msg()); end if;
-  delete from auth_failures where at < now() - interval '1 day';
-  select access_hash into h from app_config where id = 1;
-  if h is not null and h = _hash(p_key) then
+  if _hub_ban_msg() is not null then return jsonb_build_object('ok', false, 'banned', true, 'msg', _hub_ban_msg()); end if;
+  delete from hub_auth_failures where at < now() - interval '1 day';
+  select access_hash into h from hub_config where id = 1;
+  if h is not null and h = _hub_hash(p_key) then
     -- 禁止注册新号：只有以前来过的人（有欢乐豆账户）和管理员能进
-    if (select signups_locked from app_config where id = 1)
-       and not exists (select 1 from wallets where user_id = u)
-       and not exists (select 1 from admins where user_id = u) then
+    if (select signups_locked from hub_config where id = 1)
+       and not exists (select 1 from hub_wallets where user_id = u)
+       and not exists (select 1 from hub_admins where user_id = u) then
       return jsonb_build_object('ok', false, 'msg', '暂时不开放新账号');
     end if;
-    insert into allowed_users(user_id, ip, last_seen) values (u, _req_ip(), now())
-      on conflict (user_id) do update set ip = coalesce(excluded.ip, allowed_users.ip), last_seen = now();
-    perform _wallet(u);
+    insert into hub_allowed_users(user_id, ip, last_seen) values (u, _hub_req_ip(), now())
+      on conflict (user_id) do update set ip = coalesce(excluded.ip, hub_allowed_users.ip), last_seen = now();
+    perform _hub_wallet(u);
     return jsonb_build_object('ok', true);
   end if;
-  insert into auth_failures(user_id, kind) values (u, 'access');
+  insert into hub_auth_failures(user_id, kind) values (u, 'access');
   return jsonb_build_object('ok', false, 'msg', case when h is null then '管理员还没有设置访问密钥' else '密钥错误' end);
 end $$;
 
 -- ========== 管理后台 ==========
-create or replace function public._is_admin() returns boolean
+create or replace function public._hub_is_admin() returns boolean
 language sql stable security definer set search_path = public as $$
-  select exists (select 1 from admins where user_id = auth.uid())
+  select exists (select 1 from hub_admins where user_id = auth.uid())
 $$;
 
-create or replace function public.am_admin() returns boolean
+create or replace function public.hub_am_admin() returns boolean
 language sql stable security definer set search_path = public as $$
-  select public._is_admin()
+  select public._hub_is_admin()
 $$;
 
-create or replace function public.admin_overview() returns jsonb
+create or replace function public.hub_admin_overview() returns jsonb
 language plpgsql security definer set search_path = public as $$
 begin
-  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  if not _hub_is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
   return jsonb_build_object(
     'stats', jsonb_build_object(
-      'rooms', (select count(*) from rooms),
-      'players', (select count(*) from players),
-      'playing', (select count(*) from rooms where status in ('bidding', 'playing')),
-      'allowed', (select count(*) from allowed_users),
-      'admins', (select count(*) from admins),
-      'banned', (select count(*) from bans where until is null or until > now()),
-      'beans', (select coalesce(sum(beans), 0) from wallets),
-      'failures', (select count(*) from auth_failures where at > now() - interval '10 minutes')),
+      'rooms', (select count(*) from ddz_rooms) + (select count(*) from lls_rooms),
+      'players', (select count(*) from ddz_players) + (select count(*) from lls_players),
+      'playing', (select count(*) from ddz_rooms where status in ('bidding', 'playing')) + (select count(*) from lls_rooms where status = 'playing'),
+      'allowed', (select count(*) from hub_allowed_users),
+      'admins', (select count(*) from hub_admins),
+      'banned', (select count(*) from hub_bans where until is null or until > now()),
+      'beans', (select coalesce(sum(beans), 0) from hub_wallets),
+      'failures', (select count(*) from hub_auth_failures where at > now() - interval '10 minutes')),
     'rooms', coalesce((
       select jsonb_agg(jsonb_build_object(
         'id', r.id, 'name', r.name, 'decks', r.decks, 'status', r.status, 'round', r.round,
         'host', r.host, 'max_players', r.max_players, 'bean_rate', r.bean_rate, 'created_at', r.created_at, 'updated_at', r.updated_at,
         'players', coalesce((select jsonb_agg(jsonb_build_object('user_id', p.user_id, 'name', p.name, 'seat', p.seat,
-                    'score', p.score, 'card_count', p.card_count) order by p.seat) from players p where p.room_id = r.id), '[]'::jsonb)
-      ) order by r.updated_at desc) from rooms r), '[]'::jsonb)
+                    'score', p.score, 'card_count', p.card_count) order by p.seat) from ddz_players p where p.room_id = r.id), '[]'::jsonb)
+      ) order by r.updated_at desc) from ddz_rooms r), '[]'::jsonb),
+    'lls_rooms', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', r.id, 'name', r.name, 'size', r.size, 'status', r.status, 'phase', r.phase, 'day', r.day, 'round', r.round,
+        'host', r.host, 'bean_rate', r.bean_rate, 'updated_at', r.updated_at,
+        'players', coalesce((select jsonb_agg(jsonb_build_object('user_id', p.user_id, 'name', p.name, 'seat', p.seat,
+                    'alive', p.alive) order by p.seat) from lls_players p where p.room_id = r.id), '[]'::jsonb)
+      ) order by r.updated_at desc) from lls_rooms r), '[]'::jsonb)
   );
 end $$;
 
-create or replace function public.admin_room_action(p_room uuid, p_action text, p_user uuid default null) returns jsonb
+create or replace function public.ddz_admin_room_action(p_room uuid, p_action text, p_user uuid default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
 begin
-  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  if not _hub_is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
   if p_action = 'delete' then
-    delete from rooms where id = p_room;
+    delete from ddz_rooms where id = p_room;
   elsif p_action = 'abort' then
-    perform _abort(p_room, '管理员重置了本局');
+    perform _ddz_abort(p_room, '管理员重置了本局');
   elsif p_action = 'reset_scores' then
-    update players set score = 0 where room_id = p_room;
-    perform _touch(p_room);
+    update ddz_players set score = 0 where room_id = p_room;
+    perform _ddz_touch(p_room);
   elsif p_action = 'kick' then
-    perform _leave(p_room, p_user);
+    perform _ddz_leave(p_room, p_user);
   else
     return jsonb_build_object('error', '未知操作');
   end if;
   return jsonb_build_object('ok', true);
 end $$;
 
-create or replace function public.admin_cleanup(p_hours int) returns jsonb
+create or replace function public.hub_admin_cleanup(p_hours int) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare n int;
+declare n int; m int;
 begin
-  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
-  delete from rooms where p_hours <= 0 or updated_at < now() - make_interval(hours => p_hours);
+  if not _hub_is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  delete from ddz_rooms where p_hours <= 0 or updated_at < now() - make_interval(hours => p_hours);
   get diagnostics n = row_count;
-  return jsonb_build_object('ok', true, 'deleted', n);
+  delete from lls_rooms where p_hours <= 0 or updated_at < now() - make_interval(hours => p_hours);
+  get diagnostics m = row_count;
+  return jsonb_build_object('ok', true, 'deleted', n + m);
 end $$;
 
-create or replace function public.admin_revoke_access() returns jsonb
+create or replace function public.hub_admin_revoke_access() returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare n int;
 begin
-  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
-  delete from allowed_users where user_id not in (select user_id from admins);
+  if not _hub_is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  delete from hub_allowed_users where user_id not in (select user_id from hub_admins);
   get diagnostics n = row_count;
   return jsonb_build_object('ok', true, 'revoked', n);
 end $$;
 
-create or replace function public.admin_set_access_key(p_new text, p_reset boolean default false) returns jsonb
+create or replace function public.hub_admin_set_access_key(p_new text, p_reset boolean default false) returns jsonb
 language plpgsql security definer set search_path = public as $$
 begin
-  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  if not _hub_is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
   if p_new is null or length(p_new) < 6 then return jsonb_build_object('error', '新密钥至少 6 位'); end if;
-  update app_config set access_hash = _hash(p_new) where id = 1;
+  update hub_config set access_hash = _hub_hash(p_new) where id = 1;
   -- 撤销授权时保留管理员自己的设备
-  if p_reset then delete from allowed_users where user_id not in (select user_id from admins); end if;
+  if p_reset then delete from hub_allowed_users where user_id not in (select user_id from hub_admins); end if;
   return jsonb_build_object('ok', true);
 end $$;
 
-create or replace function public.admin_admins() returns jsonb
+create or replace function public.hub_admin_admins() returns jsonb
 language plpgsql security definer set search_path = public as $$
 begin
-  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  if not _hub_is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
   return jsonb_build_object('admins', coalesce((
     select jsonb_agg(jsonb_build_object('user_id', a.user_id, 'name', coalesce(w.name, '玩家'), 'created_at', a.created_at,
                                         'me', a.user_id = auth.uid()) order by a.created_at)
-    from admins a left join wallets w on w.user_id = a.user_id), '[]'::jsonb));
+    from hub_admins a left join hub_wallets w on w.user_id = a.user_id), '[]'::jsonb));
 end $$;
 
-create or replace function public.admin_add_admin(p_user uuid) returns jsonb
+create or replace function public.hub_admin_add_admin(p_user uuid) returns jsonb
 language plpgsql security definer set search_path = public as $$
 begin
-  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  if not _hub_is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
   if p_user is null then return jsonb_build_object('error', 'UID 不能为空'); end if;
-  insert into admins(user_id) values (p_user) on conflict do nothing;
-  delete from bans where user_id = p_user;
+  insert into hub_admins(user_id) values (p_user) on conflict do nothing;
+  delete from hub_bans where user_id = p_user;
   return jsonb_build_object('ok', true);
 end $$;
 
-create or replace function public.admin_remove_admin(p_user uuid) returns jsonb
+create or replace function public.hub_admin_remove_admin(p_user uuid) returns jsonb
 language plpgsql security definer set search_path = public as $$
 begin
-  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
-  if (select count(*) from admins) <= 1 then return jsonb_build_object('error', '至少要保留一个管理员'); end if;
-  delete from admins where user_id = p_user;
+  if not _hub_is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  if (select count(*) from hub_admins) <= 1 then return jsonb_build_object('error', '至少要保留一个管理员'); end if;
+  delete from hub_admins where user_id = p_user;
   return jsonb_build_object('ok', true);
 end $$;
 
 -- ========== 全站公告 ==========
 -- 任何人都能读（包括还没输密钥、被封禁的人），只有管理员能改
-create or replace function public.get_announcement() returns jsonb
+create or replace function public.hub_get_announcement() returns jsonb
 language sql stable security definer set search_path = public as $$
   select case when nullif(btrim(coalesce(announcement, '')), '') is null then null
               else jsonb_build_object('text', announcement, 'at', announcement_at) end
-  from app_config where id = 1
+  from hub_config where id = 1
 $$;
 
 -- 创建房间是否被暂停
-create or replace function public.room_lock() returns jsonb
+create or replace function public.hub_room_lock() returns jsonb
 language sql stable security definer set search_path = public as $$
-  select jsonb_build_object('locked', rooms_locked, 'msg', rooms_lock_msg, 'names_locked', names_locked, 'signups_locked', signups_locked) from app_config where id = 1
+  select jsonb_build_object('locked', rooms_locked, 'msg', rooms_lock_msg, 'names_locked', names_locked, 'signups_locked', signups_locked) from hub_config where id = 1
 $$;
 
-create or replace function public.admin_set_room_lock(p_on boolean, p_msg text default null) returns jsonb
+create or replace function public.hub_admin_set_room_lock(p_on boolean, p_msg text default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
 begin
-  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
-  update app_config set rooms_locked = coalesce(p_on, false),
+  if not _hub_is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  update hub_config set rooms_locked = coalesce(p_on, false),
     rooms_lock_msg = left(nullif(btrim(coalesce(p_msg, '')), ''), 60) where id = 1;
   return jsonb_build_object('ok', true);
 end $$;
 
 -- 禁止改名 / 禁止注册新号
-create or replace function public.admin_set_account_locks(p_names boolean, p_signups boolean) returns jsonb
+create or replace function public.hub_admin_set_account_locks(p_names boolean, p_signups boolean) returns jsonb
 language plpgsql security definer set search_path = public as $$
 begin
-  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
-  update app_config set names_locked = coalesce(p_names, names_locked), signups_locked = coalesce(p_signups, signups_locked) where id = 1;
+  if not _hub_is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  update hub_config set names_locked = coalesce(p_names, names_locked), signups_locked = coalesce(p_signups, signups_locked) where id = 1;
   return jsonb_build_object('ok', true);
 end $$;
 
-create or replace function public.admin_set_announcement(p_text text) returns jsonb
+create or replace function public.hub_admin_set_announcement(p_text text) returns jsonb
 language plpgsql security definer set search_path = public as $$
 begin
-  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
-  update app_config set announcement = left(nullif(btrim(coalesce(p_text, '')), ''), 200), announcement_at = now() where id = 1;
+  if not _hub_is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  update hub_config set announcement = left(nullif(btrim(coalesce(p_text, '')), ''), 200), announcement_at = now() where id = 1;
   return jsonb_build_object('ok', true);
 end $$;
 
 -- ========== 封禁管理 ==========
-create or replace function public.admin_users(p_q text default null) returns jsonb
+create or replace function public.hub_admin_users(p_q text default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare q text := nullif(btrim(coalesce(p_q, '')), '');
 begin
-  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  if not _hub_is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
   return jsonb_build_object('users', coalesce((
     select jsonb_agg(u order by u.last_seen desc nulls last) from (
       select a.user_id, coalesce(w.name, '玩家') as name, a.ip, coalesce(a.last_seen, a.created_at) as last_seen,
              coalesce(w.beans, 0) as beans,
-             exists (select 1 from admins ad where ad.user_id = a.user_id) as is_admin,
-             (select r.name from players p join rooms r on r.id = p.room_id where p.user_id = a.user_id limit 1) as room,
-             exists (select 1 from bans b where (b.user_id = a.user_id or (a.ip is not null and b.ip = a.ip))
+             exists (select 1 from hub_admins ad where ad.user_id = a.user_id) as is_admin,
+             (select r.name from ddz_players p join ddz_rooms r on r.id = p.room_id where p.user_id = a.user_id limit 1) as room,
+             exists (select 1 from hub_bans b where (b.user_id = a.user_id or (a.ip is not null and b.ip = a.ip))
                      and (b.until is null or b.until > now())) as banned
-      from allowed_users a left join wallets w on w.user_id = a.user_id
+      from hub_allowed_users a left join hub_wallets w on w.user_id = a.user_id
       where q is null or w.name ilike '%' || q || '%' or a.user_id::text ilike q || '%' or a.ip ilike '%' || q || '%'
       order by coalesce(a.last_seen, a.created_at) desc nulls last
       limit 200) u), '[]'::jsonb));
 end $$;
 
-create or replace function public.admin_bans() returns jsonb
+create or replace function public.hub_admin_bans() returns jsonb
 language plpgsql security definer set search_path = public as $$
 begin
-  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  if not _hub_is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
   return jsonb_build_object('bans', coalesce((
-    select jsonb_agg(to_jsonb(b) order by b.created_at desc) from bans b
+    select jsonb_agg(to_jsonb(b) order by b.created_at desc) from hub_bans b
     where b.until is null or b.until > now()), '[]'::jsonb));
 end $$;
 
-create or replace function public.admin_ban(p_user uuid, p_reason text, p_hours int, p_ip boolean default false) returns jsonb
+create or replace function public.hub_admin_ban(p_user uuid, p_reason text, p_hours int, p_ip boolean default false) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare v_ip text; v_name text; x uuid;
 begin
-  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
-  if exists (select 1 from admins where user_id = p_user) then return jsonb_build_object('error', '不能封禁管理员'); end if;
-  select ip into v_ip from allowed_users where user_id = p_user;
-  select name into v_name from wallets where user_id = p_user;
-  insert into bans(user_id, ip, name, reason, until)
+  if not _hub_is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  if exists (select 1 from hub_admins where user_id = p_user) then return jsonb_build_object('error', '不能封禁管理员'); end if;
+  select ip into v_ip from hub_allowed_users where user_id = p_user;
+  select name into v_name from hub_wallets where user_id = p_user;
+  insert into hub_bans(user_id, ip, name, reason, until)
   values (p_user, case when p_ip then v_ip end, coalesce(v_name, '玩家'), left(nullif(btrim(coalesce(p_reason, '')), ''), 100),
           case when p_hours is null or p_hours <= 0 then null else now() + make_interval(hours => p_hours) end);
   -- 重置名字（原名字保存在封禁记录里）
-  update wallets set name = '玩家' || upper(left(replace(p_user::text, '-', ''), 6)), name_reset = true where user_id = p_user;
+  update hub_wallets set name = '玩家' || upper(left(replace(p_user::text, '-', ''), 6)), name_reset = true where user_id = p_user;
   -- 把被封的人踢出房间（封 IP 时，同 IP 的其他设备也一起）
-  perform _leave_all(p_user);
+  perform _ddz_leave_all(p_user);
+  perform _lls_leave_all(p_user);
   if p_ip and v_ip is not null then
-    for x in select user_id from allowed_users where ip = v_ip and user_id <> p_user loop
-      perform _leave_all(x);
+    for x in select user_id from hub_allowed_users where ip = v_ip and user_id <> p_user loop
+      perform _ddz_leave_all(x);
+      perform _lls_leave_all(x);
     end loop;
   end if;
   return jsonb_build_object('ok', true, 'ip', case when p_ip then v_ip end);
 end $$;
 
-create or replace function public.admin_unban(p_ban bigint default null, p_user uuid default null) returns jsonb
+create or replace function public.hub_admin_unban(p_ban bigint default null, p_user uuid default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare v_ip text; n int;
 begin
-  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  if not _hub_is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
   if p_ban is not null then
-    delete from bans where id = p_ban;
+    delete from hub_bans where id = p_ban;
   else
-    select ip into v_ip from allowed_users where user_id = p_user;
-    delete from bans where user_id = p_user or (v_ip is not null and ip = v_ip);
+    select ip into v_ip from hub_allowed_users where user_id = p_user;
+    delete from hub_bans where user_id = p_user or (v_ip is not null and ip = v_ip);
   end if;
   get diagnostics n = row_count;
   return jsonb_build_object('ok', true, 'removed', n);
@@ -1176,61 +1235,61 @@ end $$;
 
 -- ========== 数据管理（不用写 SQL 的表格界面） ==========
 -- 允许在页面上修改的列和类型
-create or replace function public._admin_cols(p_table text) returns jsonb
+create or replace function public._hub_admin_cols(p_table text) returns jsonb
 language sql immutable as $$
   select (case p_table
-    when 'wallets' then '{"name":"text","beans":"int","last_claim":"date"}'
-    when 'rooms' then '{"name":"text","bean_rate":"int"}'
-    when 'players' then '{"name":"text","score":"int"}'
-    when 'messages' then '{"text":"text"}'
-    when 'bans' then '{"reason":"text","until":"timestamptz"}'
-    when 'allowed_users' then '{}'
+    when 'hub_wallets' then '{"name":"text","beans":"int","last_claim":"date"}'
+    when 'ddz_rooms' then '{"name":"text","bean_rate":"int"}'
+    when 'ddz_players' then '{"name":"text","score":"int"}'
+    when 'ddz_messages' then '{"text":"text"}'
+    when 'hub_bans' then '{"reason":"text","until":"timestamptz"}'
+    when 'hub_allowed_users' then '{}'
   end)::jsonb
 $$;
 
-create or replace function public.admin_table(p_table text, p_q text default null, p_offset int default 0) returns jsonb
+create or replace function public.hub_admin_table(p_table text, p_q text default null, p_offset int default 0) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare q text := '%' || coalesce(btrim(p_q), '') || '%'; rows jsonb; total int; off int := greatest(coalesce(p_offset, 0), 0);
 begin
-  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
-  if p_table = 'wallets' then
-    select count(*) into total from wallets w where coalesce(w.name, '') ilike q or w.user_id::text ilike q;
+  if not _hub_is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  if p_table = 'hub_wallets' then
+    select count(*) into total from hub_wallets w where coalesce(w.name, '') ilike q or w.user_id::text ilike q;
     select jsonb_agg(x) into rows from (
       select w.user_id::text as key, coalesce(w.name, '玩家') as name, w.beans, w.last_claim, w.updated_at
-      from wallets w where coalesce(w.name, '') ilike q or w.user_id::text ilike q
+      from hub_wallets w where coalesce(w.name, '') ilike q or w.user_id::text ilike q
       order by w.beans desc, w.updated_at desc limit 50 offset off) x;
-  elsif p_table = 'rooms' then
-    select count(*) into total from rooms r where r.name ilike q;
+  elsif p_table = 'ddz_rooms' then
+    select count(*) into total from ddz_rooms r where r.name ilike q;
     select jsonb_agg(x) into rows from (
       select r.id::text as key, r.name, r.status, r.decks, r.bean_rate, r.round,
-             (select count(*) from players p where p.room_id = r.id) as player_count, r.updated_at
-      from rooms r where r.name ilike q order by r.updated_at desc limit 50 offset off) x;
-  elsif p_table = 'players' then
-    select count(*) into total from players p join rooms r on r.id = p.room_id where p.name ilike q or r.name ilike q;
+             (select count(*) from ddz_players p where p.room_id = r.id) as player_count, r.updated_at
+      from ddz_rooms r where r.name ilike q order by r.updated_at desc limit 50 offset off) x;
+  elsif p_table = 'ddz_players' then
+    select count(*) into total from ddz_players p join ddz_rooms r on r.id = p.room_id where p.name ilike q or r.name ilike q;
     select jsonb_agg(x) into rows from (
       select p.room_id::text || ':' || p.user_id::text as key, p.name, r.name as room, p.seat, p.score, p.card_count, p.joined_at
-      from players p join rooms r on r.id = p.room_id where p.name ilike q or r.name ilike q
+      from ddz_players p join ddz_rooms r on r.id = p.room_id where p.name ilike q or r.name ilike q
       order by r.updated_at desc, p.seat limit 50 offset off) x;
-  elsif p_table = 'messages' then
-    select count(*) into total from messages m where m.text ilike q or m.name ilike q;
+  elsif p_table = 'ddz_messages' then
+    select count(*) into total from ddz_messages m where m.text ilike q or m.name ilike q;
     select jsonb_agg(x) into rows from (
       select m.id::text as key, m.created_at, r.name as room, m.name, m.text
-      from messages m join rooms r on r.id = m.room_id where m.text ilike q or m.name ilike q
+      from ddz_messages m join ddz_rooms r on r.id = m.room_id where m.text ilike q or m.name ilike q
       order by m.id desc limit 50 offset off) x;
-  elsif p_table = 'bans' then
-    select count(*) into total from bans b where coalesce(b.name, '') ilike q or coalesce(b.reason, '') ilike q or coalesce(b.ip, '') ilike q;
+  elsif p_table = 'hub_bans' then
+    select count(*) into total from hub_bans b where coalesce(b.name, '') ilike q or coalesce(b.reason, '') ilike q or coalesce(b.ip, '') ilike q;
     select jsonb_agg(x) into rows from (
       select b.id::text as key, coalesce(b.name, '玩家') as name, b.reason, b.ip, b.until, b.created_at,
              (b.until is null or b.until > now()) as active
-      from bans b where coalesce(b.name, '') ilike q or coalesce(b.reason, '') ilike q or coalesce(b.ip, '') ilike q
+      from hub_bans b where coalesce(b.name, '') ilike q or coalesce(b.reason, '') ilike q or coalesce(b.ip, '') ilike q
       order by b.created_at desc limit 50 offset off) x;
-  elsif p_table = 'allowed_users' then
-    select count(*) into total from allowed_users a left join wallets w on w.user_id = a.user_id
+  elsif p_table = 'hub_allowed_users' then
+    select count(*) into total from hub_allowed_users a left join hub_wallets w on w.user_id = a.user_id
       where coalesce(w.name, '') ilike q or coalesce(a.ip, '') ilike q or a.user_id::text ilike q;
     select jsonb_agg(x) into rows from (
       select a.user_id::text as key, coalesce(w.name, '玩家') as name, a.ip, a.last_seen, a.created_at,
-             exists (select 1 from admins ad where ad.user_id = a.user_id) as is_admin
-      from allowed_users a left join wallets w on w.user_id = a.user_id
+             exists (select 1 from hub_admins ad where ad.user_id = a.user_id) as is_admin
+      from hub_allowed_users a left join hub_wallets w on w.user_id = a.user_id
       where coalesce(w.name, '') ilike q or coalesce(a.ip, '') ilike q or a.user_id::text ilike q
       order by a.last_seen desc nulls last limit 50 offset off) x;
   else
@@ -1239,28 +1298,28 @@ begin
   return jsonb_build_object('rows', coalesce(rows, '[]'::jsonb), 'total', total);
 end $$;
 
-create or replace function public.admin_edit(p_table text, p_key text, p_col text, p_val text) returns jsonb
+create or replace function public.hub_admin_edit(p_table text, p_key text, p_col text, p_val text) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare typ text := _admin_cols(p_table)->>p_col; v text := nullif(btrim(coalesce(p_val, '')), ''); n int; rid uuid;
+declare typ text := _hub_admin_cols(p_table)->>p_col; v text := nullif(btrim(coalesce(p_val, '')), ''); n int; rid uuid;
 begin
-  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  if not _hub_is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
   if typ is null then return jsonb_build_object('error', '这一列不能修改'); end if;
   if v is null and p_col in ('name', 'text', 'beans', 'bean_rate', 'score') then return jsonb_build_object('error', '不能为空'); end if;
   begin
     if p_col = 'beans' and v::int < 0 then return jsonb_build_object('error', '欢乐豆不能是负数'); end if;
     if p_col = 'bean_rate' and (v::int < 1 or v::int > 10000) then return jsonb_build_object('error', '每分欢乐豆需要在 1 到 10000 之间'); end if;
-    if p_table = 'players' then
-      execute format('update players set %I = $1::%s where room_id = $2::uuid and user_id = $3::uuid', p_col, typ)
+    if p_table = 'ddz_players' then
+      execute format('update ddz_players set %I = $1::%s where room_id = $2::uuid and user_id = $3::uuid', p_col, typ)
         using v, split_part(p_key, ':', 1), split_part(p_key, ':', 2);
       get diagnostics n = row_count;
-      perform _touch(split_part(p_key, ':', 1)::uuid);
+      perform _ddz_touch(split_part(p_key, ':', 1)::uuid);
     else
       execute format('update %I set %I = $1::%s where %I = $2::%s', p_table, p_col, typ,
-        case p_table when 'wallets' then 'user_id' else 'id' end,
-        case p_table when 'wallets' then 'uuid' when 'rooms' then 'uuid' else 'bigint' end)
+        case p_table when 'hub_wallets' then 'user_id' else 'id' end,
+        case p_table when 'hub_wallets' then 'uuid' when 'ddz_rooms' then 'uuid' else 'bigint' end)
         using v, p_key;
       get diagnostics n = row_count;
-      if p_table = 'rooms' then perform _touch(p_key::uuid); end if;
+      if p_table = 'ddz_rooms' then perform _ddz_touch(p_key::uuid); end if;
     end if;
   exception when others then
     return jsonb_build_object('error', case when sqlstate in ('22P02', '22007', '22008', '22003')
@@ -1270,21 +1329,21 @@ begin
   return jsonb_build_object('ok', true);
 end $$;
 
-create or replace function public.admin_delete(p_table text, p_key text) returns jsonb
+create or replace function public.hub_admin_delete(p_table text, p_key text) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare n int := 0;
 begin
-  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  if not _hub_is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
   begin
-    if p_table = 'wallets' then delete from wallets where user_id = p_key::uuid;
-    elsif p_table = 'rooms' then delete from rooms where id = p_key::uuid;
-    elsif p_table = 'players' then
-      perform _leave(split_part(p_key, ':', 1)::uuid, split_part(p_key, ':', 2)::uuid); n := 1;
-    elsif p_table = 'messages' then delete from messages where id = p_key::bigint;
-    elsif p_table = 'bans' then delete from bans where id = p_key::bigint;
-    elsif p_table = 'allowed_users' then
-      if exists (select 1 from admins where user_id = p_key::uuid) then return jsonb_build_object('error', '不能撤销管理员的授权'); end if;
-      delete from allowed_users where user_id = p_key::uuid;
+    if p_table = 'hub_wallets' then delete from hub_wallets where user_id = p_key::uuid;
+    elsif p_table = 'ddz_rooms' then delete from ddz_rooms where id = p_key::uuid;
+    elsif p_table = 'ddz_players' then
+      perform _ddz_leave(split_part(p_key, ':', 1)::uuid, split_part(p_key, ':', 2)::uuid); n := 1;
+    elsif p_table = 'ddz_messages' then delete from ddz_messages where id = p_key::bigint;
+    elsif p_table = 'hub_bans' then delete from hub_bans where id = p_key::bigint;
+    elsif p_table = 'hub_allowed_users' then
+      if exists (select 1 from hub_admins where user_id = p_key::uuid) then return jsonb_build_object('error', '不能撤销管理员的授权'); end if;
+      delete from hub_allowed_users where user_id = p_key::uuid;
     else
       return jsonb_build_object('error', '没有这个表');
     end if;
@@ -1296,25 +1355,25 @@ begin
 end $$;
 
 -- 发/扣欢乐豆；p_user 为空表示所有玩家
-create or replace function public.admin_add_beans(p_user uuid, p_delta int) returns jsonb
+create or replace function public.hub_admin_add_beans(p_user uuid, p_delta int) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare n int;
 begin
-  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  if not _hub_is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
   if p_delta is null or p_delta = 0 then return jsonb_build_object('error', '数量不能是 0'); end if;
   if abs(p_delta) > 100000000 then return jsonb_build_object('error', '数量太大了'); end if;
-  update wallets set beans = greatest(0, beans + p_delta), updated_at = now()
+  update hub_wallets set beans = greatest(0, beans + p_delta), updated_at = now()
   where p_user is null or user_id = p_user;
   get diagnostics n = row_count;
   return jsonb_build_object('ok', true, 'count', n);
 end $$;
 
 -- 管理员 SQL 控制台：以数据库所有者身份执行，SELECT 最多返回 500 行
-create or replace function public.admin_sql(p_sql text) returns jsonb
+create or replace function public.hub_admin_sql(p_sql text) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare q text; res jsonb; n bigint;
 begin
-  if not _is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  if not _hub_is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
   q := regexp_replace(btrim(coalesce(p_sql, '')), ';\s*$', '');
   if q = '' then return jsonb_build_object('error', 'SQL 为空'); end if;
   begin
@@ -1330,13 +1389,733 @@ begin
   end;
 end $$;
 
+-- =====================================================================
+-- ========== 狼人杀（lls_）：暗牌局，游戏结束前不公开任何人的身份 ==========
+-- =====================================================================
+drop table if exists public.lls_messages cascade;
+drop table if exists public.lls_actions cascade;
+drop table if exists public.lls_secret cascade;
+drop table if exists public.lls_roles cascade;
+drop table if exists public.lls_spectators cascade;
+drop table if exists public.lls_players cascade;
+drop table if exists public.lls_rooms cascade;
+
+create table public.lls_rooms (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  host uuid not null,
+  size int not null,                          -- 6 / 9 / 12 人局
+  bean_rate int not null default 100,         -- 每局输赢多少欢乐豆
+  status text not null default 'waiting',     -- waiting / playing / finished
+  phase text,                                 -- night / witch / day / vote / hunter
+  day int not null default 0,
+  phase_ends timestamptz,
+  log jsonb not null default '[]'::jsonb,     -- 公开的事件记录（死讯、投票、开枪）
+  result jsonb,
+  message text,
+  ver int not null default 0,
+  round int not null default 0,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table public.lls_players (
+  room_id uuid not null references public.lls_rooms(id) on delete cascade,
+  user_id uuid not null,
+  seat int not null,
+  name text not null,
+  alive boolean not null default true,
+  joined_at timestamptz not null default now(),
+  primary key (room_id, user_id),
+  unique (room_id, seat)
+);
+create index lls_players_user_idx on public.lls_players(user_id);
+
+create table public.lls_spectators (
+  room_id uuid not null references public.lls_rooms(id) on delete cascade,
+  user_id uuid not null,
+  name text not null,
+  last_seen timestamptz not null default now(),
+  primary key (room_id, user_id)
+);
+
+-- 以下三张表谁都不能直接读，只能通过 lls_get_state 按身份过滤后拿到
+create table public.lls_roles (
+  room_id uuid not null references public.lls_rooms(id) on delete cascade,
+  user_id uuid not null,
+  role text not null,                         -- wolf / villager / seer / witch / hunter / guard
+  primary key (room_id, user_id)
+);
+create table public.lls_secret (
+  room_id uuid primary key references public.lls_rooms(id) on delete cascade,
+  data jsonb not null default '{}'::jsonb     -- 解药/毒药、守卫上一晚、今晚刀口、猎人状态等
+);
+create table public.lls_actions (
+  room_id uuid not null references public.lls_rooms(id) on delete cascade,
+  day int not null,
+  phase text not null,
+  user_id uuid not null,
+  kind text not null,
+  target int,
+  result jsonb,
+  at timestamptz not null default now(),
+  primary key (room_id, day, phase, user_id)
+);
+
+create table public.lls_messages (
+  id bigserial primary key,
+  room_id uuid not null references public.lls_rooms(id) on delete cascade,
+  user_id uuid not null,
+  name text not null,
+  channel text not null default 'all',        -- all 所有人 / wolf 狼队 / dead 死者和观战
+  day int not null default 0,
+  text text not null,
+  created_at timestamptz not null default now()
+);
+create index lls_messages_room_idx on public.lls_messages(room_id, id);
+
+alter table public.lls_rooms enable row level security;
+alter table public.lls_players enable row level security;
+alter table public.lls_spectators enable row level security;
+alter table public.lls_roles enable row level security;
+alter table public.lls_secret enable row level security;
+alter table public.lls_actions enable row level security;
+alter table public.lls_messages enable row level security;
+revoke all on public.lls_rooms, public.lls_players, public.lls_spectators, public.lls_roles,
+  public.lls_secret, public.lls_actions, public.lls_messages from anon, authenticated;
+grant select on public.lls_rooms, public.lls_players, public.lls_spectators, public.lls_messages to anon, authenticated;
+
+-- 谁能看到哪个频道的聊天
+create or replace function public._lls_can_read(p_room uuid, p_channel text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select case
+    when p_channel = 'all' then true
+    when (select status from lls_rooms where id = p_room) = 'finished' then true
+    when p_channel = 'wolf' then exists (select 1 from lls_roles where room_id = p_room and user_id = auth.uid() and role = 'wolf')
+    when p_channel = 'dead' then not exists (select 1 from lls_players where room_id = p_room and user_id = auth.uid() and alive)
+    else false end
+$$;
+
+create policy lls_rooms_read on public.lls_rooms for select using (public._hub_allowed());
+create policy lls_players_read on public.lls_players for select using (public._hub_allowed());
+create policy lls_spectators_read on public.lls_spectators for select using (public._hub_allowed());
+create policy lls_messages_read on public.lls_messages for select
+  using (public._hub_allowed() and public._lls_can_read(room_id, channel));
+
+do $$ begin
+  if not exists (select 1 from pg_publication_tables
+                 where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'lls_rooms') then
+    alter publication supabase_realtime add table public.lls_rooms;
+  end if;
+  if not exists (select 1 from pg_publication_tables
+                 where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'lls_messages') then
+    alter publication supabase_realtime add table public.lls_messages;
+  end if;
+end $$;
+
+-- ---------- 小工具 ----------
+create or replace function public._lls_touch(p_room uuid) returns void
+language sql security definer set search_path = public as $$
+  update lls_rooms set ver = ver + 1, updated_at = now() where id = p_room
+$$;
+
+-- 各人数局的身份配置
+create or replace function public._lls_preset(p_size int) returns text[]
+language sql immutable as $$
+  select case p_size
+    when 6 then array['wolf','wolf','villager','villager','seer','witch']
+    when 9 then array['wolf','wolf','wolf','villager','villager','villager','seer','witch','hunter']
+    when 12 then array['wolf','wolf','wolf','wolf','villager','villager','villager','villager','seer','witch','hunter','guard']
+  end
+$$;
+
+create or replace function public._lls_role(p_room uuid, p_user uuid) returns text
+language sql stable security definer set search_path = public as $$
+  select role from lls_roles where room_id = p_room and user_id = p_user
+$$;
+
+create or replace function public._lls_seat_user(p_room uuid, p_seat int) returns uuid
+language sql stable security definer set search_path = public as $$
+  select user_id from lls_players where room_id = p_room and seat = p_seat
+$$;
+
+-- 某身份的存活玩家（同身份可能多个，取座位号最小的）
+create or replace function public._lls_alive_role(p_room uuid, p_role text) returns uuid
+language sql stable security definer set search_path = public as $$
+  select p.user_id from lls_players p join lls_roles r using (room_id, user_id)
+  where p.room_id = p_room and r.role = p_role and p.alive order by p.seat limit 1
+$$;
+
+create or replace function public._lls_log(p_room uuid, p_entry jsonb) returns void
+language sql security definer set search_path = public as $$
+  update lls_rooms set log = log || jsonb_build_array(p_entry || jsonb_build_object('at', now())) where id = p_room
+$$;
+
+create or replace function public._lls_set_phase(p_room uuid, p_phase text, p_secs int) returns void
+language sql security definer set search_path = public as $$
+  update lls_rooms set phase = p_phase, phase_ends = now() + make_interval(secs => p_secs),
+    ver = ver + 1, updated_at = now() where id = p_room
+$$;
+
+-- 进入第 N 夜
+create or replace function public._lls_night(p_room uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  update lls_rooms set day = day + 1 where id = p_room;
+  update lls_secret set data = data - 'kill' - 'guard' - 'saved' - 'poisoned' where room_id = p_room;
+  perform _lls_set_phase(p_room, 'night', 40);
+end $$;
+
+create or replace function public._lls_day(p_room uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare n int;
+begin
+  select count(*) into n from lls_players where room_id = p_room and alive;
+  perform _lls_set_phase(p_room, 'day', least(180, 60 + n * 12));
+end $$;
+
+-- 判断胜负（屠边）：狼全死 → 好人赢；村民全死或神职全死 → 狼人赢
+create or replace function public._lls_winner(p_room uuid) returns text
+language sql stable security definer set search_path = public as $$
+  with a as (
+    select r.role from lls_players p join lls_roles r using (room_id, user_id) where p.room_id = p_room and p.alive
+  )
+  select case
+    when not exists (select 1 from a where role = 'wolf') then 'good'
+    when not exists (select 1 from a where role = 'villager') then 'wolf'
+    when not exists (select 1 from a where role in ('seer', 'witch', 'hunter', 'guard')) then 'wolf'
+  end
+$$;
+
+create or replace function public._lls_finish(p_room uuid, p_winner text) returns void
+language plpgsql security definer set search_path = public as $$
+declare r lls_rooms; pl record; win boolean; d int; roles jsonb := '{}'; deltas jsonb := '{}'; nb int;
+begin
+  select * into r from lls_rooms where id = p_room for update;
+  for pl in select p.user_id, p.seat, x.role from lls_players p join lls_roles x using (room_id, user_id)
+            where p.room_id = p_room order by p.seat loop
+    win := (pl.role = 'wolf') = (p_winner = 'wolf');
+    perform _hub_wallet(pl.user_id);
+    select beans into nb from hub_wallets where user_id = pl.user_id for update;
+    d := case when win then r.bean_rate else -least(r.bean_rate, coalesce(nb, 0)) end;
+    update hub_wallets set beans = beans + d, updated_at = now() where user_id = pl.user_id;
+    roles := roles || jsonb_build_object(pl.seat::text, pl.role);
+    deltas := deltas || jsonb_build_object(pl.seat::text, d);
+  end loop;
+  update lls_rooms set status = 'finished', phase = null, phase_ends = null,
+    result = jsonb_build_object('winner', p_winner, 'roles', roles, 'beans', deltas, 'bean_rate', r.bean_rate),
+    ver = ver + 1, updated_at = now() where id = p_room;
+end $$;
+
+-- 有人死了之后：判胜负；没分出胜负就进入下一阶段
+create or replace function public._lls_after_deaths(p_room uuid, p_next text) returns void
+language plpgsql security definer set search_path = public as $$
+declare w text := _lls_winner(p_room);
+begin
+  if w is not null then perform _lls_finish(p_room, w); return; end if;
+  if p_next = 'day' then perform _lls_day(p_room); else perform _lls_night(p_room); end if;
+end $$;
+
+-- 猎人死了（不是被毒死）可以开枪
+create or replace function public._lls_hunter_or(p_room uuid, p_dead int[], p_poisoned int, p_next text) returns void
+language plpgsql security definer set search_path = public as $$
+declare hs int;
+begin
+  select p.seat into hs from lls_players p join lls_roles r using (room_id, user_id)
+  where p.room_id = p_room and r.role = 'hunter' and p.seat = any (coalesce(p_dead, '{}'))
+    and p.seat is distinct from p_poisoned limit 1;
+  if hs is not null and _lls_winner(p_room) is null then
+    update lls_secret set data = data || jsonb_build_object('hunter', hs, 'hunter_next', p_next) where room_id = p_room;
+    perform _lls_set_phase(p_room, 'hunter', 20);
+  else
+    perform _lls_after_deaths(p_room, p_next);
+  end if;
+end $$;
+
+-- 天亮：结算刀口、守卫、解药、毒药
+create or replace function public._lls_dawn(p_room uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare s jsonb; r lls_rooms; dead int[] := '{}'; k int; g int; pz int; saved boolean;
+begin
+  select * into r from lls_rooms where id = p_room;
+  select data into s from lls_secret where room_id = p_room;
+  k := (s->>'kill')::int; g := (s->>'guard')::int; pz := (s->>'poisoned')::int; saved := coalesce((s->>'saved')::boolean, false);
+  -- 刀口：被守或被救就活；同守同救照样死
+  if k is not null and ((saved and g is not distinct from k) or (not saved and g is distinct from k)) then
+    dead := dead || k;
+  end if;
+  if pz is not null and not (pz = any (dead)) then dead := dead || pz; end if;
+  update lls_players set alive = false where room_id = p_room and seat = any (dead);
+  update lls_secret set data = data || jsonb_build_object('guard_last', g) where room_id = p_room;
+  perform _lls_log(p_room, jsonb_build_object('kind', 'night', 'day', r.day,
+    'dead', (select coalesce(jsonb_agg(x order by x), '[]'::jsonb) from unnest(dead) x)));
+  perform _lls_hunter_or(p_room, dead, pz, 'day');
+end $$;
+
+-- 狼人今晚的刀口：票数最多的；平票取最后一个改票的
+create or replace function public._lls_wolf_target(p_room uuid, p_day int) returns int
+language sql stable security definer set search_path = public as $$
+  select target from (
+    select target, count(*) c, max(at) last from lls_actions
+    where room_id = p_room and day = p_day and phase = 'night' and kind = 'kill' and target is not null
+    group by target) t
+  order by c desc, last desc limit 1
+$$;
+
+-- 推进到下一阶段（时间到了，或白天大家都操作完了）
+create or replace function public._lls_next(p_room uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare r lls_rooms; s jsonb; a record; votes jsonb := '{}'; top int; topc int; second int; ex int; hs int;
+begin
+  select * into r from lls_rooms where id = p_room for update;
+  if r.status <> 'playing' then return; end if;
+  select data into s from lls_secret where room_id = p_room;
+
+  if r.phase = 'night' then
+    select target into a from lls_actions
+      where room_id = p_room and day = r.day and phase = 'night' and kind = 'guard' limit 1;
+    update lls_secret set data = data || jsonb_build_object('kill', _lls_wolf_target(p_room, r.day), 'guard', a.target)
+      where room_id = p_room;
+    -- 女巫阶段固定有，哪怕女巫死了或者药用完了（不然别人能从时间猜出来）
+    perform _lls_set_phase(p_room, 'witch', 20);
+
+  elsif r.phase = 'witch' then
+    select kind, target into a from lls_actions
+      where room_id = p_room and day = r.day and phase = 'witch' limit 1;
+    if a.kind = 'save' then
+      update lls_secret set data = data || '{"saved": true, "antidote": false}'::jsonb where room_id = p_room;
+    elsif a.kind = 'poison' then
+      update lls_secret set data = data || jsonb_build_object('poisoned', a.target, 'poison', false) where room_id = p_room;
+    end if;
+    perform _lls_dawn(p_room);
+
+  elsif r.phase = 'day' then
+    perform _lls_set_phase(p_room, 'vote', 30);
+
+  elsif r.phase = 'vote' then
+    for a in select p.seat, x.target from lls_actions x join lls_players p on p.room_id = x.room_id and p.user_id = x.user_id
+             where x.room_id = p_room and x.day = r.day and x.phase = 'vote' and x.kind = 'vote' loop
+      votes := votes || jsonb_build_object(a.seat::text, a.target);
+    end loop;
+    select target, count(*) into top, topc from lls_actions
+      where room_id = p_room and day = r.day and phase = 'vote' and kind = 'vote' and target is not null
+      group by target order by count(*) desc limit 1;
+    select count(*) into second from (
+      select target from lls_actions where room_id = p_room and day = r.day and phase = 'vote' and kind = 'vote' and target is not null
+      group by target having count(*) = topc) t;
+    ex := case when top is not null and second = 1 then top end;   -- 平票没人出局
+    if ex is not null then update lls_players set alive = false where room_id = p_room and seat = ex; end if;
+    perform _lls_log(p_room, jsonb_build_object('kind', 'vote', 'day', r.day, 'votes', votes, 'out', ex));
+    perform _lls_hunter_or(p_room, case when ex is null then '{}'::int[] else array[ex] end, null, 'night');
+
+  elsif r.phase = 'hunter' then
+    hs := (s->>'hunter')::int;
+    select target into a from lls_actions
+      where room_id = p_room and day = r.day and phase = 'hunter' and kind = 'shoot' limit 1;
+    if a.target is not null then
+      update lls_players set alive = false where room_id = p_room and seat = a.target;
+    end if;
+    perform _lls_log(p_room, jsonb_build_object('kind', 'shot', 'day', r.day, 'seat', hs, 'target', a.target));
+    update lls_secret set data = data - 'hunter' where room_id = p_room;
+    perform _lls_after_deaths(p_room, coalesce(s->>'hunter_next', 'day'));
+  end if;
+end $$;
+
+-- 时间到了就推进（任何在房间里的人都可以调用）
+create or replace function public.lls_tick(p_room uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := _hub_uid();
+begin
+  if exists (select 1 from lls_rooms where id = p_room and status = 'playing' and phase_ends <= now()) then
+    perform _lls_next(p_room);
+  end if;
+end $$;
+
+-- 白天：活人都点了「发言完毕」就提前进入投票；投票：活人都投了就提前结算
+create or replace function public._lls_maybe_early(p_room uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare r lls_rooms; need int; got int; kinds text[];
+begin
+  select * into r from lls_rooms where id = p_room;
+  if r.phase not in ('day', 'vote', 'hunter') then return; end if;
+  if r.phase = 'hunter' then
+    if exists (select 1 from lls_actions where room_id = p_room and day = r.day and phase = 'hunter') then perform _lls_next(p_room); end if;
+    return;
+  end if;
+  kinds := case r.phase when 'day' then array['ready'] else array['vote', 'abstain'] end;
+  select count(*) into need from lls_players where room_id = p_room and alive;
+  select count(*) into got from lls_actions x join lls_players p on p.room_id = x.room_id and p.user_id = x.user_id
+    where x.room_id = p_room and x.day = r.day and x.phase = r.phase and x.kind = any (kinds) and p.alive;
+  if got >= need then perform _lls_next(p_room); end if;
+end $$;
+
+-- ---------- 大厅 / 房间 ----------
+-- 是否还在一局进行中的狼人杀里（10 分钟没人动的对局算作已放弃，不再挡着）
+create or replace function public._lls_busy(p_user uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from lls_players p join lls_rooms r on r.id = p.room_id
+                 where p.user_id = p_user and r.status = 'playing' and r.updated_at > now() - interval '10 minutes')
+$$;
+
+create or replace function public._lls_leave_all(p_user uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare x record;
+begin
+  -- 只离开还没开始、已经结束、或者 10 分钟没人动的房间；正常进行中的对局不能走
+  for x in select p.room_id, r.host, r.status from lls_players p join lls_rooms r on r.id = p.room_id
+           where p.user_id = p_user and (r.status <> 'playing' or r.updated_at < now() - interval '10 minutes') loop
+    delete from lls_players where room_id = x.room_id and user_id = p_user;
+    if not exists (select 1 from lls_players where room_id = x.room_id) then
+      delete from lls_rooms where id = x.room_id;
+    else
+      if x.host = p_user then
+        update lls_rooms set host = (select user_id from lls_players where room_id = x.room_id order by seat limit 1)
+          where id = x.room_id;
+      end if;
+      perform _lls_touch(x.room_id);
+    end if;
+  end loop;
+  delete from lls_spectators where user_id = p_user;
+end $$;
+
+create or replace function public.lls_create_room(p_name text, p_room_name text, p_size int) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := _hub_uid(); rid uuid; nm text := _hub_name_for(uid, p_name); lk hub_config;
+begin
+  select * into lk from hub_config where id = 1;
+  if lk.rooms_locked and not _hub_is_admin() then
+    raise exception '%', coalesce(nullif(btrim(coalesce(lk.rooms_lock_msg, '')), ''), '管理员暂时关闭了创建房间');
+  end if;
+  if p_size not in (6, 9, 12) then raise exception '只支持 6、9、12 人局'; end if;
+  if _lls_busy(uid) then raise exception '你还有一局狼人杀没打完'; end if;
+  if coalesce((select beans from hub_wallets where user_id = uid), 10000) < 100 then
+    raise exception '欢乐豆不够，至少需要 100 豆';
+  end if;
+  perform _lls_leave_all(uid);
+  perform _ddz_leave_all(uid);
+  perform _hub_wallet(uid, nm);
+  delete from lls_rooms where updated_at < now() - interval '6 hours';
+  insert into lls_rooms(name, host, size)
+  values (coalesce(nullif(left(btrim(coalesce(p_room_name, '')), 20), ''), nm || '的狼人杀'), uid, p_size)
+  returning id into rid;
+  insert into lls_players(room_id, user_id, seat, name) values (rid, uid, 0, nm);
+  insert into lls_secret(room_id) values (rid);
+  return rid;
+end $$;
+
+create or replace function public.lls_join_room(p_room uuid, p_name text) returns void
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := _hub_uid(); r lls_rooms; n int; s int;
+begin
+  if exists (select 1 from lls_players where room_id = p_room and user_id = uid) then return; end if;
+  select * into r from lls_rooms where id = p_room;
+  if not found then raise exception '房间不存在'; end if;
+  if coalesce((select beans from hub_wallets where user_id = uid), 10000) < r.bean_rate then
+    raise exception '欢乐豆不够，这个房间至少需要 % 豆', r.bean_rate;
+  end if;
+  if _lls_busy(uid) then raise exception '你还有一局狼人杀没打完'; end if;
+  perform _lls_leave_all(uid);
+  perform _ddz_leave_all(uid);
+  select * into r from lls_rooms where id = p_room for update;
+  if not found then raise exception '房间不存在'; end if;
+  if r.status = 'playing' then raise exception '游戏进行中，无法加入'; end if;
+  select count(*) into n from lls_players where room_id = p_room;
+  if n >= r.size then raise exception '房间已满'; end if;
+  select min(g) into s from generate_series(0, r.size - 1) g where g not in (select seat from lls_players where room_id = p_room);
+  insert into lls_players(room_id, user_id, seat, name) values (p_room, uid, s, _hub_name_for(uid, p_name));
+  perform _hub_wallet(uid, _hub_clean_name(p_name));
+  perform _lls_touch(p_room);
+end $$;
+
+create or replace function public.lls_leave_room(p_room uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := _hub_uid();
+begin
+  if exists (select 1 from lls_rooms where id = p_room and status = 'playing' and updated_at > now() - interval '10 minutes')
+     and exists (select 1 from lls_players where room_id = p_room and user_id = uid) then
+    raise exception '对局中不能离开';
+  end if;
+  delete from lls_spectators where room_id = p_room and user_id = uid;
+  perform _lls_leave_all(uid);
+end $$;
+
+create or replace function public.lls_kick(p_room uuid, p_user uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare r lls_rooms;
+begin
+  select * into r from lls_rooms where id = p_room for update;
+  if not found then raise exception '房间不存在'; end if;
+  if r.host <> _hub_uid() then raise exception '只有房主可以移出玩家'; end if;
+  if r.status = 'playing' then raise exception '对局中不能移出玩家'; end if;
+  delete from lls_players where room_id = p_room and user_id = p_user and user_id <> r.host;
+  perform _lls_touch(p_room);
+end $$;
+
+create or replace function public.lls_set_options(p_room uuid, p_size int, p_rate int) returns void
+language plpgsql security definer set search_path = public as $$
+declare r lls_rooms; n int;
+begin
+  select * into r from lls_rooms where id = p_room for update;
+  if not found then raise exception '房间不存在'; end if;
+  if r.host <> _hub_uid() then raise exception '只有房主可以设置'; end if;
+  if r.status = 'playing' then raise exception '对局进行中，不能修改'; end if;
+  if p_size is not null then
+    if p_size not in (6, 9, 12) then raise exception '只支持 6、9、12 人局'; end if;
+    select count(*) into n from lls_players where room_id = p_room;
+    if n > p_size then raise exception '房间里已经有 % 人，不能改成 % 人局', n, p_size; end if;
+    update lls_rooms set size = p_size where id = p_room;
+  end if;
+  if p_rate is not null then
+    if p_rate < 1 or p_rate > 10000 then raise exception '每局欢乐豆需要在 1 到 10000 之间'; end if;
+    update lls_rooms set bean_rate = p_rate where id = p_room;
+  end if;
+  perform _lls_touch(p_room);
+end $$;
+
+create or replace function public.lls_start_game(p_room uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare r lls_rooms; n int; poor text; roles text[];
+begin
+  select * into r from lls_rooms where id = p_room for update;
+  if not found then raise exception '房间不存在'; end if;
+  if r.host <> _hub_uid() then raise exception '只有房主可以开始'; end if;
+  if r.status = 'playing' then raise exception '游戏已经开始'; end if;
+  select count(*) into n from lls_players where room_id = p_room;
+  if n <> r.size then raise exception '需要正好 % 名玩家才能开始（现在 % 人）', r.size, n; end if;
+  select string_agg(p.name, '、') into poor from lls_players p left join hub_wallets w using (user_id)
+    where p.room_id = p_room and coalesce(w.beans, 0) < r.bean_rate;
+  if poor is not null then raise exception '欢乐豆不够这局的赌注（% 豆）：%', r.bean_rate, poor; end if;
+  -- 座位重新排成 0..n-1，然后随机发身份
+  with o as (select user_id, (row_number() over (order by seat) - 1)::int as s from lls_players where room_id = p_room)
+  update lls_players p set seat = o.s + 1000 from o where p.room_id = p_room and p.user_id = o.user_id;
+  update lls_players set seat = seat - 1000, alive = true where room_id = p_room;
+  delete from lls_roles where room_id = p_room;
+  delete from lls_actions where room_id = p_room;
+  delete from lls_messages where room_id = p_room;
+  roles := _lls_preset(r.size);
+  insert into lls_roles(room_id, user_id, role)
+  select p_room, p.user_id, roles[k.i]
+  from (select user_id, row_number() over (order by random()) i from lls_players where room_id = p_room) p
+  join (select generate_series(1, r.size) i) k on k.i = p.i;
+  insert into lls_secret(room_id, data) values (p_room, '{"antidote": true, "poison": true}')
+    on conflict (room_id) do update set data = '{"antidote": true, "poison": true}';
+  update lls_rooms set status = 'playing', day = 0, log = '[]', result = null, message = null, round = round + 1
+    where id = p_room;
+  perform _lls_night(p_room);
+end $$;
+
+-- ---------- 操作：夜里行动、白天发言完毕、投票、开枪 ----------
+create or replace function public.lls_act(p_room uuid, p_kind text, p_target int default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := _hub_uid(); r lls_rooms; me lls_players; role text; s jsonb; tgt lls_players; res jsonb; k int;
+begin
+  select * into r from lls_rooms where id = p_room for update;
+  if not found or r.status <> 'playing' then raise exception '现在不能操作'; end if;
+  if r.phase_ends <= now() then perform _lls_next(p_room); raise exception '这个阶段已经结束了'; end if;
+  select * into me from lls_players where room_id = p_room and user_id = uid;
+  if not found then raise exception '你不在这局里'; end if;
+  role := _lls_role(p_room, uid);
+  select data into s from lls_secret where room_id = p_room;
+  if p_target is not null then
+    select * into tgt from lls_players where room_id = p_room and seat = p_target;
+    if not found then raise exception '没有这个座位'; end if;
+  end if;
+
+  if r.phase = 'hunter' then
+    if me.seat is distinct from (s->>'hunter')::int then raise exception '现在是猎人开枪时间'; end if;
+    if p_kind not in ('shoot', 'skip') then raise exception '操作不对'; end if;
+    if p_kind = 'shoot' and (p_target is null or not tgt.alive or p_target = me.seat) then raise exception '只能带走一名活着的其他玩家'; end if;
+  else
+    if not me.alive then raise exception '你已经出局了'; end if;
+    if r.phase = 'night' then
+      if p_kind = 'kill' and role = 'wolf' then
+        if p_target is null or not tgt.alive then raise exception '只能刀活着的玩家'; end if;
+      elsif p_kind = 'check' and role = 'seer' then
+        if p_target is null or not tgt.alive or p_target = me.seat then raise exception '只能查验活着的其他玩家'; end if;
+        if exists (select 1 from lls_actions where room_id = p_room and day = r.day and phase = 'night' and user_id = uid) then
+          raise exception '今晚已经验过了';
+        end if;
+        res := jsonb_build_object('seat', p_target, 'wolf', _lls_role(p_room, tgt.user_id) = 'wolf');
+      elsif p_kind = 'guard' and role = 'guard' then
+        if p_target is null or not tgt.alive then raise exception '只能守活着的玩家'; end if;
+        if p_target = (s->>'guard_last')::int then raise exception '不能连续两晚守同一个人'; end if;
+      else
+        raise exception '你今晚没有这个操作';
+      end if;
+    elsif r.phase = 'witch' then
+      if role <> 'witch' then raise exception '现在是女巫的时间'; end if;
+      if exists (select 1 from lls_actions where room_id = p_room and day = r.day and phase = 'witch' and user_id = uid) then
+        raise exception '今晚已经用过了';
+      end if;
+      k := (s->>'kill')::int;
+      if p_kind = 'save' then
+        if not coalesce((s->>'antidote')::boolean, false) then raise exception '解药已经用掉了'; end if;
+        if k is null then raise exception '今晚没有人被刀'; end if;
+        if k = me.seat then raise exception '女巫不能自救'; end if;
+        p_target := k;
+      elsif p_kind = 'poison' then
+        if not coalesce((s->>'poison')::boolean, false) then raise exception '毒药已经用掉了'; end if;
+        if p_target is null or not tgt.alive or p_target = me.seat then raise exception '只能毒活着的其他玩家'; end if;
+      elsif p_kind <> 'skip' then
+        raise exception '操作不对';
+      end if;
+    elsif r.phase = 'day' then
+      if p_kind <> 'ready' then raise exception '白天先发言，时间到了或者大家都点「发言完毕」再投票'; end if;
+    elsif r.phase = 'vote' then
+      if p_kind = 'vote' then
+        if p_target is null or not tgt.alive then raise exception '只能投活着的玩家'; end if;
+      elsif p_kind = 'abstain' then
+        p_target := null;
+      else
+        raise exception '操作不对';
+      end if;
+    end if;
+  end if;
+
+  insert into lls_actions(room_id, day, phase, user_id, kind, target, result)
+  values (p_room, r.day, r.phase, uid, p_kind, p_target, res)
+  on conflict (room_id, day, phase, user_id) do update set kind = excluded.kind, target = excluded.target,
+    result = excluded.result, at = now();
+  perform _lls_touch(p_room);
+  perform _lls_maybe_early(p_room);
+  return coalesce(res, '{}'::jsonb);
+end $$;
+
+-- ---------- 聊天 ----------
+create or replace function public.lls_send_message(p_room uuid, p_text text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := _hub_uid(); r lls_rooms; me lls_players; t text := btrim(coalesce(p_text, '')); ch text; nm text; m lls_messages;
+begin
+  if t = '' then raise exception '说点什么吧'; end if;
+  if char_length(t) > 100 then raise exception '一条消息最多 100 个字'; end if;
+  select * into r from lls_rooms where id = p_room;
+  if not found then raise exception '房间不存在'; end if;
+  select * into me from lls_players where room_id = p_room and user_id = uid;
+  if found then nm := me.name;
+  else
+    select name into nm from lls_spectators where room_id = p_room and user_id = uid;
+    if nm is null then raise exception '你不在这个房间'; end if;
+  end if;
+  if r.status <> 'playing' then ch := 'all';
+  elsif me.user_id is null or not me.alive then ch := 'dead';
+  elsif r.phase in ('night', 'witch') then
+    if _lls_role(p_room, uid) = 'wolf' then ch := 'wolf'; else raise exception '天黑请闭眼，夜里不能说话'; end if;
+  else ch := 'all';
+  end if;
+  if not _hub_is_admin() and (select count(*) from lls_messages where user_id = uid and created_at > now() - interval '10 seconds') >= 5 then
+    raise exception '发太快了，歇一会儿';
+  end if;
+  insert into lls_messages(room_id, user_id, name, channel, day, text) values (p_room, uid, nm, ch, r.day, t) returning * into m;
+  delete from lls_messages where room_id = p_room and id < (select id from lls_messages where room_id = p_room order by id desc offset 300 limit 1);
+  return to_jsonb(m);
+end $$;
+
+-- ---------- 观战 ----------
+create or replace function public.lls_spectate(p_room uuid, p_name text) returns text
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := _hub_uid();
+begin
+  if not exists (select 1 from lls_rooms where id = p_room) then raise exception '房间不存在'; end if;
+  if exists (select 1 from lls_players where room_id = p_room and user_id = uid) then return 'player'; end if;
+  delete from lls_spectators where user_id = uid and room_id <> p_room;
+  delete from lls_spectators where last_seen < now() - interval '10 minutes';
+  insert into lls_spectators(room_id, user_id, name) values (p_room, uid, _hub_name_for(uid, p_name))
+    on conflict (room_id, user_id) do update set name = excluded.name, last_seen = now();
+  return 'watch';
+end $$;
+
+-- ---------- 状态：按身份过滤 ----------
+create or replace function public.lls_get_state(p_room uuid) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare uid uuid := _hub_uid(); r lls_rooms; me lls_players; role text; s jsonb; see_all boolean; mine jsonb; extra jsonb := '{}';
+begin
+  select * into r from lls_rooms where id = p_room;
+  if not found then return null; end if;
+  select * into me from lls_players where room_id = p_room and user_id = uid;
+  role := case when me.user_id is not null then _lls_role(p_room, uid) end;
+  select data into s from lls_secret where room_id = p_room;
+  -- 管理员观战（不在这局里）能看所有身份；结束后所有人都能看
+  see_all := r.status = 'finished' or (me.user_id is null and _hub_is_admin());
+  select to_jsonb(x) - 'room_id' - 'user_id' - 'at' into mine from lls_actions x
+    where x.room_id = p_room and x.day = r.day and x.phase = r.phase and x.user_id = uid;
+
+  if r.status = 'playing' and role is not null then
+    if role = 'wolf' then
+      extra := extra || jsonb_build_object(
+        'wolves', (select jsonb_agg(p.seat order by p.seat) from lls_players p join lls_roles x using (room_id, user_id)
+                   where p.room_id = p_room and x.role = 'wolf'),
+        'wolf_picks', case when r.phase = 'night' then (
+          select coalesce(jsonb_object_agg(p.seat::text, a.target), '{}'::jsonb) from lls_actions a
+          join lls_players p on p.room_id = a.room_id and p.user_id = a.user_id
+          where a.room_id = p_room and a.day = r.day and a.phase = 'night' and a.kind = 'kill') end);
+    elsif role = 'seer' then
+      extra := extra || jsonb_build_object('checks', (
+        select coalesce(jsonb_agg(a.result || jsonb_build_object('day', a.day) order by a.day), '[]'::jsonb)
+        from lls_actions a where a.room_id = p_room and a.user_id = uid and a.kind = 'check'));
+    elsif role = 'witch' then
+      extra := extra || jsonb_build_object('antidote', coalesce((s->>'antidote')::boolean, false),
+        'poison', coalesce((s->>'poison')::boolean, false),
+        'victim', case when r.phase = 'witch' and coalesce((s->>'antidote')::boolean, false) then (s->>'kill')::int end);
+    elsif role = 'guard' then
+      extra := extra || jsonb_build_object('guard_last', (s->>'guard_last')::int);
+    end if;
+  end if;
+  if r.phase = 'hunter' then extra := extra || jsonb_build_object('hunter', (s->>'hunter')::int); end if;
+
+  return jsonb_build_object(
+    'room', to_jsonb(r),
+    'now', now(),
+    'players', coalesce((select jsonb_agg(jsonb_build_object(
+        'user_id', p.user_id, 'seat', p.seat, 'name', p.name, 'alive', p.alive,
+        'beans', coalesce(w.beans, 10000), 'is_admin', exists (select 1 from hub_admins a where a.user_id = p.user_id),
+        'role', case when see_all or p.user_id = uid
+                       or (role = 'wolf' and r.status = 'playing' and _lls_role(p_room, p.user_id) = 'wolf')
+                     then _lls_role(p_room, p.user_id) end,
+        'acted', case when r.phase in ('day', 'vote') then exists (select 1 from lls_actions a where a.room_id = p_room
+                   and a.day = r.day and a.phase = r.phase and a.user_id = p.user_id) end)
+      order by p.seat) from lls_players p left join hub_wallets w using (user_id) where p.room_id = p_room), '[]'::jsonb),
+    'spectators', coalesce((select jsonb_agg(jsonb_build_object('user_id', x.user_id, 'name', x.name))
+      from lls_spectators x where x.room_id = p_room and x.last_seen > now() - interval '60 seconds'), '[]'::jsonb),
+    'me', case when me.user_id is not null then jsonb_build_object('seat', me.seat, 'alive', me.alive, 'role', role) end,
+    'mine', mine,
+    'info', extra,
+    'see_all', see_all and r.status <> 'finished');
+end $$;
+
+-- ---------- 管理员 ----------
+create or replace function public.lls_admin_room_action(p_room uuid, p_action text, p_user uuid default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  if not _hub_is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  if p_action = 'dissolve' then
+    delete from lls_rooms where id = p_room;
+  elsif p_action = 'reset' then
+    update lls_rooms set status = 'waiting', phase = null, phase_ends = null, day = 0, result = null,
+      message = '管理员重置了这一局', ver = ver + 1, updated_at = now() where id = p_room;
+    update lls_players set alive = true where room_id = p_room;
+    delete from lls_roles where room_id = p_room;
+    delete from lls_actions where room_id = p_room;
+  elsif p_action = 'kick' then
+    delete from lls_players where room_id = p_room and user_id = p_user;
+    perform _lls_touch(p_room);
+  else
+    return jsonb_build_object('error', '未知操作');
+  end if;
+  return jsonb_build_object('ok', true);
+end $$;
+
 -- 前端可调用的函数；内部函数不允许前端直接调用
 grant execute on all functions in schema public to anon, authenticated;
-revoke execute on function public._deal(uuid), public._abort(uuid, text), public._leave(uuid, uuid),
-  public._leave_all(uuid), public._finish(uuid, int), public._touch(uuid),
-  public._hash(text), public.set_access_key(text), public.add_admin(uuid), public._wallet(uuid, text), public._req_ip()
+revoke execute on function public._ddz_deal(uuid), public._ddz_abort(uuid, text), public._ddz_leave(uuid, uuid),
+  public._ddz_leave_all(uuid), public._ddz_finish(uuid, int), public._ddz_touch(uuid),
+  public._hub_hash(text), public.hub_set_access_key(text), public.hub_add_admin(uuid), public._hub_wallet(uuid, text), public._hub_req_ip(),
+  public._lls_touch(uuid), public._lls_log(uuid, jsonb), public._lls_set_phase(uuid, text, int), public._lls_night(uuid),
+  public._lls_day(uuid), public._lls_finish(uuid, text), public._lls_after_deaths(uuid, text),
+  public._lls_hunter_or(uuid, int[], int, text), public._lls_dawn(uuid), public._lls_next(uuid), public._lls_maybe_early(uuid),
+  public._lls_leave_all(uuid), public._lls_role(uuid, uuid), public._lls_seat_user(uuid, int), public._lls_alive_role(uuid, text),
+  public._lls_winner(uuid), public._lls_wolf_target(uuid, int), public._lls_busy(uuid)
   from public, anon, authenticated;
 
 -- 最后设置访问密钥和管理员（换成你自己的）：
--- select public.set_access_key('访问密钥');
--- select public.add_admin('你的 UID');
+-- select public.hub_set_access_key('访问密钥');
+-- select public.hub_add_admin('你的 UID');

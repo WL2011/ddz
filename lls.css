@@ -1,0 +1,283 @@
+/* ==========================================================
+   小游戏大厅首页 + 狼人杀
+   狼人杀有自己的主题：月夜（深靛紫 + 月光金 + 狼血红），
+   夜里是星空，白天是破晓的暖色，和斗地主的两套主题互不影响。
+   ========================================================== */
+
+/* ---------- 大厅首页 ---------- */
+.back-brand { text-decoration: none; color: inherit; border-radius: 10px; padding: 4px 8px 4px 4px; margin-left: -4px; transition: background .15s; }
+.back-brand:hover { background: var(--bg-3); }
+.back-brand svg { color: var(--muted); }
+.lobby-grid.single { grid-template-columns: 1fr; }
+.game-hero { padding-top: 18px; }
+.game-hero .spark { color: var(--accent); }
+#current { display: flex; flex-direction: column; gap: 10px; }
+#current:empty { display: none; }
+
+.game-tiles { display: grid; gap: 16px; }
+.game-tile {
+  position: relative; display: flex; align-items: center; gap: 20px; padding: 22px 24px; border-radius: 20px; overflow: hidden;
+  text-decoration: none; color: var(--text); border: 1px solid var(--border); background: var(--surface); box-shadow: var(--shadow);
+  transition: transform .25s var(--ease), box-shadow .25s;
+}
+.game-tile:hover { transform: translateY(-3px); box-shadow: var(--shadow-lg); }
+.game-tile:hover .tile-go { gap: 9px; }
+.gt-art { position: relative; width: 96px; height: 76px; flex-shrink: 0; display: grid; place-items: center; }
+.gt-art .fan { transform: scale(1.15); }
+.gt-body { flex: 1; min-width: 0; }
+.gt-title { font-size: 26px; font-weight: 500; }
+.gt-desc { font-size: 13px; color: var(--muted); margin-top: 4px; line-height: 1.5; }
+.gt-stat { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 13px; color: var(--text-2); min-height: 18px; }
+.game-tile.lls { color: #EDE7FF; border-color: #2B2350;
+  background: radial-gradient(120% 140% at 100% 0%, #3A2A6B 0%, #1A1533 45%, #0F0C1E 100%); }
+.game-tile.lls .gt-desc, .game-tile.lls .gt-stat { color: #B9B0DA; }
+.game-tile.lls .tile-go { color: #F3DFA2; }
+.game-tile.lls .moon { position: absolute; right: 8px; top: 2px; width: 40px; height: 40px; border-radius: 50%;
+  background: radial-gradient(circle at 40% 35%, #FFF8E1, #F3DFA2 60%, #C9A961); box-shadow: 0 0 24px rgba(243, 223, 162, .6); animation: moonGlow 4s ease-in-out infinite; }
+.game-tile.lls .wolf { position: absolute; left: 10px; bottom: 0; font-size: 46px; filter: drop-shadow(0 4px 8px rgba(0, 0, 0, .5)); }
+.game-tile.lls .gt-art i { position: absolute; width: 3px; height: 3px; border-radius: 50%; background: #fff; animation: twinkle 2.4s ease-in-out infinite; }
+.game-tile.lls .gt-art i:nth-of-type(1) { left: 20px; top: 8px; }
+.game-tile.lls .gt-art i:nth-of-type(2) { left: 50px; top: 22px; animation-delay: .8s; }
+.game-tile.lls .gt-art i:nth-of-type(3) { left: 8px; top: 34px; animation-delay: 1.6s; }
+@keyframes moonGlow { 0%, 100% { box-shadow: 0 0 18px rgba(243, 223, 162, .45); } 50% { box-shadow: 0 0 34px rgba(243, 223, 162, .8); } }
+@keyframes twinkle { 0%, 100% { opacity: .2; transform: scale(.6); } 50% { opacity: 1; transform: scale(1.1); } }
+
+/* ---------- 狼人杀主题变量 ---------- */
+html[data-game="lls"] {
+  --bg: #0E0B1A;
+  --bg-2: #151129;
+  --bg-3: #1E1838;
+  --surface: #171230;
+  --border: #2C2452;
+  --border-2: #3C3270;
+  --text: #EDE9FF;
+  --text-2: #C9C1EC;
+  --muted: #9890BF;
+  --faint: #6A628F;
+  --accent: #E2B857;
+  --accent-2: #F3D58A;
+  --accent-soft: rgba(226, 184, 87, .14);
+  --accent-ink: #F6E2A8;
+  --accent-rgb: 226, 184, 87;
+  --on-accent: #241A04;
+  --wolf: #E5484D;
+  --wolf-soft: rgba(229, 72, 77, .16);
+  --good: #7FB3FF;
+  --avatar-bg: linear-gradient(140deg, #3D3370, #261F4A);
+  background: var(--bg);
+}
+html[data-game="lls"] body { background: var(--bg); }
+
+.lls-page { position: relative; min-height: 100vh; isolation: isolate; }
+.lls-page > *:not(.lls-sky):not(.lchat) { position: relative; z-index: 1; }
+.lls-sky { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; transition: background 1.2s ease; }
+.lls-page.night .lls-sky, .lls-page.over .lls-sky {
+  background: radial-gradient(120% 80% at 80% -10%, #2E2463 0%, #15102C 45%, #0B0816 100%);
+}
+.lls-page.day .lls-sky {
+  background: radial-gradient(120% 90% at 50% 110%, #8A4B3B 0%, #4A2C4D 35%, #1C1636 75%, #120E24 100%);
+}
+.stars, .stars::after {
+  position: absolute; inset: -50%; content: "";
+  background-image:
+    radial-gradient(1.5px 1.5px at 20px 30px, #fff, transparent), radial-gradient(1px 1px at 80px 120px, #fff, transparent),
+    radial-gradient(1.5px 1.5px at 160px 60px, #ddd6ff, transparent), radial-gradient(1px 1px at 220px 180px, #fff, transparent),
+    radial-gradient(1px 1px at 300px 40px, #fff, transparent), radial-gradient(1.5px 1.5px at 340px 220px, #f3dfa2, transparent);
+  background-size: 360px 260px; opacity: .7; animation: starDrift 120s linear infinite;
+}
+.stars::after { inset: 0; background-size: 520px 380px; opacity: .5; animation: twinkle 5s ease-in-out infinite; }
+.lls-page.day .stars { opacity: .15; transition: opacity 1.2s; }
+@keyframes starDrift { to { transform: translate(-180px, -130px); } }
+.lls-moon { position: absolute; right: 8%; top: 70px; width: 120px; height: 120px; filter: drop-shadow(0 0 40px rgba(243, 223, 162, .55)); transition: transform 1.2s var(--ease), opacity 1.2s; animation: floaty 8s ease-in-out infinite; }
+.moon-svg { width: 100%; height: 100%; }
+.lls-page.day .lls-moon { transform: translateY(-260px); opacity: 0; }
+.lls-sun { position: absolute; left: 50%; bottom: -160px; width: 320px; height: 320px; margin-left: -160px; border-radius: 50%; opacity: 0;
+  background: radial-gradient(circle, rgba(255, 196, 120, .55), rgba(255, 150, 90, .15) 45%, transparent 70%); transition: opacity 1.2s, transform 1.2s var(--ease); }
+.lls-page.day .lls-sun { opacity: 1; transform: translateY(-40px); }
+.fog { position: absolute; left: -20%; right: -20%; bottom: -40px; height: 220px; background: radial-gradient(60% 100% at 50% 100%, rgba(120, 100, 200, .18), transparent 70%); animation: fogMove 18s ease-in-out infinite alternate; }
+@keyframes fogMove { from { transform: translateX(-4%); } to { transform: translateX(4%); } }
+
+.lls-nav { background: rgba(14, 11, 26, .55); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border-bottom: 1px solid rgba(255, 255, 255, .06); }
+
+/* ---------- 狼人杀大厅 ---------- */
+.lls-hero { padding: 40px 0 8px; }
+.lls-hero h1 { font-size: clamp(40px, 7vw, 64px); letter-spacing: .08em; color: #F6EEDC;
+  text-shadow: 0 0 30px rgba(243, 223, 162, .35), 0 4px 0 rgba(0, 0, 0, .3); }
+.lls-hero p { color: var(--text-2); max-width: 520px; }
+.lls-tiles { grid-template-columns: repeat(3, 1fr); }
+.lls-tile { flex-direction: column; align-items: flex-start; gap: 12px; background: linear-gradient(160deg, rgba(46, 36, 99, .7), rgba(23, 18, 48, .85)); border-color: var(--border); }
+.lls-tile::before { background: radial-gradient(300px 140px at 100% 0%, rgba(226, 184, 87, .18), transparent 70%); }
+.lls-tile:hover { border-color: rgba(226, 184, 87, .5); }
+.lt-num { font-size: 44px; line-height: 1; color: #F6EEDC; }
+.lt-num small { font-size: 15px; margin-left: 4px; color: var(--muted); }
+.lt-roles { display: flex; flex-wrap: wrap; gap: 6px; }
+.role-chip { display: inline-flex; align-items: center; gap: 3px; height: 24px; padding: 0 9px; border-radius: 99px; font-size: 12px;
+  background: rgba(127, 179, 255, .12); color: #C9DCFF; border: 1px solid rgba(127, 179, 255, .2); }
+.role-chip.wolf { background: var(--wolf-soft); color: #FFB3B6; border-color: rgba(229, 72, 77, .35); }
+.lls-empty .big { font-size: 46px; margin-bottom: 6px; }
+.lls-page .room-card { background: rgba(23, 18, 48, .8); backdrop-filter: blur(6px); }
+.status.live { color: #FFB3B6; }
+
+/* ---------- 等待房间 ---------- */
+.lls-opts { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 16px; border-radius: 18px;
+  background: rgba(23, 18, 48, .7); border: 1px solid var(--border); backdrop-filter: blur(8px); }
+.lls-opts p { margin: 0; text-align: center; }
+.lseats { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 12px; margin: 18px 0; }
+.lseat { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 18px 8px 12px; border-radius: 16px;
+  background: rgba(23, 18, 48, .8); border: 1px solid var(--border); }
+.page.enter .lseat { animation: rise .4s var(--ease) both; }
+.lseat.mine { border-color: rgba(226, 184, 87, .6); box-shadow: 0 0 0 1px rgba(226, 184, 87, .3), 0 0 20px rgba(226, 184, 87, .12); }
+.lseat.empty { border-style: dashed; background: transparent; }
+.ls-no { position: absolute; left: 10px; top: 8px; font-size: 12px; font-weight: 800; color: var(--accent); }
+.ls-name { font-size: 14px; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; align-items: center; gap: 3px; }
+.lseat .crown { position: absolute; right: 10px; top: 8px; color: var(--accent); }
+
+/* ---------- 对局 ---------- */
+.lls-main { max-width: 1080px; margin: 0 auto; padding: 16px 16px 120px; display: grid; grid-template-columns: 1fr 300px; gap: 16px; align-items: start; }
+.lls-main > .phase-bar, .lls-main > .lls-news, .lls-main > .lls-result, .lls-main > .lcards, .lls-main > .lls-action { grid-column: 1; }
+.lls-side { grid-column: 2; grid-row: 1 / span 6; display: flex; flex-direction: column; gap: 12px; position: sticky; top: 76px; }
+
+.phase-bar { position: relative; display: flex; align-items: center; gap: 16px; padding: 14px 18px; border-radius: 18px; overflow: hidden;
+  background: rgba(23, 18, 48, .75); border: 1px solid var(--border); backdrop-filter: blur(8px); }
+.pb-left { display: flex; align-items: center; gap: 12px; flex: 1; }
+.pb-icon { font-size: 34px; filter: drop-shadow(0 0 12px rgba(243, 223, 162, .5)); animation: floaty 4s ease-in-out infinite; }
+.pb-name { font-size: 22px; color: #F6EEDC; }
+.pb-day { font-size: 13px; color: var(--muted); }
+.pb-clock { font-variant-numeric: tabular-nums; font: 800 34px/1 var(--sans); color: #F6EEDC; }
+.pb-clock small { font-size: 13px; font-weight: 600; color: var(--muted); margin-left: 3px; }
+.pb-clock #clock.urgent { color: var(--wolf); animation: pulse 1s infinite; }
+.pb-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(255, 255, 255, .06); }
+.pb-bar i { display: block; height: 100%; width: 100%; background: linear-gradient(90deg, #E2B857, #F3D58A); transition: width .5s linear; }
+.lls-game.day .pb-bar i { background: linear-gradient(90deg, #FF9F6B, #FFD08A); }
+
+.lls-news { padding: 12px 16px; border-radius: 14px; font-size: 15px; font-weight: 600; color: #F6EEDC;
+  background: linear-gradient(90deg, rgba(226, 184, 87, .18), rgba(226, 184, 87, .04)); border: 1px solid rgba(226, 184, 87, .3); }
+.lls-news.fresh { animation: rise .5s var(--ease) both; }
+.vote-detail { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; font-size: 12px; font-weight: 500; color: var(--text-2); }
+
+.lcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 12px; }
+.lcard { position: relative; display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 18px 8px 12px; border-radius: 16px;
+  background: rgba(23, 18, 48, .82); border: 1px solid var(--border); color: var(--text); font-family: var(--sans); cursor: default;
+  transition: transform .2s var(--ease), border-color .2s, box-shadow .2s, filter .6s, opacity .6s; }
+.lcard.pickable { cursor: pointer; }
+.lcard.pickable:hover { transform: translateY(-3px); border-color: rgba(226, 184, 87, .55); }
+.lcard.sel { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent), 0 0 26px rgba(226, 184, 87, .35); transform: translateY(-3px); }
+.lls-game.night .lcard.sel { border-color: var(--wolf); box-shadow: 0 0 0 2px var(--wolf), 0 0 26px rgba(229, 72, 77, .35); }
+.lcard.mine { background: linear-gradient(180deg, rgba(226, 184, 87, .12), rgba(23, 18, 48, .85)); }
+.lcard.dead { filter: grayscale(.9); opacity: .55; }
+.lc-no { position: absolute; left: 10px; top: 8px; font-size: 13px; font-weight: 800; color: var(--accent); }
+.lc-name { font-size: 14px; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lc-role { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: rgba(127, 179, 255, .14); color: #C9DCFF; }
+.lc-role.wolf { background: var(--wolf-soft); color: #FFB3B6; }
+.lc-role.hidden { background: rgba(255, 255, 255, .05); color: var(--faint); }
+.lc-dead { position: absolute; inset: 0; display: grid; place-items: center; font: 900 22px/1 var(--sans); letter-spacing: .3em; color: rgba(229, 72, 77, .8); transform: rotate(-14deg); pointer-events: none; }
+.lc-acted { position: absolute; right: 10px; top: 8px; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; background: rgba(127, 211, 150, .2); color: #9BE3B0; }
+.lc-picks { position: absolute; right: 8px; top: 6px; font-size: 11px; padding: 1px 6px; border-radius: 99px; background: var(--wolf-soft); color: #FFB3B6; }
+.lc-check { position: absolute; left: 50%; top: -9px; transform: translateX(-50%); font-size: 11px; font-weight: 700; padding: 1px 8px; border-radius: 99px; }
+.lc-check.good { background: #2D6A45; color: #CFF5DC; }
+.lc-check.bad { background: #8A2328; color: #FFD6D8; }
+.lc-delta { font-size: 13px; font-weight: 800; }
+.lc-delta.up { color: #9BE3B0; }
+.lc-delta.down { color: #FF9EA1; }
+
+.lls-action { position: sticky; bottom: 12px; z-index: 5; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 14px 16px; border-radius: 18px;
+  background: rgba(16, 12, 34, .9); border: 1px solid rgba(226, 184, 87, .28); box-shadow: 0 10px 40px rgba(0, 0, 0, .45); backdrop-filter: blur(10px); }
+.la-hint { flex: 1; min-width: 200px; font-size: 14px; color: var(--text-2); line-height: 1.5; }
+.la-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.lls-page .btn.danger { background: var(--wolf); color: #fff; border-color: transparent; }
+
+.role-card { display: flex; gap: 12px; padding: 16px; border-radius: 18px; border: 1px solid rgba(127, 179, 255, .3);
+  background: linear-gradient(160deg, rgba(60, 90, 160, .25), rgba(23, 18, 48, .9)); }
+.role-card.wolf { border-color: rgba(229, 72, 77, .45); background: linear-gradient(160deg, rgba(160, 40, 50, .3), rgba(23, 18, 48, .9)); }
+.role-card.watch { border-color: var(--border); background: rgba(23, 18, 48, .8); }
+.rc-icon { font-size: 38px; line-height: 1; }
+.rc-title { font-size: 16px; color: #F6EEDC; }
+.rc-desc { font-size: 13px; color: var(--text-2); margin-top: 4px; line-height: 1.5; }
+.rc-extra { font-size: 13px; color: var(--accent-ink); margin-top: 8px; }
+.lls-log { padding: 14px; border-radius: 18px; background: rgba(23, 18, 48, .8); border: 1px solid var(--border); max-height: 320px; overflow: auto; }
+.ll-title { font-size: 13px; font-weight: 700; color: var(--muted); margin-bottom: 8px; }
+.ll-row { font-size: 13px; padding: 8px 0; border-top: 1px solid rgba(255, 255, 255, .05); color: var(--text-2); }
+.ll-row:first-of-type { border-top: 0; color: var(--text); }
+
+.lls-result { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 22px; border-radius: 20px; text-align: center;
+  border: 1px solid rgba(226, 184, 87, .5); background: radial-gradient(120% 120% at 50% 0%, rgba(226, 184, 87, .25), rgba(23, 18, 48, .9)); }
+.lls-result.fresh { animation: popIn .6s var(--spring) both; }
+.lls-result.wolf { border-color: rgba(229, 72, 77, .55); background: radial-gradient(120% 120% at 50% 0%, rgba(229, 72, 77, .3), rgba(23, 18, 48, .9)); }
+.lr-title { font-size: 30px; color: #F6EEDC; }
+.lr-me { display: flex; align-items: center; gap: 6px; font-size: 16px; font-weight: 600; }
+
+/* ---------- 聊天 ---------- */
+.lchat { position: fixed; right: 16px; bottom: 16px; z-index: 40; display: flex; flex-direction: column-reverse; align-items: flex-end; gap: 10px; }
+.lchat-toggle { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 44px; padding: 0 16px; border-radius: 99px; cursor: pointer;
+  border: 1px solid rgba(226, 184, 87, .4); background: #1E1838; color: #F6EEDC; font: 600 14px var(--sans); box-shadow: 0 8px 26px rgba(0, 0, 0, .45); }
+.lchat-toggle svg { width: 18px; height: 18px; }
+.lchat-toggle .chat-badge { position: absolute; right: -4px; top: -4px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 99px; display: none; place-items: center;
+  font: 700 11px/18px var(--sans); font-style: normal; background: var(--wolf); color: #fff; }
+.lchat-toggle .chat-badge.on { display: grid; }
+.lchat-body { display: none; width: min(360px, calc(100vw - 32px)); height: min(460px, 60vh); flex-direction: column; border-radius: 18px; overflow: hidden;
+  background: rgba(16, 12, 34, .96); border: 1px solid var(--border-2); box-shadow: 0 20px 60px rgba(0, 0, 0, .55); }
+.lchat.open .lchat-body { display: flex; }
+.lchat.opening .lchat-body { animation: popIn .3s var(--spring) both; }
+.lchat-list { flex: 1; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.lchat-empty { text-align: center; margin: auto; }
+.lmsg { max-width: 88%; padding: 8px 11px; border-radius: 12px; background: rgba(255, 255, 255, .05); align-self: flex-start; }
+.lmsg.me { align-self: flex-end; background: rgba(226, 184, 87, .14); }
+.lmsg.ch-wolf { background: var(--wolf-soft); }
+.lmsg.ch-dead { background: rgba(255, 255, 255, .03); border: 1px dashed rgba(255, 255, 255, .12); color: var(--muted); }
+.lm-head { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.lm-head b { color: var(--text-2); }
+.lm-head time { margin-left: auto; font-size: 11px; }
+.lm-text { font-size: 14px; margin-top: 2px; word-break: break-word; }
+.ch-tag { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 99px; }
+.ch-tag.wolf { background: var(--wolf); color: #fff; }
+.ch-tag.dead { background: #3A3460; color: #CFC8F2; }
+.lchat-form { display: flex; gap: 8px; padding: 10px; border-top: 1px solid var(--border); }
+.lchat-form input { flex: 1; min-width: 0; height: 38px; }
+.lchat-form input:disabled { opacity: .55; }
+
+/* ---------- 特效：发身份、天黑天亮 ---------- */
+.lls-fx { position: fixed; inset: 0; z-index: 190; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; }
+.lls-fx.reveal { background: rgba(6, 4, 14, .82); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); cursor: pointer; animation: fxIn 4.2s ease forwards; }
+.rv-card { width: 200px; height: 280px; perspective: 900px; }
+.rv-inner { position: relative; width: 100%; height: 100%; transform-style: preserve-3d; animation: rvFlip .9s var(--ease) .6s both; }
+.rv-back, .rv-front { position: absolute; inset: 0; border-radius: 20px; backface-visibility: hidden; -webkit-backface-visibility: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 18px; text-align: center; }
+.rv-back { font-size: 64px; background: radial-gradient(circle at 50% 30%, #3A2A6B, #15102C); border: 2px solid rgba(226, 184, 87, .5); }
+.rv-front { transform: rotateY(180deg); background: linear-gradient(160deg, #2C3F7A, #15102C); border: 2px solid rgba(127, 179, 255, .6); box-shadow: 0 0 50px rgba(127, 179, 255, .35); }
+.rv-front.wolf { background: linear-gradient(160deg, #7A1F2A, #1A0E1E); border-color: rgba(229, 72, 77, .8); box-shadow: 0 0 60px rgba(229, 72, 77, .5); }
+.rv-icon { font-size: 70px; }
+.rv-name { font-size: 32px; color: #F6EEDC; }
+.rv-desc { font-size: 13px; color: #D9D2F5; line-height: 1.5; }
+.rv-tip { color: var(--muted); font-size: 13px; animation: rise .4s ease 1.4s both; }
+@keyframes rvFlip { from { transform: rotateY(0) scale(.8); } 60% { transform: rotateY(200deg) scale(1.05); } to { transform: rotateY(180deg) scale(1); } }
+.lls-fx.banner { pointer-events: none; animation: fxIn 1.9s ease forwards; }
+.lls-fx.banner.dusk { background: radial-gradient(circle at 50% 50%, rgba(20, 14, 50, .55), rgba(4, 2, 12, .85)); }
+.lls-fx.banner.dawn { background: radial-gradient(circle at 50% 110%, rgba(255, 170, 100, .5), rgba(30, 18, 40, .5) 60%); }
+.lls-fx.banner.vote { background: rgba(10, 6, 24, .55); }
+.lls-fx.banner.end.wolf { background: radial-gradient(circle, rgba(120, 20, 30, .6), rgba(6, 2, 8, .85)); }
+.lls-fx.banner.end.good { background: radial-gradient(circle, rgba(226, 184, 87, .4), rgba(10, 8, 24, .85)); }
+.bn-text { font-size: clamp(40px, 9vw, 84px); letter-spacing: .2em; color: #F6EEDC; text-shadow: 0 0 40px rgba(243, 223, 162, .5);
+  animation: bnIn 1.9s var(--ease) both; }
+@keyframes bnIn { 0% { opacity: 0; transform: scale(1.3); filter: blur(8px); letter-spacing: .6em; } 25% { opacity: 1; transform: scale(1); filter: blur(0); letter-spacing: .2em; } 80% { opacity: 1; } 100% { opacity: 0; transform: scale(.96); } }
+
+/* ---------- 手机 ---------- */
+@media (max-width: 860px) {
+  .lls-main { grid-template-columns: 1fr; padding-bottom: 140px; }
+  .lls-side { grid-column: 1; grid-row: auto; position: static; }
+  .lls-tiles { grid-template-columns: 1fr; }
+  .lcards { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+  .lcard { padding: 16px 6px 10px; }
+  .lcard .avatar.lg { width: 44px; height: 44px; font-size: 18px; }
+  .lls-moon { width: 80px; height: 80px; top: 60px; }
+  .game-tile { flex-direction: column; align-items: flex-start; }
+  .lchat-toggle span { display: none; }
+  .lls-action { bottom: 70px; }
+}
+@media (prefers-reduced-motion: reduce) { .stars, .fog, .lls-moon, .pb-icon { animation: none; } }
+
+/* 夜色主题里有几处青色，在狼人杀里换成月光金 */
+html[data-game="lls"] .room-head h1 { background: linear-gradient(90deg, #F6EEDC, #E2B857); -webkit-background-clip: text; background-clip: text; color: transparent; }
+html[data-game="lls"] .btn.primary:hover:not(:disabled) { box-shadow: 0 0 0 1px rgba(226, 184, 87, .35), 0 6px 22px rgba(226, 184, 87, .3); }
+html[data-game="lls"] .mode-tile:hover { border-color: rgba(226, 184, 87, .5); }
+html[data-game="lls"] .room-nav { background: rgba(14, 11, 26, .7); }
+.lls-game .lls-moon { right: auto; left: 46%; top: 120px; width: 90px; height: 90px; opacity: .35; }
+.lls-game.day .lls-moon { opacity: 0; }

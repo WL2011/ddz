@@ -1,6 +1,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from '../config.js';
 import * as R from './rules.js';
+import * as LLS from './lls.js';
 
 const $app = document.getElementById('app');
 const S = {
@@ -10,7 +11,7 @@ const S = {
   hints: null, hintIdx: 0, channel: null, poll: null, loadSeq: 0, busy: false, lobbyTimer: null,
   lobby: null, filter: 'all', lobbyAnimated: false,
   prevActs: {}, dealRound: null, dealAnim: false, bottomRound: null, resultRound: null,
-  adminTab: 'overview', wallet: null, data: { table: 'wallets', q: '', offset: 0 },
+  adminTab: 'overview', wallet: null, data: { table: 'hub_wallets', q: '', offset: 0 },
   chat: null, bubbles: {}, watching: false, ping: null,
 };
 
@@ -186,7 +187,7 @@ async function changeName() {
   if (S.wallet?.names_locked) { toast('管理员暂时禁止修改名字', true); return; }
   const n = await askName(S.name);
   if (!n) return;
-  try { await rpc('set_name', { p_name: n }); } catch { return; }
+  try { await rpc('hub_set_name', { p_name: n }); } catch { return; }
   toast('名字已修改');
   document.querySelectorAll('.js-myname').forEach((el) => { el.textContent = n; });
   document.querySelectorAll('.js-myinitial').forEach((el) => { el.textContent = n.slice(0, 1); });
@@ -239,6 +240,7 @@ async function main() {
     if (document.hidden) return;
     if (S.view === 'room') loadRoom();
     else if (S.view === 'lobby') loadLobby();
+    else if (S.view === 'hub') loadHubStats();
   });
   window.addEventListener('resize', () => {
     if (S.view === 'room' && S.st && S.st.room.status !== 'waiting') renderHand();
@@ -247,7 +249,9 @@ async function main() {
 }
 
 function cleanup() {
-  if (S.watching && S.roomId) S.sb.rpc('leave_spectate', { p_room: S.roomId });
+  if (S.onCleanup) { const f = S.onCleanup; S.onCleanup = null; f(); }
+  document.documentElement.removeAttribute('data-game');
+  if (S.watching && S.roomId) S.sb.rpc('ddz_leave_spectate', { p_room: S.roomId });
   S.watching = false;
   clearInterval(S.ping);
   S.ping = null;
@@ -262,7 +266,7 @@ let routeSeq = 0;
 // ---------- 全站公告 ----------
 async function loadAnnouncement() {
   if (!S.sb) return;
-  const { data } = await S.sb.rpc('get_announcement');
+  const { data } = await S.sb.rpc('hub_get_announcement');
   const box = document.getElementById('announce');
   if (!box) return;
   const key = data ? String(data.at) : '';
@@ -294,7 +298,7 @@ async function route() {
   const seq = ++routeSeq;
   const h = location.hash;
   if (!S.access) {
-    const { data, error } = await S.sb.rpc('access_status');
+    const { data, error } = await S.sb.rpc('hub_access_status');
     if (seq !== routeSeq) return;
     if (error) {
       fatal('数据库还没有初始化', `${esc(error.message)}<br>请在 Supabase 的 SQL Editor 中运行 setup.sql。`);
@@ -303,7 +307,7 @@ async function route() {
     if (data.ban) { showBanned(data.ban); return; }
     if (!data.allowed) { showGate(); return; }
     S.access = true;
-    const { data: adm } = await S.sb.rpc('am_admin');
+    const { data: adm } = await S.sb.rpc('hub_am_admin');
     S.isAdmin = !!adm;
     if (seq !== routeSeq) return;
   }
@@ -313,11 +317,15 @@ async function route() {
     if (seq !== routeSeq) return;
   }
   if (h.startsWith('#/admin')) { showAdmin(); return; }
-  const m = h.match(/^#\/room\/([0-9a-f-]{36})/i);
-  const w = h.match(/^#\/watch\/([0-9a-f-]{36})/i);
-  if (w) enterRoom(w[1], true);
-  else if (m) enterRoom(m[1]);
-  else showLobby();
+  const id = '([0-9a-f-]{36})';
+  let m;
+  if ((m = h.match(new RegExp('^#/(?:ddz/)?room/' + id, 'i')))) enterRoom(m[1]);
+  else if ((m = h.match(new RegExp('^#/(?:ddz/)?watch/' + id, 'i')))) enterRoom(m[1], true);
+  else if ((m = h.match(new RegExp('^#/lls/room/' + id, 'i')))) LLS.enterRoom(m[1]);
+  else if ((m = h.match(new RegExp('^#/lls/watch/' + id, 'i')))) LLS.enterRoom(m[1], true);
+  else if (h.startsWith('#/lls')) LLS.showLobby();
+  else if (h.startsWith('#/ddz')) showLobby();
+  else showHub();
 }
 
 function showBanned(msg) {
@@ -401,12 +409,12 @@ function showGate() {
   S.view = 'gate';
   S.rendered = 'gate';
   keyPage({
-    title: '斗地主',
+    title: '小游戏',
     subtitle: '这是一个私人牌局，请输入访问密钥',
     placeholder: '访问密钥',
     button: '进入',
     onSubmit: async (k) => {
-      const { data, error } = await S.sb.rpc('verify_access', { p_key: k });
+      const { data, error } = await S.sb.rpc('hub_verify_access', { p_key: k });
       if (error) return error.message;
       if (data?.banned) { setTimeout(() => showBanned(data.msg), 50); return null; }
       if (!data?.ok) return data?.msg || '密钥错误';
@@ -432,15 +440,15 @@ function greet() {
 }
 const fan = (cards) => `<div class="fan">${cards.map((c, i) => cardHtml(c, 'mini', `--i:${i};--n:${cards.length}`)).join('')}</div>`;
 
-function showLobby() {
-  S.view = 'lobby';
+// ---------- 首页：小游戏大厅 ----------
+function showHub() {
+  S.view = 'hub';
   S.roomId = null;
   S.st = null;
-  S.lobbyAnimated = false;
   $app.innerHTML = `
-  <div class="page lobby${enterCls('lobby')}">
+  <div class="page lobby hub${enterCls('hub')}">
     <nav class="nav">
-      <div class="brand"><span class="mark">♠</span><span class="serif">斗地主</span></div>
+      <div class="brand"><span class="mark">✦</span><span class="serif">小游戏</span></div>
       <div class="nav-right">
         ${themeBtn()}
         <span id="adminSlot">${S.isAdmin ? `<a class="btn sm admin-btn" href="#/admin">${ICON.shield}<span>管理员模式</span></a>` : ''}</span>
@@ -452,7 +460,7 @@ function showLobby() {
       <div class="hero-row">
         <section class="hero">
           <h1 class="serif"><span class="spark">✻</span>${greet()}，<span class="js-myname">${esc(S.name)}</span></h1>
-          <p class="muted">创建一个房间，或者加入朋友的牌局。</p>
+          <p class="muted">挑一个游戏，和朋友来一局。两个游戏共用一个欢乐豆钱包。</p>
         </section>
         <section class="wallet" id="wallet">
           <div class="wallet-top">
@@ -467,6 +475,96 @@ function showLobby() {
           </div>
         </section>
       </div>
+      <div id="current"></div>
+      <div class="lobby-grid">
+        <section>
+          <div class="sec-head"><h2 class="serif">游戏</h2></div>
+          <div class="game-tiles">
+            <a class="game-tile ddz" href="#/ddz">
+              <div class="gt-art">${fan([53, 52, 47, 22])}</div>
+              <div class="gt-body">
+                <div class="gt-title serif">斗地主</div>
+                <div class="gt-desc">3 人 1 副牌 / 4-6 人 2 副牌 · 叫分、炸弹、春天，还有 67 和 AK47</div>
+                <div class="gt-stat" id="stat-ddz">&nbsp;</div>
+              </div>
+              <span class="tile-go">进入 ${ICON.arrow}</span>
+            </a>
+            <a class="game-tile lls" href="#/lls">
+              <div class="gt-art"><div class="moon"></div><span class="wolf">🐺</span><i></i><i></i><i></i></div>
+              <div class="gt-body">
+                <div class="gt-title serif">狼人杀</div>
+                <div class="gt-desc">6 / 9 / 12 人局 · 暗牌局，结束前不公开任何身份 · 系统自动当法官</div>
+                <div class="gt-stat" id="stat-lls">&nbsp;</div>
+              </div>
+              <span class="tile-go">进入 ${ICON.arrow}</span>
+            </a>
+          </div>
+        </section>
+        <aside class="rank-sec">
+          <div class="sec-head"><h2 class="serif">欢乐豆排行</h2></div>
+          <div class="rank" id="rank"><div class="rank-row skeleton"></div><div class="rank-row skeleton"></div></div>
+        </aside>
+      </div>
+    </main>
+    <footer class="foot"><button class="uid-chip" id="myUid" title="点击复制">我的 UID：<code>${esc(S.uid)}</code></button></footer>
+  </div>`;
+  document.getElementById('rename').onclick = changeName;
+  document.getElementById('claim').onclick = claimBeans;
+  document.getElementById('myUid').onclick = async () => {
+    try { await navigator.clipboard.writeText(S.uid); toast('UID 已复制'); } catch { prompt('你的 UID：', S.uid); }
+  };
+  refreshAdmin();
+  loadWallet();
+  loadRank();
+  loadHubStats();
+  S.poll = setInterval(loadHubStats, 15000);
+}
+
+async function loadHubStats() {
+  const [d, l, dp, lp] = await Promise.all([
+    S.sb.from('ddz_rooms').select('id,status'),
+    S.sb.from('lls_rooms').select('id,name,status'),
+    S.sb.from('ddz_players').select('room_id').eq('user_id', S.uid),
+    S.sb.from('lls_players').select('room_id').eq('user_id', S.uid),
+  ]);
+  if (S.view !== 'hub') return;
+  const stat = (rows, live) => {
+    if (!rows) return '';
+    const n = rows.length, p = rows.filter((r) => live.includes(r.status)).length;
+    return n ? `<span class="pulse-dot"></span>${n} 个房间${p ? ` · ${p} 局进行中` : ''}` : '还没有房间，去开一局';
+  };
+  const sd = document.getElementById('stat-ddz'), sl = document.getElementById('stat-lls');
+  if (sd) sd.innerHTML = stat(d.data, ['bidding', 'playing']);
+  if (sl) sl.innerHTML = stat(l.data, ['playing']);
+  const cur = document.getElementById('current');
+  if (!cur) return;
+  const banners = [];
+  if (dp.data?.length) banners.push(`<a class="current-banner" href="#/ddz/room/${dp.data[0].room_id}"><span class="pulse-dot"></span><span>你在一个<b>斗地主</b>房间里</span><span class="cb-go">回到房间 ${ICON.arrow}</span></a>`);
+  if (lp.data?.length) banners.push(`<a class="current-banner" href="#/lls/room/${lp.data[0].room_id}"><span class="pulse-dot"></span><span>你在一个<b>狼人杀</b>房间里</span><span class="cb-go">回到房间 ${ICON.arrow}</span></a>`);
+  cur.innerHTML = banners.join('');
+}
+
+function showLobby() {
+  S.view = 'lobby';
+  S.roomId = null;
+  S.st = null;
+  S.lobbyAnimated = false;
+  $app.innerHTML = `
+  <div class="page lobby${enterCls('lobby')}">
+    <nav class="nav">
+      <a class="brand back-brand" href="#/">${ICON.back}<span class="mark">♠</span><span class="serif">斗地主</span></a>
+      <div class="nav-right">
+        ${themeBtn()}
+        <span id="adminSlot">${S.isAdmin ? `<a class="btn sm admin-btn" href="#/admin">${ICON.shield}<span>管理员模式</span></a>` : ''}</span>
+        <span class="bean-chip" id="navBeans">${bean(18)}<b class="js-beans">${fmt(S.wallet?.beans)}</b></span>
+        ${userChip()}
+      </div>
+    </nav>
+    <main class="lobby-main">
+      <section class="hero game-hero">
+        <h1 class="serif"><span class="spark">♠</span>斗地主</h1>
+        <p class="muted">创建一个房间，或者加入朋友的牌局。</p>
+      </section>
       <div id="current"></div>
       <section class="quick">
         <div class="sec-head">
@@ -493,7 +591,7 @@ function showLobby() {
           </button>
         </div>
       </section>
-      <div class="lobby-grid">
+      <div class="lobby-grid single">
       <section class="rooms-sec">
         <div class="sec-head">
           <h2 class="serif">房间</h2>
@@ -506,13 +604,8 @@ function showLobby() {
         </div>
         <div id="rooms" class="rooms">${'<div class="room-card skeleton"></div>'.repeat(3)}</div>
       </section>
-      <aside class="rank-sec">
-        <div class="sec-head"><h2 class="serif">欢乐豆排行</h2></div>
-        <div class="rank" id="rank"><div class="rank-row skeleton"></div><div class="rank-row skeleton"></div></div>
-      </aside>
       </div>
     </main>
-    <footer class="foot"><button class="uid-chip" id="myUid" title="点击复制">我的 UID：<code>${esc(S.uid)}</code></button></footer>
   </div>`;
   document.getElementById('rename').onclick = changeName;
   document.getElementById('reload').onclick = (e) => {
@@ -525,19 +618,14 @@ function showLobby() {
   document.querySelectorAll('.mode-tile').forEach((b) => { b.onclick = () => createRoom(b.dataset.mode, b); });
   const spc = document.getElementById('allowSpecial');
   if (spc) spc.onchange = () => localStorage.setItem('ddz_special', spc.checked ? '1' : '0');
-  document.getElementById('claim').onclick = claimBeans;
-  document.getElementById('myUid').onclick = async () => {
-    try { await navigator.clipboard.writeText(S.uid); toast('UID 已复制'); } catch { prompt('你的 UID：', S.uid); }
-  };
   refreshAdmin().then(loadRoomLock);
   loadWallet();
-  loadRank();
   document.querySelectorAll('#tabs button').forEach((b) => {
     b.onclick = () => { S.filter = b.dataset.f; renderRooms(); };
   });
   S.channel = S.sb
     .channel('lobby')
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'rooms' }, () => {
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'ddz_rooms' }, () => {
       clearTimeout(S.lobbyTimer);
       S.lobbyTimer = setTimeout(loadLobby, 300);
     })
@@ -548,7 +636,7 @@ function showLobby() {
 
 // 管理员是否暂停了创建房间
 async function loadRoomLock() {
-  const { data } = await S.sb.rpc('room_lock');
+  const { data } = await S.sb.rpc('hub_room_lock');
   const sec = document.querySelector('.quick');
   if (!sec || !data) return;
   sec.querySelector('.lock-note')?.remove();
@@ -564,14 +652,14 @@ async function loadRoomLock() {
 }
 
 async function refreshAdmin() {
-  const { data } = await S.sb.rpc('am_admin');
+  const { data } = await S.sb.rpc('hub_am_admin');
   S.isAdmin = !!data;
   const slot = document.getElementById('adminSlot');
   if (slot) slot.innerHTML = S.isAdmin ? `<a class="btn sm admin-btn" href="#/admin">${ICON.shield}<span>管理员模式</span></a>` : '';
 }
 
 async function loadWallet() {
-  const { data, error } = await S.sb.rpc('my_wallet', { p_name: S.name });
+  const { data, error } = await S.sb.rpc('hub_my_wallet', { p_name: S.name });
   if (error && isBanErr(error.message)) { showBanned(error.message); return; }
   if (error || !data) return;
   S.wallet = data;
@@ -596,7 +684,7 @@ async function loadWallet() {
 }
 
 async function loadRank() {
-  const { data, error } = await S.sb.rpc('bean_rank');
+  const { data, error } = await S.sb.rpc('hub_bean_rank');
   const box = document.getElementById('rank');
   if (!box || error) return;
   if (!data.length) { box.innerHTML = '<div class="empty small"><p>还没有人上榜</p></div>'; return; }
@@ -615,7 +703,7 @@ async function claimBeans(e) {
   const btn = e.currentTarget;
   btn.disabled = true;
   try {
-    const r = await rpc('claim_beans');
+    const r = await rpc('hub_claim_beans');
     S.wallet = { beans: r.beans, can_claim: false };
     document.querySelectorAll('.js-beans').forEach((el) => countUp(el, r.beans));
     btn.textContent = '今日已领取';
@@ -642,11 +730,11 @@ async function createRoom(mode, btn) {
   S.busy = true;
   btn.classList.add('loading');
   try {
-    const id = await rpc('create_room', {
+    const id = await rpc('ddz_create_room', {
       p_name: S.name, p_room_name: document.getElementById('roomname').value, p_mode: mode,
       p_special: document.getElementById('allowSpecial')?.checked !== false,
     });
-    location.hash = `#/room/${id}`;
+    location.hash = `#/ddz/room/${id}`;
   } catch {
     btn.classList.remove('loading');
   } finally {
@@ -656,10 +744,10 @@ async function createRoom(mode, btn) {
 
 async function loadLobby() {
   const [rooms, mine] = await Promise.all([
-    S.sb.from('rooms')
+    S.sb.from('ddz_rooms')
       .select('id,name,decks,min_players,max_players,status,host,updated_at,bean_rate,allow_special,players(name,seat,user_id)')
       .order('created_at', { ascending: false }).limit(100),
-    S.sb.from('players').select('room_id').eq('user_id', S.uid),
+    S.sb.from('ddz_players').select('room_id').eq('user_id', S.uid),
   ]);
   if (S.view !== 'lobby') return;
   if (rooms.error) {
@@ -686,7 +774,7 @@ function renderRooms() {
 
   const cur = rooms.find((r) => mine.has(r.id));
   document.getElementById('current').innerHTML = cur
-    ? `<a class="current-banner" href="#/room/${cur.id}">
+    ? `<a class="current-banner" href="#/ddz/room/${cur.id}">
          <span class="pulse-dot"></span>
          <span>你正在房间「<b>${esc(cur.name)}</b>」中</span>
          <span class="cb-go">回到房间 ${ICON.arrow}</span>
@@ -733,10 +821,10 @@ function renderRooms() {
       </div>`;
   }).join('');
   box.querySelectorAll('[data-join]').forEach((b) => {
-    b.onclick = () => { location.hash = `#/room/${b.dataset.join}`; };
+    b.onclick = () => { location.hash = `#/ddz/room/${b.dataset.join}`; };
   });
   box.querySelectorAll('[data-watch]').forEach((b) => {
-    b.onclick = () => { location.hash = `#/watch/${b.dataset.watch}`; };
+    b.onclick = () => { location.hash = `#/ddz/watch/${b.dataset.watch}`; };
   });
 }
 
@@ -752,23 +840,23 @@ async function enterRoom(id, watch = false) {
   $app.innerHTML = '<div class="center-page"><div class="spinner"></div></div>';
   try {
     if (watch) {
-      const r = await rpc('spectate_room', { p_room: id, p_name: S.name });
-      if (r === 'player') { location.hash = `#/room/${id}`; return; }
+      const r = await rpc('ddz_spectate_room', { p_room: id, p_name: S.name });
+      if (r === 'player') { location.hash = `#/ddz/room/${id}`; return; }
     } else {
-      await rpc('join_room', { p_room: id, p_name: S.name });
+      await rpc('ddz_join_room', { p_room: id, p_name: S.name });
     }
   } catch {
-    location.hash = '#/';
+    location.hash = '#/ddz';
     return;
   }
   if (S.roomId !== id) return;
   S.watching = watch;
-  if (watch) S.ping = setInterval(() => S.sb.rpc('spectate_room', { p_room: id, p_name: S.name }), 20000);
+  if (watch) S.ping = setInterval(() => S.sb.rpc('ddz_spectate_room', { p_room: id, p_name: S.name }), 20000);
   mountChat();
   S.channel = S.sb
     .channel('room-' + id)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'rooms', filter: `id=eq.${id}` }, () => loadRoom())
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `room_id=eq.${id}` },
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'ddz_rooms', filter: `id=eq.${id}` }, () => loadRoom())
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'ddz_messages', filter: `room_id=eq.${id}` },
       (payload) => (payload && payload.new ? addMsgs([payload.new], true) : syncChat()))
     .subscribe((status) => { if (status === 'SUBSCRIBED') { loadRoom(); syncChat(); } });
   S.poll = setInterval(() => { loadRoom(); syncChat(); }, 8000);
@@ -780,11 +868,11 @@ async function loadRoom() {
   const id = S.roomId;
   if (!id || S.view !== 'room') return;
   const seq = ++S.loadSeq;
-  const { data, error } = await S.sb.rpc('get_state', { p_room: id });
+  const { data, error } = await S.sb.rpc('ddz_get_state', { p_room: id });
   if (seq !== S.loadSeq || S.roomId !== id || S.view !== 'room') return;
   if (error) { if (isBanErr(error.message)) showBanned(error.message); else toast(error.message, true); return; }
-  if (!data.room) { toast('房间已解散'); location.hash = '#/'; return; }
-  if (!S.watching && !data.players.some((p) => p.user_id === S.uid)) { toast('你已离开该房间'); location.hash = '#/'; return; }
+  if (!data.room) { toast('房间已解散'); location.hash = '#/ddz'; return; }
+  if (!S.watching && !data.players.some((p) => p.user_id === S.uid)) { toast('你已离开该房间'); location.hash = '#/ddz'; return; }
   const prev = S.st;
   if (prev && prev.room.ver === data.room.ver && JSON.stringify(prev.hand) === JSON.stringify(data.hand)) return;
   S.st = data;
@@ -806,10 +894,10 @@ const isHost = () => S.st.room.host === S.uid;
 const inGame = () => ['bidding', 'playing'].includes(S.st.room.status);
 
 async function leave() {
-  if (S.watching) { location.hash = '#/'; return; }
+  if (S.watching) { location.hash = '#/ddz'; return; }
   if (inGame() && !(await confirmBox('离开房间？', '现在离开会取消本局，其他玩家需要重新开始。', '离开', true))) return;
-  try { await rpc('leave_room', { p_room: S.roomId }); } catch { return; }
-  location.hash = '#/';
+  try { await rpc('ddz_leave_room', { p_room: S.roomId }); } catch { return; }
+  location.hash = '#/ddz';
 }
 
 async function act(fn, args) {
@@ -911,14 +999,14 @@ function bindRate() {
         if (!v) return;
       }
       if (+v === S.st.room.bean_rate) return;
-      if (await act('set_bean_rate', { p_rate: +v })) toast(`已设置为每分 ${fmt(v)} 豆`);
+      if (await act('ddz_set_bean_rate', { p_rate: +v })) toast(`已设置为每分 ${fmt(v)} 豆`);
     };
   });
   $app.querySelectorAll('[data-special]').forEach((b) => {
     b.onclick = async () => {
       const on = b.dataset.special === '1';
       if (on === (S.st.room.allow_special !== false)) return;
-      if (await act('set_special', { p_on: on })) toast(on ? '已开启特殊牌' : '已关闭特殊牌');
+      if (await act('ddz_set_special', { p_on: on })) toast(on ? '已开启特殊牌' : '已关闭特殊牌');
     };
   });
 }
@@ -959,7 +1047,7 @@ function renderWaiting() {
         </div>
         <div class="rate-card">
           ${rateControl(room.bean_rate)}
-          <p class="muted small">${isHost() ? '房主可以修改，' : ''}每局结算时 1 分 = ${fmt(room.bean_rate ?? 100)} 个欢乐豆</p>
+          <p class="muted small">${isHost() ? '房主可以修改，' : ''}每局结算时 1 分 = ${fmt(room.bean_rate ?? 100)} 个欢乐豆 · 入场至少要有 ${fmt((room.bean_rate ?? 100) * 3)} 豆</p>
           <div class="sp-line">${specialControl(room.allow_special)}</div>
         </div>
         <div class="seats">${seats.join('')}</div>
@@ -976,10 +1064,10 @@ function renderWaiting() {
     </div>`;
   bindNav();
   const st = document.getElementById('start');
-  if (st) st.onclick = () => act('start_game', {});
+  if (st) st.onclick = () => act('ddz_start_game', {});
   bindRate();
   const jw = document.getElementById('joinWatch');
-  if (jw) jw.onclick = () => { location.hash = `#/room/${room.id}`; };
+  if (jw) jw.onclick = () => { location.hash = `#/ddz/room/${room.id}`; };
   document.getElementById('invite').onclick = async () => {
     try { await navigator.clipboard.writeText(location.href); toast('邀请链接已复制，发给朋友吧'); }
     catch { prompt('复制这个链接发给朋友：', location.href); }
@@ -987,7 +1075,7 @@ function renderWaiting() {
   $app.querySelectorAll('[data-kick]').forEach((b) => {
     b.onclick = async () => {
       const p = players.find((x) => x.user_id === b.dataset.kick);
-      if (await confirmBox('移出玩家', `确定把「${p?.name || ''}」移出房间吗？`, '移出', true)) act('kick_player', { p_user: b.dataset.kick });
+      if (await confirmBox('移出玩家', `确定把「${p?.name || ''}」移出房间吗？`, '移出', true)) act('ddz_kick_player', { p_user: b.dataset.kick });
     };
   });
 }
@@ -1064,14 +1152,14 @@ function scrollChat(force) {
 
 async function loadChat() {
   const id = S.roomId;
-  const { data } = await S.sb.from('messages').select('*').eq('room_id', id).order('id', { ascending: false }).limit(50);
+  const { data } = await S.sb.from('ddz_messages').select('*').eq('room_id', id).order('id', { ascending: false }).limit(50);
   if (data && S.roomId === id) addMsgs(data, false);
 }
 
 async function syncChat() {
   if (!S.chat || !S.roomId) return;
   const id = S.roomId;
-  const { data } = await S.sb.from('messages').select('*').eq('room_id', id).gt('id', S.chat.lastId).order('id', { ascending: true }).limit(50);
+  const { data } = await S.sb.from('ddz_messages').select('*').eq('room_id', id).gt('id', S.chat.lastId).order('id', { ascending: true }).limit(50);
   if (data && data.length && S.roomId === id) addMsgs(data, true);
 }
 
@@ -1116,7 +1204,7 @@ async function sendChat(text) {
   const t = String(text || '').trim().slice(0, 100);
   if (!t || !S.roomId) return;
   try {
-    const m = await rpc('send_message', { p_room: S.roomId, p_text: t });
+    const m = await rpc('ddz_send_message', { p_room: S.roomId, p_text: t });
     if (m) addMsgs([m], true);
   } catch { /* 已提示 */ }
 }
@@ -1467,12 +1555,12 @@ function renderTable() {
     </div>`;
 
   bindNav();
-  $app.querySelectorAll('[data-bid]').forEach((b) => { b.onclick = () => act('bid', { p_amount: +b.dataset.bid }); });
+  $app.querySelectorAll('[data-bid]').forEach((b) => { b.onclick = () => act('ddz_bid', { p_amount: +b.dataset.bid }); });
   const again = document.getElementById('again');
-  if (again) again.onclick = () => act('start_game', {});
+  if (again) again.onclick = () => act('ddz_start_game', {});
   bindRate();
   const pass = document.getElementById('pass');
-  if (pass) pass.onclick = () => { S.selected.clear(); act('pass_turn', {}); };
+  if (pass) pass.onclick = () => { S.selected.clear(); act('ddz_pass_turn', {}); };
   const hint = document.getElementById('hint');
   if (hint) hint.onclick = () => doHint(last);
   const play = document.getElementById('play');
@@ -1480,7 +1568,7 @@ function renderTable() {
   const cp = document.getElementById('customPlay');
   if (cp) cp.onclick = customPlayDialog;
   const jw = document.getElementById('joinWatch');
-  if (jw) jw.onclick = () => { location.hash = `#/room/${room.id}`; };
+  if (jw) jw.onclick = () => { location.hash = `#/ddz/room/${room.id}`; };
 
   renderHand();
   if (fxQueue.length) funnyFx(fxQueue[fxQueue.length - 1]);
@@ -1505,7 +1593,7 @@ function autoPass(room, my, myTurn, last) {
     if (!r || r.id !== room.id || r.status !== 'playing' || r.turn_seat !== my.seat) return;
     if (`${r.id}:${r.round}:${JSON.stringify(r.last_play)}` !== key) return;
     S.selected.clear();
-    act('pass_turn', {});
+    act('ddz_pass_turn', {});
   }, 1000);
 }
 
@@ -1568,7 +1656,7 @@ function customPlayDialog() {
     w.querySelector('[data-x=ok]').onclick = async () => {
       if (!labels().length) { cards.classList.remove('shake'); void cards.offsetWidth; cards.classList.add('shake'); cards.focus(); return; }
       if (!name.value.trim()) { name.classList.remove('shake'); void name.offsetWidth; name.classList.add('shake'); name.focus(); return; }
-      if (await act('admin_custom_play', { p_cards: labels().join(' '), p_name: name.value.trim() })) { S.selected.clear(); done(true); }
+      if (await act('ddz_admin_custom_play', { p_cards: labels().join(' '), p_name: name.value.trim() })) { S.selected.clear(); done(true); }
     };
     name.onkeydown = (e) => { if (e.key === 'Enter') w.querySelector('[data-x=ok]').click(); };
   });
@@ -1579,7 +1667,7 @@ async function doPlay(last) {
   if (!cards.length) { toast('请先选牌'); return; }
   const claim = R.choosePlay(cards, last, S.st.room.decks, sp());
   if (!claim) { toast(R.classify(cards, S.st.room.decks, sp()).length ? '管不上' : '不是有效牌型', true); return; }
-  const ok = await act('play_cards', { p_cards: cards, p_claim: claim });
+  const ok = await act('ddz_play_cards', { p_cards: cards, p_claim: claim });
   if (ok) S.selected.clear();
 }
 
@@ -1681,7 +1769,7 @@ async function adminRpc(fn, args = {}) {
 async function showAdmin() {
   S.view = 'admin';
   $app.innerHTML = '<div class="center-page"><div class="spinner"></div></div>';
-  const { data, error } = await S.sb.rpc('am_admin');
+  const { data, error } = await S.sb.rpc('hub_am_admin');
   if (S.view !== 'admin') return;
   if (error) { fatal('数据库还没有初始化', `${esc(error.message)}<br>请在 Supabase 的 SQL Editor 中运行 setup.sql。`); return; }
   S.isAdmin = !!data;
@@ -1739,7 +1827,7 @@ function ago(t) {
 
 async function adminOverview(main) {
   main.innerHTML = '<div class="center-block"><div class="spinner"></div></div>';
-  const d = await adminRpc('admin_overview');
+  const d = await adminRpc('hub_admin_overview');
   if (!d || S.adminTab !== 'overview') return;
   const st = d.stats;
   const stat = (label, val, i) => `<div class="stat rise" style="--i:${i}"><div class="stat-val serif">${val}</div><div class="stat-label">${label}</div></div>`;
@@ -1760,7 +1848,7 @@ async function adminOverview(main) {
       </div>
     </div>
     <div class="admin-card rise" style="--i:3">
-      <div class="card-title">房间 <span class="muted">${d.rooms.length}</span></div>
+      <div class="card-title">斗地主房间 <span class="muted">${d.rooms.length}</span></div>
       ${d.rooms.length ? `<div class="admin-rooms">${d.rooms.map((r) => {
         const [stText, stCls] = STATUS[r.status] || [r.status, 'idle'];
         return `
@@ -1784,21 +1872,51 @@ async function adminOverview(main) {
           </div>
         </div>`;
       }).join('')}</div>` : '<div class="empty small"><p>没有房间</p></div>'}
+    </div>
+    <div class="admin-card rise" style="--i:4">
+      <div class="card-title">狼人杀房间 <span class="muted">${(d.lls_rooms || []).length}</span></div>
+      ${(d.lls_rooms || []).length ? `<div class="admin-rooms">${d.lls_rooms.map((r) => `
+        <div class="ar">
+          <div class="ar-head">
+            <div class="ar-title"><b>${esc(r.name)}</b><span class="status ${r.status === 'playing' ? 'live' : r.status === 'finished' ? 'done' : 'open'}"><i></i>${r.status === 'playing' ? `第 ${r.day} 天` : r.status === 'finished' ? '已结束' : '等待中'}</span></div>
+            <div class="ar-meta muted">${r.size} 人局 · 每局 ${fmt(r.bean_rate)} 豆 · ${r.players.length}/${r.size} 人 · 第 ${r.round} 局 · ${ago(r.updated_at)}活动</div>
+            <div class="ar-actions">
+              <a class="btn sm" href="#/lls/watch/${r.id}">观战</a>
+              <button class="btn sm" data-la="reset" data-room="${r.id}" ${r.status === 'playing' ? '' : 'disabled'}>重置本局</button>
+              <button class="btn sm danger" data-la="dissolve" data-room="${r.id}">解散</button>
+            </div>
+          </div>
+          <div class="ar-players">${r.players.map((p) => `
+            <span class="ap${p.alive ? '' : ' muted'}">
+              <span class="avatar xs">${initial(p.name)}</span>${p.seat + 1}号 ${esc(p.name)}${p.user_id === r.host ? ' <span class="chip accent">房主</span>' : ''}
+              <button class="ap-kick" data-la="kick" data-room="${r.id}" data-user="${p.user_id}" title="移出">×</button>
+              <button class="ap-kick ban" data-ban="${p.user_id}" data-name="${esc(p.name)}" title="封禁">${ICON.ban}</button>
+            </span>`).join('') || '<span class="muted">没有玩家</span>'}
+          </div>
+        </div>`).join('')}</div>` : '<div class="empty small"><p>没有狼人杀房间</p></div>'}
     </div>`;
   document.getElementById('ovReload').onclick = () => adminOverview(main);
+  main.querySelectorAll('[data-la]').forEach((b) => {
+    b.onclick = async () => {
+      const a = b.dataset.la;
+      const t = { dissolve: ['解散房间', '房间和正在进行的对局都会被删除。', '解散'], reset: ['重置本局', '当前对局作废，回到等待状态，欢乐豆不变。', '重置'], kick: ['移出玩家', '把这名玩家移出房间。', '移出'] }[a];
+      if (!(await confirmBox(t[0], t[1], t[2], true))) return;
+      if (await adminRpc('lls_admin_room_action', { p_room: b.dataset.room, p_action: a, p_user: b.dataset.user || null })) adminOverview(main);
+    };
+  });
   main.querySelectorAll('[data-q]').forEach((b) => {
     b.onclick = async () => {
       const q = b.dataset.q;
       if (q === 'stale') {
-        const r = await adminRpc('admin_cleanup', { p_hours: 1 });
+        const r = await adminRpc('hub_admin_cleanup', { p_hours: 1 });
         if (r) toast(`已清理 ${r.deleted} 个房间`);
       } else if (q === 'all') {
         if (!(await confirmBox('解散全部房间', '所有房间和正在进行的对局都会被删除，无法恢复。', '全部解散', true))) return;
-        const r = await adminRpc('admin_cleanup', { p_hours: 0 });
+        const r = await adminRpc('hub_admin_cleanup', { p_hours: 0 });
         if (r) toast(`已解散 ${r.deleted} 个房间`);
       } else if (q === 'revoke') {
         if (!(await confirmBox('撤销所有授权', '除管理员外，所有设备下次进入都需要重新输入访问密钥。', '撤销', true))) return;
-        const r = await adminRpc('admin_revoke_access');
+        const r = await adminRpc('hub_admin_revoke_access');
         if (r) toast(`已撤销 ${r.revoked} 个设备的授权`);
       }
       adminOverview(main);
@@ -1818,7 +1936,7 @@ async function adminOverview(main) {
       };
       const [t, txt, ok] = names[a];
       if (!(await confirmBox(t, txt, ok, a !== 'reset_scores'))) return;
-      const r = await adminRpc('admin_room_action', { p_room: b.dataset.room, p_action: a, p_user: b.dataset.user || null });
+      const r = await adminRpc('ddz_admin_room_action', { p_room: b.dataset.room, p_action: a, p_user: b.dataset.user || null });
       if (r) toast('操作成功');
       adminOverview(main);
     };
@@ -1828,15 +1946,15 @@ async function adminOverview(main) {
 
 // ---------- 数据管理（不用写 SQL） ----------
 const DATA_TABLES = {
-  wallets: {
+  hub_wallets: {
     label: '玩家欢乐豆', desc: '每个玩家的欢乐豆余额。点带 ✎ 的格子就能直接修改。',
-    del: ['删除', '删除钱包', '这个玩家的欢乐豆会清零，下次进入网站会重新拿到 1000。'],
+    del: ['删除', '删除钱包', '这个玩家的欢乐豆账户会被删除，下次进入网站会重新拿到 10,000（开着「禁止注册新号」时进不来）。'],
     cols: [
       { k: 'name', t: '名字', edit: 'text' }, { k: 'beans', t: '欢乐豆', edit: 'int', fmt: 'beans' },
       { k: 'last_claim', t: '上次每日领取', edit: 'date' }, { k: 'updated_at', t: '最近变动', fmt: 'ago' }, { k: 'key', t: 'UID', fmt: 'uid' },
     ],
   },
-  rooms: {
+  ddz_rooms: {
     label: '房间', desc: '所有房间。可以改房间名和每分欢乐豆。',
     del: ['解散', '解散房间', '房间里的玩家都会被移出，正在进行的对局会取消。'],
     cols: [
@@ -1844,7 +1962,7 @@ const DATA_TABLES = {
       { k: 'player_count', t: '人数' }, { k: 'bean_rate', t: '每分欢乐豆', edit: 'int' }, { k: 'round', t: '已打局数' }, { k: 'updated_at', t: '最近活动', fmt: 'ago' },
     ],
   },
-  players: {
+  ddz_players: {
     label: '房间里的玩家', desc: '现在在房间里的玩家。可以改名字和积分。',
     del: ['移出', '移出房间', '如果正在对局，本局会被取消。'],
     cols: [
@@ -1852,14 +1970,14 @@ const DATA_TABLES = {
       { k: 'score', t: '积分', edit: 'int' }, { k: 'card_count', t: '手牌数' }, { k: 'joined_at', t: '加入时间', fmt: 'ago' },
     ],
   },
-  messages: {
+  ddz_messages: {
     label: '聊天记录', desc: '所有房间的聊天消息，最新的在最上面。',
     del: ['删除', '删除消息', '这条消息会从聊天记录里消失。'],
     cols: [
       { k: 'created_at', t: '时间', fmt: 'time' }, { k: 'room', t: '房间' }, { k: 'name', t: '发送人' }, { k: 'text', t: '内容', edit: 'text', wide: true },
     ],
   },
-  bans: {
+  hub_bans: {
     label: '封禁记录', desc: '所有封禁，包括已经过期的。可以改原因和解封时间（清空表示永久）。',
     del: ['解封', '解封', '对方马上就能重新进入网站。'],
     cols: [
@@ -1867,7 +1985,7 @@ const DATA_TABLES = {
       { k: 'until', t: '解封时间', edit: 'datetime', fmt: 'until' }, { k: 'ip', t: 'IP' }, { k: 'created_at', t: '封禁时间', fmt: 'ago' },
     ],
   },
-  allowed_users: {
+  hub_allowed_users: {
     label: '已授权设备', desc: '输过访问密钥的设备。撤销后对方需要重新输入密钥。',
     del: ['撤销', '撤销授权', '这台设备下次进入需要重新输入访问密钥。'],
     cols: [
@@ -1928,7 +2046,7 @@ async function adminData(main) {
   adminSql(document.getElementById('sqlBox'));
 
   // 发豆
-  const users = await adminRpc('admin_users');
+  const users = await adminRpc('hub_admin_users');
   const sel = document.getElementById('bfUser');
   if (users && sel) {
     sel.innerHTML = '<option value="">选择玩家…</option><option value="*">所有玩家</option>' +
@@ -1943,11 +2061,11 @@ async function adminData(main) {
     if (!n) { toast('填一个数量，不能是 0', true); return; }
     const name = who === '*' ? '所有玩家' : sel.selectedOptions[0].textContent.split('（')[0];
     if (!(await confirmBox(n > 0 ? '发欢乐豆' : '扣欢乐豆', `给「${name}」${n > 0 ? '发' : '扣'} ${fmt(Math.abs(n))} 个欢乐豆？${n < 0 ? '最多扣到 0。' : ''}`, '确定'))) return;
-    const r = await adminRpc('admin_add_beans', { p_user: who === '*' ? null : who, p_delta: n });
+    const r = await adminRpc('hub_admin_add_beans', { p_user: who === '*' ? null : who, p_delta: n });
     if (r) {
       toast(`已${n > 0 ? '发给' : '扣除'} ${r.count} 个玩家`);
       document.getElementById('bfAmount').value = '';
-      if (S.data.table === 'wallets') loadDataGrid();
+      if (S.data.table === 'hub_wallets') loadDataGrid();
     }
   };
 
@@ -1974,7 +2092,7 @@ async function loadDataGrid() {
   const box = document.getElementById('dataGrid');
   if (!box) return;
   box.classList.add('loading');
-  const d = await adminRpc('admin_table', { p_table: table, p_q: q || null, p_offset: offset });
+  const d = await adminRpc('hub_admin_table', { p_table: table, p_q: q || null, p_offset: offset });
   box.classList.remove('loading');
   if (!d || S.data.table !== table || S.adminTab !== 'data') return;
   if (!d.rows.length) {
@@ -2005,7 +2123,7 @@ async function loadDataGrid() {
       const r = d.rows[+b.dataset.del];
       const who = r.name ? `「${r.name}」` : '';
       if (!(await confirmBox(def.del[1] + who, def.del[2], def.del[0], true))) return;
-      const res = await adminRpc('admin_delete', { p_table: table, p_key: r.key });
+      const res = await adminRpc('hub_admin_delete', { p_table: table, p_key: r.key });
       if (res) { toast('操作成功'); loadDataGrid(); }
     };
   });
@@ -2034,7 +2152,7 @@ async function loadDataGrid() {
         if (col.edit === 'datetime' && v) v = new Date(v).toISOString();
         if (String(v) === String(old ?? '')) { cancel(); return; }
         input.disabled = true;
-        const res = await adminRpc('admin_edit', { p_table: table, p_key: row.key, p_col: col.k, p_val: v });
+        const res = await adminRpc('hub_admin_edit', { p_table: table, p_key: row.key, p_col: col.k, p_val: v });
         if (res) {
           toast('已保存');
           loadDataGrid();
@@ -2055,16 +2173,16 @@ async function loadDataGrid() {
 
 const SNIPPETS = [
   ['所有房间', 'select id, name, status, decks, round, updated_at\nfrom rooms\norder by updated_at desc;'],
-  ['所有玩家', 'select p.name, p.score, p.seat, p.card_count, r.name as room\nfrom players p join rooms r on r.id = p.room_id\norder by r.name, p.seat;'],
+  ['所有玩家', 'select p.name, p.score, p.seat, p.card_count, r.name as room\nfrom players p join ddz_rooms r on r.id = p.room_id\norder by r.name, p.seat;'],
   ['积分榜', 'select name, sum(score) as total\nfrom players\ngroup by name\norder by total desc;'],
   ['欢乐豆', 'select name, beans, last_claim, updated_at\nfrom wallets\norder by beans desc;'],
-  ['发欢乐豆', "update wallets set beans = beans + 1000\nwhere name = '玩家名字';"],
-  ['已授权设备', 'select * from allowed_users\norder by last_seen desc nulls last;'],
-  ['封禁记录', 'select * from bans\norder by created_at desc;'],
-  ['管理员', 'select * from admins;'],
+  ['发欢乐豆', "update hub_wallets set beans = beans + 1000\nwhere name = '玩家名字';"],
+  ['已授权设备', 'select * from hub_allowed_users\norder by last_seen desc nulls last;'],
+  ['封禁记录', 'select * from hub_bans\norder by created_at desc;'],
+  ['管理员', 'select * from hub_admins;'],
   ['密钥错误记录', 'select kind, count(*), max(at) as last_try\nfrom auth_failures\ngroup by kind;'],
-  ['聊天记录', 'select m.created_at, r.name as room, m.name, m.text\nfrom messages m join rooms r on r.id = m.room_id\norder by m.id desc\nlimit 100;'],
-  ['清理闲置房间', "delete from rooms\nwhere updated_at < now() - interval '1 hour';"],
+  ['聊天记录', 'select m.created_at, r.name as room, m.name, m.text\nfrom messages m join ddz_rooms r on r.id = m.room_id\norder by m.id desc\nlimit 100;'],
+  ['清理闲置房间', "delete from ddz_rooms\nwhere updated_at < now() - interval '1 hour';"],
 ];
 
 function cellHtml(v) {
@@ -2098,7 +2216,7 @@ function adminSql(main) {
     const btn = document.getElementById('runSql');
     btn.disabled = true;
     const t0 = performance.now();
-    const { data, error } = await S.sb.rpc('admin_sql', { p_sql: sql });
+    const { data, error } = await S.sb.rpc('hub_admin_sql', { p_sql: sql });
     btn.disabled = false;
     const ms = Math.round(performance.now() - t0);
     if (error) { out.innerHTML = `<div class="sql-msg err rise">${esc(error.message)}</div>`; return; }
@@ -2174,12 +2292,12 @@ function banDialog(u) {
     });
     w.querySelector('[data-x=no]').onclick = () => done(false);
     w.querySelector('[data-x=ok]').onclick = async () => {
-      const r = await adminRpc('admin_ban', {
+      const r = await adminRpc('hub_admin_ban', {
         p_user: u.user_id, p_reason: w.querySelector('#banReason').value, p_hours: hours, p_ip: w.querySelector('#banIp').checked,
       });
       if (r) {
         if (annBox.checked && annText.value.trim()) {
-          await adminRpc('admin_set_announcement', { p_text: annText.value.trim() });
+          await adminRpc('hub_admin_set_announcement', { p_text: annText.value.trim() });
           localStorage.removeItem('ddz_ann_closed');
           loadAnnouncement();
         }
@@ -2199,7 +2317,7 @@ function banUntil(t) {
 
 async function adminBans(main, q = '') {
   main.innerHTML = '<div class="center-block"><div class="spinner"></div></div>';
-  const [b, u] = await Promise.all([adminRpc('admin_bans'), adminRpc('admin_users', { p_q: q || null })]);
+  const [b, u] = await Promise.all([adminRpc('hub_admin_bans'), adminRpc('hub_admin_users', { p_q: q || null })]);
   if (!b || !u || S.adminTab !== 'bans') return;
   main.innerHTML = `
     <div class="admin-head">
@@ -2245,10 +2363,10 @@ async function adminBans(main, q = '') {
     };
   });
   main.querySelectorAll('[data-unban]').forEach((btn) => {
-    btn.onclick = async () => { if (await adminRpc('admin_unban', { p_ban: +btn.dataset.unban })) { toast('已解封'); adminBans(main, q); } };
+    btn.onclick = async () => { if (await adminRpc('hub_admin_unban', { p_ban: +btn.dataset.unban })) { toast('已解封'); adminBans(main, q); } };
   });
   main.querySelectorAll('[data-unuser]').forEach((btn) => {
-    btn.onclick = async () => { if (await adminRpc('admin_unban', { p_user: btn.dataset.unuser })) { toast('已解封'); adminBans(main, q); } };
+    btn.onclick = async () => { if (await adminRpc('hub_admin_unban', { p_user: btn.dataset.unuser })) { toast('已解封'); adminBans(main, q); } };
   });
 }
 
@@ -2311,7 +2429,7 @@ async function adminSettings(main) {
     st.className = 'chip' + (d?.locked ? ' warn' : ' ok');
     if (d?.msg) document.getElementById('lockMsg').value = d.msg;
   };
-  S.sb.rpc('room_lock').then(({ data }) => {
+  S.sb.rpc('hub_room_lock').then(({ data }) => {
     showLock(data);
     const n = document.getElementById('lkNames'), g = document.getElementById('lkSignups');
     if (n) n.checked = !!data?.names_locked;
@@ -2319,7 +2437,7 @@ async function adminSettings(main) {
   });
   const saveLocks = async (e) => {
     const n = document.getElementById('lkNames'), g = document.getElementById('lkSignups');
-    if (await adminRpc('admin_set_account_locks', { p_names: n.checked, p_signups: g.checked })) {
+    if (await adminRpc('hub_admin_set_account_locks', { p_names: n.checked, p_signups: g.checked })) {
       toast(e.target === n ? (n.checked ? '已禁止改名' : '已允许改名') : (g.checked ? '已禁止注册新号' : '已允许注册新号'));
     } else e.target.checked = !e.target.checked;
   };
@@ -2328,17 +2446,17 @@ async function adminSettings(main) {
   document.getElementById('fLock').onsubmit = async (e) => {
     e.preventDefault();
     const msg = document.getElementById('lockMsg').value.trim();
-    if (await adminRpc('admin_set_room_lock', { p_on: true, p_msg: msg })) { toast('已暂停创建房间'); showLock({ locked: true, msg }); }
+    if (await adminRpc('hub_admin_set_room_lock', { p_on: true, p_msg: msg })) { toast('已暂停创建房间'); showLock({ locked: true, msg }); }
   };
   document.getElementById('lockOff').onclick = async () => {
-    if (await adminRpc('admin_set_room_lock', { p_on: false, p_msg: document.getElementById('lockMsg').value.trim() })) { toast('已恢复创建房间'); showLock({ locked: false }); }
+    if (await adminRpc('hub_admin_set_room_lock', { p_on: false, p_msg: document.getElementById('lockMsg').value.trim() })) { toast('已恢复创建房间'); showLock({ locked: false }); }
   };
-  S.sb.rpc('get_announcement').then(({ data }) => {
+  S.sb.rpc('hub_get_announcement').then(({ data }) => {
     const ta = document.getElementById('annText');
     if (ta && data) ta.value = data.text;
   });
   const publishAnn = async (text) => {
-    if (await adminRpc('admin_set_announcement', { p_text: text })) {
+    if (await adminRpc('hub_admin_set_announcement', { p_text: text })) {
       toast(text ? '公告已发布' : '公告已清除');
       localStorage.removeItem('ddz_ann_closed');
       loadAnnouncement();
@@ -2361,11 +2479,11 @@ async function adminSettings(main) {
     if (v.length < 6) { toast('新密钥至少 6 位', true); return; }
     const reset = document.getElementById('kReset').checked;
     if (!(await confirmBox('修改访问密钥', reset ? '保存后除管理员外，所有设备都需要输入新密钥才能进入。请先把新密钥复制保存好。' : '保存后新玩家需要输入新密钥。', '保存'))) return;
-    const r = await adminRpc('admin_set_access_key', { p_new: v, p_reset: reset });
+    const r = await adminRpc('hub_admin_set_access_key', { p_new: v, p_reset: reset });
     if (r) toast('访问密钥已更新');
   };
   const loadAdmins = async () => {
-    const d = await adminRpc('admin_admins');
+    const d = await adminRpc('hub_admin_admins');
     const box = document.getElementById('adminList');
     if (!d || !box) return;
     box.innerHTML = d.admins.map((a) => `
@@ -2381,7 +2499,7 @@ async function adminSettings(main) {
       b.onclick = async () => {
         const self = b.dataset.rm === S.uid;
         if (!(await confirmBox('移除管理员', self ? '移除自己后，你将无法再进入管理员模式。' : '对方将无法再进入管理员模式。', '移除', true))) return;
-        if (await adminRpc('admin_remove_admin', { p_user: b.dataset.rm })) {
+        if (await adminRpc('hub_admin_remove_admin', { p_user: b.dataset.rm })) {
           toast('已移除');
           if (self) { S.isAdmin = false; location.hash = '#/'; } else loadAdmins();
         }
@@ -2392,7 +2510,7 @@ async function adminSettings(main) {
     e.preventDefault();
     const v = document.getElementById('newAdmin').value.trim();
     if (!/^[0-9a-f-]{36}$/i.test(v)) { toast('UID 格式不对，应该像 ac67859e-f3ae-…', true); return; }
-    if (await adminRpc('admin_add_admin', { p_user: v })) { toast('已添加管理员'); e.target.reset(); loadAdmins(); }
+    if (await adminRpc('hub_admin_add_admin', { p_user: v })) { toast('已添加管理员'); e.target.reset(); loadAdmins(); }
   };
   loadAdmins();
 }
@@ -2401,3 +2519,9 @@ main().catch((e) => {
   console.error(e);
   fatal('出错了', esc(e.message));
 });
+
+// 给狼人杀模块用的公共工具
+export {
+  S, $app, esc, initial, enterCls, ICON, fmt, bean, beans, adminTag, nameHtml, countUp, toast, rpc, modal, confirmBox,
+  userChip, themeBtn, changeName, loadWallet, isBanErr, showBanned, cleanup, ago, RATES, askRate,
+};
