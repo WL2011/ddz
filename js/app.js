@@ -745,7 +745,7 @@ async function createRoom(mode, btn) {
 async function loadLobby() {
   const [rooms, mine] = await Promise.all([
     S.sb.from('ddz_rooms')
-      .select('id,name,decks,min_players,max_players,status,host,updated_at,bean_rate,allow_special,players(name,seat,user_id)')
+      .select('id,name,decks,min_players,max_players,status,host,updated_at,bean_rate,allow_special,players:ddz_players(name,seat,user_id)')
       .order('created_at', { ascending: false }).limit(100),
     S.sb.from('ddz_players').select('room_id').eq('user_id', S.uid),
   ]);
