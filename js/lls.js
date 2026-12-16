@@ -30,8 +30,10 @@ const seatName = (seat) => {
   return p ? `${seat + 1}号 ${esc(p.name)}` : `${seat + 1}号`;
 };
 const seatTag = (seat) => `<b class="seat-no">${seat + 1}号</b>`;
-const compChips = (size) => Object.entries(PRESETS[size]).map(([r, n]) =>
-  `<span class="role-chip ${r}">${ROLES[r].icon} ${ROLES[r].name}${n > 1 ? ` ×${n}` : ''}</span>`).join('');
+const ROLE_ORDER = ['wolf', 'villager', 'seer', 'witch', 'hunter', 'guard'];
+const compChips = (cfg) => ROLE_ORDER.filter((r) => cfg[r] > 0).map((r) =>
+  `<span class="role-chip ${r}">${ROLES[r].icon} ${ROLES[r].name}${cfg[r] > 1 ? ` ×${cfg[r]}` : ''}</span>`).join('');
+const ROLE_MAX = { wolf: 6, villager: 8, seer: 1, witch: 1, hunter: 1, guard: 1 };
 
 // 进入狼人杀页面：换成自己的主题
 function enterTheme() {
@@ -83,7 +85,7 @@ export function showLobby() {
           ${[6, 9, 12].map((n) => `
             <button class="mode-tile lls-tile" data-size="${n}">
               <div class="lt-num serif">${n}<small>人局</small></div>
-              <div class="lt-roles">${compChips(n)}</div>
+              <div class="lt-roles">${compChips(PRESETS[n])}</div>
               <span class="tile-go">创建 ${ICON.arrow}</span>
             </button>`).join('')}
         </div>
@@ -268,7 +270,7 @@ function renderWaiting() {
   const seats = [];
   for (let s = 0; s < room.size; s++) {
     const p = players.find((x) => x.seat === s);
-    if (!p) { seats.push(`<div class="lseat empty"><div class="ls-no">${s + 1}</div><div class="avatar lg empty"></div><div class="ls-name muted">等待加入</div></div>`); continue; }
+    if (!p) { seats.push(`<div class="lseat vacant"><div class="ls-no">${s + 1}</div><div class="avatar lg ghost"></div><div class="ls-name muted">等待加入</div></div>`); continue; }
     const host = p.user_id === room.host;
     seats.push(`
       <div class="lseat${p.user_id === S.uid ? ' mine' : ''}">
@@ -287,9 +289,24 @@ function renderWaiting() {
         <button class="${RATES.includes(rate) ? '' : 'on'}" data-rate="custom">${RATES.includes(rate) ? '自定义' : fmt(rate)}</button>
       </div><span class="rate-label">豆</span></div>`
     : `<div class="rate-view">${bean(16)}每局输赢 <b>${fmt(rate)}</b> 豆</div>`;
-  const sizeCtl = isHost()
-    ? `<div class="rate"><span class="rate-label">人数</span><div class="rate-opts">${[6, 9, 12].map((v) => `<button class="${v === room.size ? 'on' : ''}" data-size="${v}">${v} 人</button>`).join('')}</div></div>`
-    : `<span class="chip">${room.size} 人局</span>`;
+  const cfg = room.roles || {};
+  const isPreset = (n) => JSON.stringify(ROLE_ORDER.map((r) => PRESETS[n][r] || 0)) === JSON.stringify(ROLE_ORDER.map((r) => cfg[r] || 0));
+  const wolves = cfg.wolf || 0;
+  const roleCtl = isHost()
+    ? `<div class="role-editor">
+        <div class="re-head"><span>角色配置</span><b>${room.size} 人 · ${wolves} 狼 ${room.size - wolves} 好人</b></div>
+        <div class="re-presets">${[6, 9, 12].map((v) => `<button class="${isPreset(v) ? 'on' : ''}" data-size="${v}">${v} 人标准</button>`).join('')}</div>
+        <div class="re-rows">${ROLE_ORDER.map((r) => `
+          <div class="re-row ${r}">
+            <span class="re-name">${ROLES[r].icon} ${ROLES[r].name}</span>
+            <button class="re-btn" data-role="${r}" data-d="-1" ${(cfg[r] || 0) <= 0 ? 'disabled' : ''}>−</button>
+            <b class="re-num">${cfg[r] || 0}</b>
+            <button class="re-btn" data-role="${r}" data-d="1" ${(cfg[r] || 0) >= ROLE_MAX[r] ? 'disabled' : ''}>+</button>
+          </div>`).join('')}
+        </div>
+        <p class="muted small">神职每种最多 1 个；狼要比好人少；总共 4-16 人。房里已经坐下的人数不能超过总人数。</p>
+      </div>`
+    : `<div class="lt-roles">${compChips(cfg)}</div>`;
   $app.innerHTML = `
   <div class="page lls-page night room${enterCls('lls-wait:' + room.id)}">
     <div class="lls-sky" aria-hidden="true"><div class="lls-moon">${MOON}</div><div class="stars"></div><div class="fog"></div></div>
@@ -301,9 +318,8 @@ function renderWaiting() {
         <p class="muted">${n} / ${room.size} 人 · 暗牌局 · 人齐了房主开始</p>
       </div>
       <div class="lls-opts">
-        ${sizeCtl}
+        ${roleCtl}
         ${rateCtl}
-        <div class="lt-roles">${compChips(room.size)}</div>
         <p class="muted small">赢的阵营每人 +${fmt(rate)} 豆，输的每人 -${fmt(rate)} 豆。豆不够 ${fmt(rate)} 的人不能进局。</p>
       </div>
       <div class="lseats">${seats.join('')}</div>
@@ -319,12 +335,19 @@ function renderWaiting() {
   </div>`;
   bindRoomNav();
   $app.querySelectorAll('[data-kick]').forEach((b) => { b.onclick = () => roomAct('lls_kick', { p_user: b.dataset.kick }); });
-  $app.querySelectorAll('[data-size]').forEach((b) => { b.onclick = () => roomAct('lls_set_options', { p_size: +b.dataset.size, p_rate: null }); });
+  $app.querySelectorAll('[data-size]').forEach((b) => { b.onclick = () => roomAct('lls_set_options', { p_size: +b.dataset.size, p_rate: null, p_roles: null }); });
+  $app.querySelectorAll('[data-role]').forEach((b) => {
+    b.onclick = () => {
+      const next = { ...(room.roles || {}) };
+      next[b.dataset.role] = Math.max(0, (next[b.dataset.role] || 0) + +b.dataset.d);
+      roomAct('lls_set_options', { p_size: null, p_rate: null, p_roles: next });
+    };
+  });
   $app.querySelectorAll('[data-rate]').forEach((b) => {
     b.onclick = async () => {
       let v = b.dataset.rate;
       if (v === 'custom') { v = await askRate(rate); if (!v) return; }
-      roomAct('lls_set_options', { p_size: null, p_rate: +v });
+      roomAct('lls_set_options', { p_size: null, p_rate: +v, p_roles: null });
     };
   });
   const start = document.getElementById('start');

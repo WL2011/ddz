@@ -1404,7 +1404,8 @@ create table public.lls_rooms (
   id uuid primary key default gen_random_uuid(),
   name text not null,
   host uuid not null,
-  size int not null,                          -- 6 / 9 / 12 人局
+  size int not null,                          -- 人数 = 各角色数量之和
+  roles jsonb not null default '{}'::jsonb,   -- 角色配置，例如 {"wolf":2,"villager":2,"seer":1,"witch":1}
   bean_rate int not null default 100,         -- 每局输赢多少欢乐豆
   status text not null default 'waiting',     -- waiting / playing / finished
   phase text,                                 -- night / witch / day / vote / hunter
@@ -1520,14 +1521,45 @@ language sql security definer set search_path = public as $$
 $$;
 
 -- 各人数局的身份配置
-create or replace function public._lls_preset(p_size int) returns text[]
+-- 标准板子
+create or replace function public._lls_default_roles(p_size int) returns jsonb
 language sql immutable as $$
   select case p_size
-    when 6 then array['wolf','wolf','villager','villager','seer','witch']
-    when 9 then array['wolf','wolf','wolf','villager','villager','villager','seer','witch','hunter']
-    when 12 then array['wolf','wolf','wolf','wolf','villager','villager','villager','villager','seer','witch','hunter','guard']
+    when 6 then '{"wolf":2,"villager":2,"seer":1,"witch":1}'::jsonb
+    when 9 then '{"wolf":3,"villager":3,"seer":1,"witch":1,"hunter":1}'::jsonb
+    when 12 then '{"wolf":4,"villager":4,"seer":1,"witch":1,"hunter":1,"guard":1}'::jsonb
   end
 $$;
+
+-- 角色配置展开成身份列表
+create or replace function public._lls_role_list(p_roles jsonb) returns text[]
+language sql immutable as $$
+  select coalesce(array_agg(k order by o, g), '{}') from (
+    select k, o, generate_series(1, coalesce((p_roles->>k)::int, 0)) g
+    from unnest(array['wolf', 'villager', 'seer', 'witch', 'hunter', 'guard']) with ordinality as t(k, o)) x
+$$;
+
+-- 检查角色配置是否合理，返回总人数
+create or replace function public._lls_check_roles(p_roles jsonb) returns int
+language plpgsql immutable as $$
+declare k text; v int; n int := 0; w int;
+begin
+  if p_roles is null or jsonb_typeof(p_roles) <> 'object' then raise exception '角色配置不对'; end if;
+  for k in select jsonb_object_keys(p_roles) loop
+    if k not in ('wolf', 'villager', 'seer', 'witch', 'hunter', 'guard') then raise exception '没有这个角色：%', k; end if;
+    begin v := (p_roles->>k)::int; exception when others then raise exception '角色数量要是整数'; end;
+    if v < 0 then raise exception '角色数量不能是负数'; end if;
+    if k in ('seer', 'witch', 'hunter', 'guard') and v > 1 then raise exception '神职每种最多 1 个'; end if;
+    n := n + v;
+  end loop;
+  w := coalesce((p_roles->>'wolf')::int, 0);
+  if w < 1 then raise exception '至少要有 1 只狼'; end if;
+  if w > 6 then raise exception '狼最多 6 只'; end if;
+  if coalesce((p_roles->>'villager')::int, 0) > 8 then raise exception '村民最多 8 个'; end if;
+  if n < 4 or n > 16 then raise exception '总人数需要在 4 到 16 人之间（现在 % 人）', n; end if;
+  if w * 2 >= n then raise exception '狼要比好人少（现在 % 狼 % 好人）', w, n - w; end if;
+  return n;
+end $$;
 
 create or replace function public._lls_role(p_room uuid, p_user uuid) returns text
 language sql stable security definer set search_path = public as $$
@@ -1577,19 +1609,22 @@ end $$;
 -- 判断胜负（屠边）：狼全死 → 好人赢；村民全死或神职全死 → 狼人赢
 create or replace function public._lls_winner(p_room uuid) returns text
 language sql stable security definer set search_path = public as $$
+  -- 开局时有的那一类（村民 / 神职）全死了狼人才赢；没配神职的局就只看村民，反过来也一样
   with a as (
-    select r.role from lls_players p join lls_roles r using (room_id, user_id) where p.room_id = p_room and p.alive
+    select r.role, p.alive from lls_players p join lls_roles r using (room_id, user_id) where p.room_id = p_room
   )
   select case
-    when not exists (select 1 from a where role = 'wolf') then 'good'
-    when not exists (select 1 from a where role = 'villager') then 'wolf'
-    when not exists (select 1 from a where role in ('seer', 'witch', 'hunter', 'guard')) then 'wolf'
+    when not exists (select 1 from a where role = 'wolf' and alive) then 'good'
+    when not exists (select 1 from a where role <> 'wolf' and alive) then 'wolf'
+    when exists (select 1 from a where role = 'villager') and not exists (select 1 from a where role = 'villager' and alive) then 'wolf'
+    when exists (select 1 from a where role in ('seer', 'witch', 'hunter', 'guard'))
+     and not exists (select 1 from a where role in ('seer', 'witch', 'hunter', 'guard') and alive) then 'wolf'
   end
 $$;
 
 create or replace function public._lls_finish(p_room uuid, p_winner text) returns void
 language plpgsql security definer set search_path = public as $$
-declare r lls_rooms; pl record; win boolean; d int; roles jsonb := '{}'; deltas jsonb := '{}'; nb int;
+declare r lls_rooms; pl record; win boolean; d int; v_roles jsonb := '{}'; deltas jsonb := '{}'; nb int;
 begin
   select * into r from lls_rooms where id = p_room for update;
   for pl in select p.user_id, p.seat, x.role from lls_players p join lls_roles x using (room_id, user_id)
@@ -1599,11 +1634,11 @@ begin
     select beans into nb from hub_wallets where user_id = pl.user_id for update;
     d := case when win then r.bean_rate else -least(r.bean_rate, coalesce(nb, 0)) end;
     update hub_wallets set beans = beans + d, updated_at = now() where user_id = pl.user_id;
-    roles := roles || jsonb_build_object(pl.seat::text, pl.role);
+    v_roles := v_roles || jsonb_build_object(pl.seat::text, pl.role);
     deltas := deltas || jsonb_build_object(pl.seat::text, d);
   end loop;
   update lls_rooms set status = 'finished', phase = null, phase_ends = null,
-    result = jsonb_build_object('winner', p_winner, 'roles', roles, 'beans', deltas, 'bean_rate', r.bean_rate),
+    result = jsonb_build_object('winner', p_winner, 'roles', v_roles, 'beans', deltas, 'bean_rate', r.bean_rate),
     ver = ver + 1, updated_at = now() where id = p_room;
 end $$;
 
@@ -1786,7 +1821,7 @@ begin
   if lk.rooms_locked and not _hub_is_admin() then
     raise exception '%', coalesce(nullif(btrim(coalesce(lk.rooms_lock_msg, '')), ''), '管理员暂时关闭了创建房间');
   end if;
-  if p_size not in (6, 9, 12) then raise exception '只支持 6、9、12 人局'; end if;
+  if p_size not in (6, 9, 12) then raise exception '标准板子只有 6、9、12 人，开房后可以自己调角色'; end if;
   if _lls_busy(uid) then raise exception '你还有一局狼人杀没打完'; end if;
   if coalesce((select beans from hub_wallets where user_id = uid), 10000) < 100 then
     raise exception '欢乐豆不够，至少需要 100 豆';
@@ -1795,8 +1830,8 @@ begin
   perform _ddz_leave_all(uid);
   perform _hub_wallet(uid, nm);
   delete from lls_rooms where updated_at < now() - interval '6 hours';
-  insert into lls_rooms(name, host, size)
-  values (coalesce(nullif(left(btrim(coalesce(p_room_name, '')), 20), ''), nm || '的狼人杀'), uid, p_size)
+  insert into lls_rooms(name, host, size, roles)
+  values (coalesce(nullif(left(btrim(coalesce(p_room_name, '')), 20), ''), nm || '的狼人杀'), uid, p_size, _lls_default_roles(p_size))
   returning id into rid;
   insert into lls_players(room_id, user_id, seat, name) values (rid, uid, 0, nm);
   insert into lls_secret(room_id) values (rid);
@@ -1851,19 +1886,24 @@ begin
   perform _lls_touch(p_room);
 end $$;
 
-create or replace function public.lls_set_options(p_room uuid, p_size int, p_rate int) returns void
+drop function if exists public.lls_set_options(uuid, int, int);
+create or replace function public.lls_set_options(p_room uuid, p_size int, p_rate int, p_roles jsonb default null) returns void
 language plpgsql security definer set search_path = public as $$
-declare r lls_rooms; n int;
+declare r lls_rooms; n int; total int; cfg jsonb;
 begin
   select * into r from lls_rooms where id = p_room for update;
   if not found then raise exception '房间不存在'; end if;
   if r.host <> _hub_uid() then raise exception '只有房主可以设置'; end if;
   if r.status = 'playing' then raise exception '对局进行中，不能修改'; end if;
-  if p_size is not null then
-    if p_size not in (6, 9, 12) then raise exception '只支持 6、9、12 人局'; end if;
+  -- 选标准板子，或者自己配角色
+  cfg := case when p_roles is not null then p_roles when p_size is not null then _lls_default_roles(p_size) end;
+  if p_size is not null and p_roles is null and cfg is null then raise exception '标准板子只有 6、9、12 人'; end if;
+  if cfg is not null then
+    total := _lls_check_roles(cfg);
     select count(*) into n from lls_players where room_id = p_room;
-    if n > p_size then raise exception '房间里已经有 % 人，不能改成 % 人局', n, p_size; end if;
-    update lls_rooms set size = p_size where id = p_room;
+    if n > total then raise exception '房间里已经有 % 人，不能改成 % 人局', n, total; end if;
+    update lls_rooms set size = total, roles = (select jsonb_object_agg(k, v) from jsonb_each(cfg) e(k, v) where v::text::int > 0)
+      where id = p_room;
   end if;
   if p_rate is not null then
     if p_rate < 1 or p_rate > 10000 then raise exception '每局欢乐豆需要在 1 到 10000 之间'; end if;
@@ -1874,7 +1914,7 @@ end $$;
 
 create or replace function public.lls_start_game(p_room uuid) returns void
 language plpgsql security definer set search_path = public as $$
-declare r lls_rooms; n int; poor text; roles text[];
+declare r lls_rooms; n int; poor text; v_roles text[];
 begin
   select * into r from lls_rooms where id = p_room for update;
   if not found then raise exception '房间不存在'; end if;
@@ -1892,9 +1932,10 @@ begin
   delete from lls_roles where room_id = p_room;
   delete from lls_actions where room_id = p_room;
   delete from lls_messages where room_id = p_room;
-  roles := _lls_preset(r.size);
+  v_roles := _lls_role_list(r.roles);
+  if coalesce(array_length(v_roles, 1), 0) <> r.size then raise exception '角色配置和人数对不上，请房主重新设置'; end if;
   insert into lls_roles(room_id, user_id, role)
-  select p_room, p.user_id, roles[k.i]
+  select p_room, p.user_id, v_roles[k.i]
   from (select user_id, row_number() over (order by random()) i from lls_players where room_id = p_room) p
   join (select generate_series(1, r.size) i) k on k.i = p.i;
   insert into lls_secret(room_id, data) values (p_room, '{"antidote": true, "poison": true}')

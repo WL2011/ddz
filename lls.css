@@ -127,7 +127,7 @@ html[data-game="lls"] body { background: var(--bg); }
   background: rgba(23, 18, 48, .8); border: 1px solid var(--border); }
 .page.enter .lseat { animation: rise .4s var(--ease) both; }
 .lseat.mine { border-color: rgba(226, 184, 87, .6); box-shadow: 0 0 0 1px rgba(226, 184, 87, .3), 0 0 20px rgba(226, 184, 87, .12); }
-.lseat.empty { border-style: dashed; background: transparent; }
+.lseat.vacant { border-style: dashed; background: transparent; }
 .ls-no { position: absolute; left: 10px; top: 8px; font-size: 12px; font-weight: 800; color: var(--accent); }
 .ls-name { font-size: 14px; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; align-items: center; gap: 3px; }
 .lseat .crown { position: absolute; right: 10px; top: 8px; color: var(--accent); }
@@ -281,3 +281,21 @@ html[data-game="lls"] .mode-tile:hover { border-color: rgba(226, 184, 87, .5); }
 html[data-game="lls"] .room-nav { background: rgba(14, 11, 26, .7); }
 .lls-game .lls-moon { right: auto; left: 46%; top: 120px; width: 90px; height: 90px; opacity: .35; }
 .lls-game.day .lls-moon { opacity: 0; }
+
+/* 房主自定义角色 */
+.role-editor { width: 100%; max-width: 520px; display: flex; flex-direction: column; gap: 10px; }
+.re-head { display: flex; align-items: baseline; justify-content: space-between; font-size: 14px; color: var(--muted); }
+.re-head b { color: #F6EEDC; font-size: 15px; }
+.re-presets { display: flex; gap: 6px; flex-wrap: wrap; }
+.re-presets button { height: 30px; padding: 0 12px; border-radius: 99px; border: 1px solid var(--border-2); background: transparent; color: var(--text-2); font: 600 13px var(--sans); cursor: pointer; }
+.re-presets button.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.re-rows { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.re-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 12px; background: rgba(127, 179, 255, .08); border: 1px solid rgba(127, 179, 255, .15); }
+.re-row.wolf { background: var(--wolf-soft); border-color: rgba(229, 72, 77, .3); }
+.re-name { flex: 1; font-size: 14px; }
+.re-num { min-width: 20px; text-align: center; font-size: 16px; font-variant-numeric: tabular-nums; }
+.re-btn { width: 28px; height: 28px; border-radius: 8px; border: 1px solid var(--border-2); background: rgba(255, 255, 255, .04); color: var(--text); font-size: 16px; cursor: pointer; }
+.re-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.re-btn:disabled { opacity: .3; cursor: default; }
+@media (max-width: 520px) { .re-rows { grid-template-columns: 1fr; } }
+.avatar.ghost { background: transparent; border: 1.5px dashed var(--border-2); box-shadow: none; }
