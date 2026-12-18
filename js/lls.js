@@ -3,6 +3,7 @@ import {
   S, $app, esc, initial, enterCls, ICON, fmt, bean, beans, adminTag, nameHtml, toast, rpc, confirmBox,
   userChip, changeName, loadWallet, isBanErr, showBanned, ago, RATES, askRate,
 } from './app.js';
+import { createVoice } from './voice.js';
 
 export const ROLES = {
   wolf: { name: '狼人', icon: '🐺', team: 'wolf', desc: '每晚和狼队友一起刀一个人。白天藏好身份，别被投出去。' },
@@ -45,6 +46,7 @@ function enterTheme() {
   }
   S.onCleanup = () => {
     clearInterval(L.timer); L.timer = null;
+    L.voice?.destroy(); L.voice = null;
     if (L.watching && S.roomId) S.sb.rpc('lls_leave_room', { p_room: S.roomId });
     L.watching = false;
     if (L.prevTheme) document.documentElement.dataset.theme = L.prevTheme;
@@ -185,6 +187,8 @@ export async function enterRoom(id, watch = false) {
   }
   if (S.roomId !== id) return;
   L.watching = watch;
+  L.voice?.destroy();
+  L.voice = createVoice({ sb: S.sb, room: id, uid: S.uid, getAudience, onUpdate: voiceUi });
   S.channel = S.sb.channel('lls-room-' + id)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'lls_rooms', filter: `id=eq.${id}` }, () => loadState())
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'lls_messages', filter: `room_id=eq.${id}` },
@@ -261,6 +265,50 @@ function render() {
   const ni = document.getElementById('lchatInput');
   if (ni && typed) ni.value = typed;
   if (ni && focused && !ni.disabled) ni.focus();
+  if (L.voice) L.voice.refresh(); else voiceUi(null);
+}
+
+// =================== 语音 ===================
+// 能发聊天的时候就能开麦；声音只发给当前频道里该听的人
+function getAudience() {
+  if (!L.st) return { channel: null, targets: new Set() };
+  const ch = myChannel().ch;
+  const players = L.st.players;
+  const specs = (L.st.spectators || []).map((x) => x.user_id);
+  const set = (arr) => new Set(arr.filter((u) => u && u !== S.uid));
+  if (ch === 'all') return { channel: ch, targets: set([...players.map((p) => p.user_id), ...specs]) };
+  if (ch === 'wolf') return { channel: ch, targets: set(players.filter((p) => p.role === 'wolf' && p.alive).map((p) => p.user_id)) };
+  if (ch === 'dead') return { channel: ch, targets: set([...players.filter((p) => !p.alive).map((p) => p.user_id), ...specs]) };
+  return { channel: null, targets: new Set() };
+}
+const VOICE_TO = { all: '所有人都能听到', wolf: '只有狼队友能听到', dead: '只有出局的人和观战者能听到' };
+function voiceUi(v) {
+  const btn = document.getElementById('micBtn');
+  if (btn && v) {
+    btn.classList.toggle('on', v.micOn);
+    btn.disabled = !v.canTalk;
+    btn.title = v.canTalk ? (v.micOn ? `闭麦（现在${VOICE_TO[v.channel]}）` : `开麦（${VOICE_TO[v.channel]}）`) : '现在不能说话';
+    btn.querySelector('span').textContent = v.micOn ? '闭麦' : '开麦';
+    btn.classList.toggle('wolf', v.channel === 'wolf');
+  }
+  const un = document.getElementById('voiceUnlock');
+  if (un) un.hidden = !v?.needGesture;
+  const speaking = v?.speaking || new Set();
+  document.querySelectorAll('[data-uid]').forEach((el) => el.classList.toggle('speaking', speaking.has(el.dataset.uid)));
+  // 天黑了 / 出局了，麦克风被自动关掉时提示一下
+  if (v && L.lastMic && !v.micOn && !L.userMicOff) toast('现在不能说话，麦克风已关闭');
+  L.lastMic = !!v?.micOn;
+  L.userMicOff = false;
+}
+async function toggleMic() {
+  if (!L.voice) return;
+  L.userMicOff = L.voice.status().micOn;
+  try {
+    await L.voice.toggle();
+  } catch (e) {
+    L.userMicOff = false;
+    toast(e?.name === 'NotAllowedError' ? '没有麦克风权限，请在浏览器设置里允许这个网站使用麦克风' : `打不开麦克风：${e?.message || e}`, true);
+  }
 }
 
 // ---------- 等待房间 ----------
@@ -273,7 +321,7 @@ function renderWaiting() {
     if (!p) { seats.push(`<div class="lseat vacant"><div class="ls-no">${s + 1}</div><div class="avatar lg ghost"></div><div class="ls-name muted">等待加入</div></div>`); continue; }
     const host = p.user_id === room.host;
     seats.push(`
-      <div class="lseat${p.user_id === S.uid ? ' mine' : ''}">
+      <div class="lseat${p.user_id === S.uid ? ' mine' : ''}" data-uid="${p.user_id}">
         <div class="ls-no">${s + 1}</div>
         ${host ? `<span class="crown" title="房主">${ICON.crown}</span>` : ''}
         <div class="avatar lg${p.is_admin ? ' is-admin' : ''}">${initial(p.name)}</div>
@@ -473,7 +521,7 @@ function renderGame() {
     const selectable = ui.pick && p.alive;
     const delta = fin ? res.beans[p.seat] : null;
     return `
-      <button class="lcard${p.alive ? '' : ' dead'}${p.user_id === S.uid ? ' mine' : ''}${L.sel === p.seat ? ' sel' : ''}${selectable ? ' pickable' : ''}${role ? ` r-${role}` : ''}" data-seat="${p.seat}" ${selectable ? '' : 'tabindex="-1"'}>
+      <button class="lcard${p.alive ? '' : ' dead'}${p.user_id === S.uid ? ' mine' : ''}${L.sel === p.seat ? ' sel' : ''}${selectable ? ' pickable' : ''}${role ? ` r-${role}` : ''}" data-seat="${p.seat}" data-uid="${p.user_id}" ${selectable ? '' : 'tabindex="-1"'}>
         <span class="lc-no">${p.seat + 1}</span>
         ${p.acted ? '<span class="lc-acted" title="已操作">✓</span>' : ''}
         ${pickCount[p.seat] ? `<span class="lc-picks" title="狼队友选了他">🐺×${pickCount[p.seat]}</span>` : ''}
@@ -593,7 +641,11 @@ function phaseFx(prev, cur) {
 function chatShell() {
   return `
     <aside class="lchat${L.chatOpen ? ' open' : ''}" id="lchat">
-      <button class="lchat-toggle" id="lchatToggle">${ICON.chat}<span>聊天</span><i class="chat-badge${L.unread ? ' on' : ''}">${L.unread || ''}</i></button>
+      <div class="lchat-bar">
+        <button class="lvoice-unlock" id="voiceUnlock" hidden>🔈 点一下开启声音</button>
+        <button class="lmic" id="micBtn" disabled title="现在不能说话"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v4"/></svg><span>开麦</span></button>
+        <button class="lchat-toggle" id="lchatToggle">${ICON.chat}<span>聊天</span><i class="chat-badge${L.unread ? ' on' : ''}">${L.unread || ''}</i></button>
+      </div>
       <div class="lchat-body">
         <div class="lchat-list" id="lchatList"></div>
         <form class="lchat-form" id="lchatForm"><input id="lchatInput" maxlength="100" autocomplete="off"><button class="btn primary sm">发送</button></form>
@@ -626,6 +678,10 @@ function renderChat() {
   }
 }
 function bindChat() {
+  const mic = document.getElementById('micBtn');
+  if (mic) mic.onclick = toggleMic;
+  const un = document.getElementById('voiceUnlock');
+  if (un) un.onclick = () => L.voice?.unlock();
   const t = document.getElementById('lchatToggle');
   if (t) t.onclick = () => {
     L.chatOpen = !L.chatOpen; L.unread = 0;

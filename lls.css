@@ -299,3 +299,18 @@ html[data-game="lls"] .room-nav { background: rgba(14, 11, 26, .7); }
 .re-btn:disabled { opacity: .3; cursor: default; }
 @media (max-width: 520px) { .re-rows { grid-template-columns: 1fr; } }
 .avatar.ghost { background: transparent; border: 1.5px dashed var(--border-2); box-shadow: none; }
+
+/* 语音 */
+.lchat-bar { display: flex; align-items: center; gap: 8px; }
+.lmic { display: inline-flex; align-items: center; gap: 6px; height: 44px; padding: 0 16px; border-radius: 99px; cursor: pointer;
+  border: 1px solid var(--border-2); background: #1E1838; color: var(--text-2); font: 600 14px var(--sans); box-shadow: 0 8px 26px rgba(0, 0, 0, .45);
+  transition: background .2s, color .2s, border-color .2s, box-shadow .2s; }
+.lmic:disabled { opacity: .45; cursor: not-allowed; }
+.lmic.on { background: #2D6A45; border-color: #5FD18C; color: #E8FFF0; box-shadow: 0 0 0 3px rgba(95, 209, 140, .25), 0 8px 26px rgba(0, 0, 0, .45); }
+.lmic.on.wolf { background: #8A2328; border-color: #FF7A7F; color: #FFE8E9; box-shadow: 0 0 0 3px rgba(229, 72, 77, .3), 0 8px 26px rgba(0, 0, 0, .45); }
+.lmic.on svg { animation: pulse 1.4s infinite; }
+.lvoice-unlock { height: 36px; padding: 0 12px; border-radius: 99px; border: 1px solid var(--accent); background: rgba(226, 184, 87, .15); color: var(--accent-ink); font: 600 13px var(--sans); cursor: pointer; }
+@keyframes speakRing { 0%, 100% { box-shadow: 0 0 0 3px rgba(95, 209, 140, .9), 0 0 16px rgba(95, 209, 140, .6); } 50% { box-shadow: 0 0 0 5px rgba(95, 209, 140, .5), 0 0 26px rgba(95, 209, 140, .8); } }
+.lcard.speaking .avatar, .lseat.speaking .avatar { animation: speakRing .9s ease-in-out infinite; }
+.lcard.speaking::after, .lseat.speaking::after { content: "🎙"; position: absolute; right: 8px; bottom: 8px; font-size: 13px; }
+@media (max-width: 860px) { .lmic span { display: none; } .lmic { padding: 0 14px; } }
