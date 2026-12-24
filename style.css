@@ -336,6 +336,7 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .mode-tile:active { transform: translateY(-1px) scale(.99); }
 .mode-tile.loading { pointer-events: none; opacity: .7; }
 .mode-tile > * { position: relative; }
+.mode-tile.wide { grid-column: 1 / -1; padding: 16px 22px; }
 .tile-body { flex: 1; min-width: 0; }
 .tile-title { font-family: var(--serif); font-size: 21px; font-weight: 500; }
 .tile-desc { font-size: 13px; color: var(--muted); margin-top: 4px; }
@@ -556,6 +557,11 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .thinking i:nth-child(2) { animation-delay: .15s; }
 .thinking i:nth-child(3) { animation-delay: .3s; }
 .delta { margin-bottom: 4px; font-size: 15px; }
+/* 结算时剩的牌可能很多，放到名字下面，不压住名字 */
+.game.finished .pod-left, .game.finished .pod-right { flex-direction: column; gap: 8px; }
+.game.finished .pod-left { align-items: flex-start; }
+.game.finished .pod-right { align-items: flex-end; }
+@media (min-width: 900px) { .game.finished .pod-play .mini-cards { --mw: 36px; } }
 
 .bottom-cards { display: flex; align-items: center; gap: 10px; padding: 6px 12px; border-radius: 99px; background: var(--strip-bg); border: 1px solid var(--strip-border); perspective: 600px; }
 .bottom-cards .lbl { font-size: 12px; color: var(--on-felt-muted); }
@@ -575,6 +581,10 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .result-sub { font-size: 13px; color: var(--muted); }
 .result-sub b { color: var(--accent-2); }
 .result-delta { font-size: 24px; margin: 2px 0 6px; }
+.last-hand { --mw: 36px; display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: 460px; padding: 10px 16px 12px; border-radius: 14px; background: var(--bg); border: 1px solid var(--border); }
+.last-hand .mini-cards { --mw: 36px; }
+.lh-label { font-size: 13px; color: var(--muted); }
+.lh-label b { color: var(--text); }
 
 .my-area { padding: 4px 12px calc(14px + env(safe-area-inset-bottom)); max-width: 1180px; width: 100%; margin: 0 auto; }
 .my-act { min-height: calc(var(--mw) * 1.4 + 6px); display: flex; flex-direction: column; align-items: center; justify-content: center; }
@@ -1143,6 +1153,8 @@ textarea#annText { height: 84px; padding: 10px 12px; resize: vertical; line-heig
   .table-status.my-turn { font-size: 19px; }
   .result { padding: 16px 18px; }
   .result-title { font-size: 24px; }
+  .last-hand { padding: 8px 10px 10px; }
+  .last-hand .mini-cards { --mw: 28px; }
   .controls .btn { min-width: 62px; height: 36px; padding: 0 12px; }
   .hand .card.sel { transform: translateY(-12px); }
   .ar-head { grid-template-columns: 1fr; }

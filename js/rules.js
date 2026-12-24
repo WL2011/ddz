@@ -1,4 +1,6 @@
 // 牌：整数 id，0..53 为一副牌，两副牌为 0..107
+// 67 娱乐模式：decks = 14，只有 6 和 7，炸弹固定 4 张
+export const FUN = 14;
 // 点数：3..15 对应 3..2，16 小王，17 大王
 export const rank = (c) => {
   const x = c % 54;
@@ -85,7 +87,7 @@ export function classify(cards, decks, special = true) {
     if (L === 1) add('single', r);
     else if (L === 2) add('pair', r);
     else if (L === 3) add('triple', r);
-    else if (L >= 4 && r <= 15) add('bomb', r);
+    else if (L >= 4 && r <= 15 && (decks !== FUN || L === 4)) add('bomb', r);
   }
 
   // 自定义：一张 6 + 一张 7、一张 7 + 一张 8 也算对子，大小夹在两个对子之间
@@ -160,7 +162,7 @@ export function hints(hand, last, decks, special = true) {
   const res = [];
 
   if (!last) {
-    for (const r of asc) res.push(cnt(r) >= 4 && r <= 15 ? by[r].slice() : by[r].slice(0, Math.min(3, cnt(r))));
+    for (const r of asc) res.push(cnt(r) >= 4 && r <= 15 ? by[r].slice(0, decks === FUN ? 4 : undefined) : by[r].slice(0, Math.min(3, cnt(r))));
     return res.filter((h) => choosePlay(h, null, decks, special));
   }
 
@@ -236,7 +238,7 @@ export function hints(hand, last, decks, special = true) {
       size = r > last.r ? last.len : last.len + 1;
       if (size < 4) size = 4;
     }
-    if (cnt(r) >= size) bombs.push(by[r].slice(0, size));
+    if (cnt(r) >= size && (decks !== FUN || size === 4)) bombs.push(by[r].slice(0, size));
   }
   bombs.sort((a, b) => a.length - b.length || rank(a[0]) - rank(b[0]));
   res.push(...bombs);

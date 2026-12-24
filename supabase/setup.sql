@@ -166,7 +166,7 @@ create table if not exists public.ddz_rooms (
   id uuid primary key default gen_random_uuid(),
   name text not null,
   host uuid not null,
-  decks int not null default 1,
+  decks int not null default 1,             -- 1 / 2 副牌；14 = 67 娱乐模式（只有 6 和 7，不算欢乐豆、不翻倍）
   min_players int not null,
   max_players int not null,
   status text not null default 'waiting',   -- waiting / bidding / playing / finished
@@ -377,7 +377,7 @@ begin
   elsif t = 'triple1' then ok := total = 4 and cnt[r] = 3;
   elsif t = 'triple2' then
     ok := total = 5 and cnt[r] = 3 and exists (select 1 from generate_series(3, 17) s where cnt[s] = 2);
-  elsif t = 'bomb' then ok := total >= 4 and r <= 15 and cnt[r] = total;
+  elsif t = 'bomb' then ok := total >= 4 and r <= 15 and cnt[r] = total and (decks <> 14 or total = 4); -- 娱乐模式炸弹固定 4 张
   elsif t = 'four2' then ok := decks = 1 and total = 6 and cnt[r] = 4;
   elsif t = 'four22' then
     ok := decks = 1 and total = 8 and cnt[r] = 4
@@ -477,13 +477,23 @@ end $$;
 create or replace function public._ddz_deal(rid uuid) returns void
 language plpgsql security definer set search_path = public as $$
 declare
-  r ddz_rooms; n int; deck int[]; bcount int; per int; pl record;
+  r ddz_rooms; n int; deck int[]; bcount int; per int; total int; pl record;
 begin
   select * into r from ddz_rooms where id = rid;
   select count(*) into n from ddz_players where room_id = rid;
-  select array_agg(c order by random()) into deck from generate_series(0, 54 * r.decks - 1) c;
   bcount := case n when 3 then 3 when 4 then 8 when 5 then 8 else 6 end;
-  per := (54 * r.decks - bcount) / n;
+  if r.decks = 14 then
+    -- 67 娱乐模式：张数和普通局一样，6 和 7 各一半（每副牌里 12-15 是 6，16-19 是 7）
+    total := case when n = 3 then 54 else 108 end;
+    select array_agg(c order by random()) into deck from (
+      select k * 54 + 12 + b * 4 + s as c, row_number() over (partition by b order by k, s) as i
+      from generate_series(0, 13) k, generate_series(0, 1) b, generate_series(0, 3) s) x
+    where i <= total / 2;
+  else
+    total := 54 * r.decks;
+    select array_agg(c order by random()) into deck from generate_series(0, total - 1) c;
+  end if;
+  per := (total - bcount) / n;
   delete from ddz_hands where room_id = rid;
   for pl in select user_id, seat from ddz_players where room_id = rid order by seat loop
     insert into ddz_hands(room_id, user_id, cards) values (rid, pl.user_id, deck[pl.seat * per + 1 : (pl.seat + 1) * per]);
@@ -542,7 +552,7 @@ begin
   else
     spring := (select plays from ddz_players where room_id = rid and seat = r.landlord_seat) = 1;
   end if;
-  mult := r.multiplier * case when spring then 2 else 1 end;
+  mult := r.multiplier * case when spring and r.decks <> 14 then 2 else 1 end;
   unit := greatest(r.bid, 1) * mult;
 
   update ddz_players set score = score + case
@@ -558,9 +568,9 @@ begin
     from ddz_players p join ddz_hands h on h.room_id = p.room_id and h.user_id = p.user_id
     where p.room_id = rid;
 
-  -- 欢乐豆：每分 bean_rate 豆（房主设置），最多输光
+  -- 欢乐豆：每分 bean_rate 豆（房主设置），最多输光；娱乐模式不算豆
   for pl in select user_id, seat, name from ddz_players where room_id = rid loop
-    d := coalesce((deltas->>(pl.seat::text))::int, 0) * r.bean_rate;
+    d := case when r.decks = 14 then 0 else coalesce((deltas->>(pl.seat::text))::int, 0) * r.bean_rate end;
     perform _hub_wallet(pl.user_id, pl.name);
     select beans into oldb from hub_wallets where user_id = pl.user_id for update;
     newb := greatest(0, oldb + d);
@@ -581,7 +591,7 @@ end $$;
 drop function if exists public.ddz_create_room(text, text, text);
 create or replace function public.ddz_create_room(p_name text, p_room_name text, p_mode text, p_special boolean default true) returns uuid
 language plpgsql security definer set search_path = public as $$
-declare uid uuid := _hub_uid(); rid uuid; nm text := _hub_name_for(uid, p_name); multi boolean := p_mode = 'multi'; lk hub_config;
+declare uid uuid := _hub_uid(); rid uuid; nm text := _hub_name_for(uid, p_name); multi boolean := p_mode = 'multi'; fun boolean := p_mode = 'fun'; lk hub_config;
 begin
   -- 管理员暂停了创建房间（管理员自己不受限制）
   select * into lk from hub_config where id = 1;
@@ -593,10 +603,10 @@ begin
   delete from ddz_spectators where user_id = uid;
   perform _hub_wallet(uid, nm);
   delete from ddz_rooms where updated_at < now() - interval '6 hours';
-  insert into ddz_rooms(name, host, decks, min_players, max_players, allow_special)
+  insert into ddz_rooms(name, host, decks, min_players, max_players, allow_special, bean_rate)
   values (coalesce(nullif(left(btrim(coalesce(p_room_name, '')), 20), ''), nm || '的房间'), uid,
-          case when multi then 2 else 1 end, case when multi then 4 else 3 end, case when multi then 6 else 3 end,
-          coalesce(p_special, true))
+          case when fun then 14 when multi then 2 else 1 end, case when multi then 4 else 3 end, case when multi or fun then 6 else 3 end,
+          fun or coalesce(p_special, true), case when fun then 0 else 100 end)
   returning id into rid;
   insert into ddz_players(room_id, user_id, seat, name) values (rid, uid, 0, nm);
   return rid;
@@ -667,6 +677,7 @@ begin
   if not found then raise exception '房间不存在'; end if;
   if r.host <> _hub_uid() then raise exception '只有房主可以设置'; end if;
   if r.status in ('bidding', 'playing') then raise exception '对局进行中，不能修改'; end if;
+  if r.decks = 14 then raise exception '娱乐模式一直开启特殊牌'; end if;
   update ddz_rooms set allow_special = coalesce(p_on, true), ver = ver + 1, updated_at = now() where id = p_room;
 end $$;
 
@@ -678,6 +689,7 @@ begin
   if not found then raise exception '房间不存在'; end if;
   if r.host <> _hub_uid() then raise exception '只有房主可以设置'; end if;
   if r.status in ('bidding', 'playing') then raise exception '对局进行中，不能修改'; end if;
+  if r.decks = 14 then raise exception '娱乐模式不算欢乐豆'; end if;
   if p_rate is null or p_rate < 1 or p_rate > 10000 then raise exception '每分欢乐豆需要在 1 到 10000 之间'; end if;
   update ddz_rooms set bean_rate = p_rate, ver = ver + 1, updated_at = now() where id = p_room;
 end $$;
@@ -770,6 +782,7 @@ begin
   p := p || jsonb_build_object('seat', me, 'cards', to_jsonb(p_cards));
   -- 炸弹、王炸、676767 翻倍，67676767 翻 4 倍；AK47、6767 不翻倍
   mult := r.multiplier * case
+    when r.decks = 14 then 1 -- 娱乐模式不翻倍
     when p->>'t' in ('bomb', 'rocket') then 2
     when p->>'t' = 'b67' and p->>'r' = '3' then 2
     when p->>'t' = 'b67' and p->>'r' = '4' then 4
