@@ -462,8 +462,9 @@ async function roomAct(fn, args) {
 function logText(e) {
   if (e.kind === 'night') return e.dead.length ? `第 ${e.day} 夜：${e.dead.map(seatName).join('、')} 死亡` : `第 ${e.day} 夜：平安夜，没有人死亡`;
   if (e.kind === 'vote') {
-    const n = Object.keys(e.votes || {}).length;
-    return e.out === null || e.out === undefined ? `第 ${e.day} 天投票：平票或无人投票，没有人出局（${n} 人投票）` : `第 ${e.day} 天投票：${seatName(e.out)} 被放逐`;
+    const n = Object.values(e.votes || {}).filter((x) => x !== null).length;
+    const why = !n ? '没有人投票' : e.blank > n ? `${e.blank} 人弃票、${n} 人投票，弃票更多，投票无效` : '平票';
+    return e.out === null || e.out === undefined ? `第 ${e.day} 天投票：${why}，没有人出局` : `第 ${e.day} 天投票：${seatName(e.out)} 被放逐`;
   }
   if (e.kind === 'shot') return e.target === null || e.target === undefined ? `猎人 ${seatName(e.seat)} 没有开枪` : `猎人 ${seatName(e.seat)} 开枪带走了 ${seatName(e.target)}`;
   return '';
@@ -520,7 +521,7 @@ function actionUI() {
   }
   if (room.phase === 'vote') {
     if (mine) return { hint: mine.kind === 'abstain' ? '你弃票了，可以改。' : `你投给了 ${mine.target + 1}号，可以改。`, buttons: need('改投', 'vote') + btn('弃票', 'abstain'), pick: true };
-    return { hint: '选一个人投票放逐。票数最多的出局，平票没人出局。', buttons: need('投给', 'vote', 'primary') + btn('弃票', 'abstain'), pick: true };
+    return { hint: '选一个人投票放逐。票数最多的出局；平票，或者弃票的人更多（没投也算弃票），没人出局。', buttons: need('投给', 'vote', 'primary') + btn('弃票', 'abstain'), pick: true };
   }
   return { hint: '' };
 }

@@ -1772,6 +1772,7 @@ $$;
 create or replace function public._lls_next(p_room uuid) returns void
 language plpgsql security definer set search_path = public as $$
 declare r lls_rooms; s jsonb; a record; votes jsonb := '{}'; top int; topc int; second int; ex int; hs int;
+  voted int := 0; blank int := 0;
 begin
   select * into r from lls_rooms where id = p_room for update;
   if r.status <> 'playing' then return; end if;
@@ -1803,9 +1804,12 @@ begin
     perform _lls_set_phase(p_room, 'vote', 30);
 
   elsif r.phase = 'vote' then
-    for a in select p.seat, x.target from lls_actions x join lls_players p on p.room_id = x.room_id and p.user_id = x.user_id
-             where x.room_id = p_room and x.day = r.day and x.phase = 'vote' and x.kind = 'vote' loop
+    -- 每个活人投了谁；弃票和到时间没投的都记成 null，算弃票
+    for a in select p.seat, x.target from lls_players p left join lls_actions x on x.room_id = p.room_id and x.user_id = p.user_id
+               and x.day = r.day and x.phase = 'vote' and x.kind = 'vote'
+             where p.room_id = p_room and p.alive order by p.seat loop
       votes := votes || jsonb_build_object(a.seat::text, a.target);
+      if a.target is null then blank := blank + 1; else voted := voted + 1; end if;
     end loop;
     select target, count(*) into top, topc from lls_actions
       where room_id = p_room and day = r.day and phase = 'vote' and kind = 'vote' and target is not null
@@ -1813,9 +1817,9 @@ begin
     select count(*) into second from (
       select target from lls_actions where room_id = p_room and day = r.day and phase = 'vote' and kind = 'vote' and target is not null
       group by target having count(*) = topc) t;
-    ex := case when top is not null and second = 1 then top end;   -- 平票没人出局
+    ex := case when top is not null and second = 1 and blank <= voted then top end;   -- 平票、或者弃票的比投票的多，没人出局
     if ex is not null then update lls_players set alive = false where room_id = p_room and seat = ex; end if;
-    perform _lls_log(p_room, jsonb_build_object('kind', 'vote', 'day', r.day, 'votes', votes, 'out', ex));
+    perform _lls_log(p_room, jsonb_build_object('kind', 'vote', 'day', r.day, 'votes', votes, 'out', ex, 'voted', voted, 'blank', blank));
     perform _lls_hunter_or(p_room, case when ex is null then '{}'::int[] else array[ex] end, null, 'night');
 
   elsif r.phase = 'hunter' then
