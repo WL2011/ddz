@@ -1665,20 +1665,29 @@ begin
   perform _lls_set_phase(p_room, 'day', least(180, 60 + n * 12));
 end $$;
 
--- 判断胜负（屠边）：狼全死 → 好人赢；村民全死或神职全死 → 狼人赢
+-- 这局用不用「屠边」：开局时村民和神职都至少有 2 个才用。只有一个预言家之类的小局用屠边，死一个人狼就赢了，不合理
+create or replace function public._lls_sides(p_room uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select count(*) filter (where role = 'villager') >= 2
+     and count(*) filter (where role in ('seer', 'witch', 'hunter', 'guard')) >= 2
+  from lls_roles where room_id = p_room
+$$;
+
+-- 判断胜负：狼全死 → 好人赢。狼人赢：屠边局是村民全死或神职全死；其他局是活着的狼不比活着的好人少
 create or replace function public._lls_winner(p_room uuid) returns text
 language sql stable security definer set search_path = public as $$
-  -- 开局时有的那一类（村民 / 神职）全死了狼人才赢；没配神职的局就只看村民，反过来也一样
   with a as (
-    select r.role, p.alive from lls_players p join lls_roles r using (room_id, user_id) where p.room_id = p_room
+    select count(*) filter (where r.role = 'wolf') as wolf,
+           count(*) filter (where r.role = 'villager') as villager,
+           count(*) filter (where r.role not in ('wolf', 'villager')) as god
+    from lls_players p join lls_roles r using (room_id, user_id) where p.room_id = p_room and p.alive
   )
   select case
-    when not exists (select 1 from a where role = 'wolf' and alive) then 'good'
-    when not exists (select 1 from a where role <> 'wolf' and alive) then 'wolf'
-    when exists (select 1 from a where role = 'villager') and not exists (select 1 from a where role = 'villager' and alive) then 'wolf'
-    when exists (select 1 from a where role in ('seer', 'witch', 'hunter', 'guard'))
-     and not exists (select 1 from a where role in ('seer', 'witch', 'hunter', 'guard') and alive) then 'wolf'
-  end
+    when wolf = 0 then 'good'
+    when villager + god = 0 then 'wolf'
+    when _lls_sides(p_room) then case when villager = 0 or god = 0 then 'wolf' end
+    when wolf >= villager + god then 'wolf'
+  end from a
 $$;
 
 create or replace function public._lls_finish(p_room uuid, p_winner text) returns void
@@ -1718,7 +1727,10 @@ begin
   select p.seat into hs from lls_players p join lls_roles r using (room_id, user_id)
   where p.room_id = p_room and r.role = 'hunter' and p.seat = any (coalesce(p_dead, '{}'))
     and p.seat is distinct from p_poisoned limit 1;
-  if hs is not null and _lls_winner(p_room) is null then
+  -- 人数打平本来算狼赢，但猎人这一枪可能翻盘，所以先让他开枪
+  if hs is not null and (_lls_winner(p_room) is null or (not _lls_sides(p_room)
+      and exists (select 1 from lls_players p join lls_roles r using (room_id, user_id) where p.room_id = p_room and p.alive and r.role = 'wolf')
+      and exists (select 1 from lls_players p join lls_roles r using (room_id, user_id) where p.room_id = p_room and p.alive and r.role <> 'wolf'))) then
     update lls_secret set data = data || jsonb_build_object('hunter', hs, 'hunter_next', p_next) where room_id = p_room;
     perform _lls_set_phase(p_room, 'hunter', 20);
   else
@@ -1770,8 +1782,12 @@ begin
       where room_id = p_room and day = r.day and phase = 'night' and kind = 'guard' limit 1;
     update lls_secret set data = data || jsonb_build_object('kill', _lls_wolf_target(p_room, r.day), 'guard', a.target)
       where room_id = p_room;
-    -- 女巫阶段固定有，哪怕女巫死了或者药用完了（不然别人能从时间猜出来）
-    perform _lls_set_phase(p_room, 'witch', 20);
+    -- 配了女巫的局，女巫阶段固定有，哪怕女巫死了或者药用完了（不然别人能从时间猜出来）；没配女巫就直接天亮
+    if exists (select 1 from lls_roles where room_id = p_room and role = 'witch') then
+      perform _lls_set_phase(p_room, 'witch', 20);
+    else
+      perform _lls_dawn(p_room);
+    end if;
 
   elsif r.phase = 'witch' then
     select kind, target into a from lls_actions
@@ -2213,7 +2229,7 @@ revoke execute on function public._ddz_deal(uuid), public._ddz_abort(uuid, text)
   public._lls_day(uuid), public._lls_finish(uuid, text), public._lls_after_deaths(uuid, text),
   public._lls_hunter_or(uuid, int[], int, text), public._lls_dawn(uuid), public._lls_next(uuid), public._lls_maybe_early(uuid),
   public._lls_leave_all(uuid), public._lls_role(uuid, uuid), public._lls_seat_user(uuid, int), public._lls_alive_role(uuid, text),
-  public._lls_winner(uuid), public._lls_wolf_target(uuid, int), public._lls_busy(uuid)
+  public._lls_winner(uuid), public._lls_sides(uuid), public._lls_wolf_target(uuid, int), public._lls_busy(uuid)
   from public, anon, authenticated;
 
 -- 最后设置访问密钥和管理员（换成你自己的）：

@@ -170,7 +170,7 @@ html[data-game="lls"] body { background: var(--bg); }
 .lc-role { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: rgba(127, 179, 255, .14); color: #C9DCFF; }
 .lc-role.wolf { background: var(--wolf-soft); color: #FFB3B6; }
 .lc-role.hidden { background: rgba(255, 255, 255, .05); color: var(--faint); }
-.lc-dead { position: absolute; inset: 0; display: grid; place-items: center; font: 900 22px/1 var(--sans); letter-spacing: .3em; color: rgba(229, 72, 77, .8); transform: rotate(-14deg); pointer-events: none; }
+.lc-dead { position: absolute; left: 0; right: 0; top: 18px; height: 56px; display: grid; place-items: center; font: 900 22px/1 var(--sans); letter-spacing: .3em; color: rgba(229, 72, 77, .8); transform: rotate(-14deg); pointer-events: none; }
 .lc-acted { position: absolute; right: 10px; top: 8px; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; background: rgba(127, 211, 150, .2); color: #9BE3B0; }
 .lc-picks { position: absolute; right: 8px; top: 6px; font-size: 11px; padding: 1px 6px; border-radius: 99px; background: var(--wolf-soft); color: #FFB3B6; }
 .lc-check { position: absolute; left: 50%; top: -9px; transform: translateX(-50%); font-size: 11px; font-weight: 700; padding: 1px 8px; border-radius: 99px; }
@@ -204,6 +204,7 @@ html[data-game="lls"] body { background: var(--bg); }
 .lls-result.fresh { animation: popIn .6s var(--spring) both; }
 .lls-result.wolf { border-color: rgba(229, 72, 77, .55); background: radial-gradient(120% 120% at 50% 0%, rgba(229, 72, 77, .3), rgba(23, 18, 48, .9)); }
 .lr-title { font-size: 30px; color: #F6EEDC; }
+.lr-why { font-size: 14px; color: var(--text-2); }
 .lr-me { display: flex; align-items: center; gap: 6px; font-size: 16px; font-weight: 600; }
 
 /* ---------- 聊天 ---------- */

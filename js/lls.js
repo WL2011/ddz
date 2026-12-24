@@ -36,6 +36,26 @@ const compChips = (cfg) => ROLE_ORDER.filter((r) => cfg[r] > 0).map((r) =>
   `<span class="role-chip ${r}">${ROLES[r].icon} ${ROLES[r].name}${cfg[r] > 1 ? ` ×${cfg[r]}` : ''}</span>`).join('');
 const ROLE_MAX = { wolf: 6, villager: 8, seer: 1, witch: 1, hunter: 1, guard: 1 };
 
+// 胜负规则（和数据库 _lls_sides / _lls_winner 一致）：村民和神职都至少 2 个才用屠边
+const godCount = (cfg) => ['seer', 'witch', 'hunter', 'guard'].reduce((n, r) => n + (cfg[r] || 0), 0);
+const isSides = (cfg) => (cfg.villager || 0) >= 2 && godCount(cfg) >= 2;
+const winRule = (cfg) => `狼人全部出局，好人赢；${isSides(cfg) ? '村民全部出局，或者神职全部出局，狼人赢' : '活着的狼人不比好人少，狼人赢'}。`;
+function winWhy(res, players) {
+  if (res.winner === 'good') return '狼人全部出局';
+  const all = {}, alive = {};
+  for (const p of players) {
+    const r = res.roles[p.seat];
+    if (!r) continue;
+    all[r] = (all[r] || 0) + 1;
+    if (p.alive) alive[r] = (alive[r] || 0) + 1;
+  }
+  const v = alive.villager || 0, g = godCount(alive), w = alive.wolf || 0;
+  if (!v && !g) return '好人全部出局';
+  if (isSides(all) && !v) return '村民全部出局';
+  if (isSides(all) && !g) return '神职全部出局';
+  return w >= v + g ? `剩 ${w} 狼 ${v + g} 好人，狼人数量追平` : '';
+}
+
 // 进入狼人杀页面：换成自己的主题
 function enterTheme() {
   const html = document.documentElement;
@@ -367,6 +387,7 @@ function renderWaiting() {
       </div>
       <div class="lls-opts">
         ${roleCtl}
+        <p class="muted small">${winRule(cfg)}</p>
         ${rateCtl}
         <p class="muted small">赢的阵营每人 +${fmt(rate)} 豆，输的每人 -${fmt(rate)} 豆。豆不够 ${fmt(rate)} 的人不能进局。</p>
       </div>
@@ -552,6 +573,7 @@ function renderGame() {
   const resultBox = fin ? `
     <div class="lls-result ${res.winner}${freshResult ? ' fresh' : ''}">
       <div class="lr-title serif">${res.winner === 'wolf' ? '🐺 狼人阵营胜利' : '🌞 好人阵营胜利'}</div>
+      ${winWhy(res, players) ? `<div class="lr-why">${winWhy(res, players)}</div>` : ''}
       ${m ? `<div class="lr-me">${(res.beans[m.seat] ?? 0) >= 0 ? '你赢了' : '你输了'} · ${beans(Math.abs(res.beans[m.seat] ?? 0))}</div>` : ''}
       <div class="lr-actions">
         ${isHost() && !L.watching ? '<button class="btn primary" id="again">再来一局</button>' : '<div class="waiting-pill"><span class="pulse-dot"></span>等待房主开始下一局</div>'}
