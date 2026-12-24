@@ -1,8 +1,11 @@
 -- 小游戏合集（斗地主 + 狼人杀）Supabase 初始化脚本
--- 在 Supabase 控制台 SQL Editor 中整段运行即可（可重复运行，会清空进行中的房间，账号、欢乐豆、封禁、管理员都会保留）
+-- 在 Supabase 控制台 SQL Editor 中整段运行即可（可重复运行：进行中的房间、账号、欢乐豆、封禁、管理员都会保留）
 -- 命名：hub_ 是两个游戏共用的（账号、欢乐豆、封禁、管理员、设置），ddz_ 是斗地主，lls_ 是狼人杀
 
--- ========== 升级：旧表改名（保留数据），删掉旧的房间表和旧函数 ==========
+-- 以后给已有的表加列：create table 里加上之后，还要在表后面写一句 alter table ... add column if not exists（带默认值），
+-- 因为表已经存在时 create table if not exists 什么都不做
+
+-- ========== 升级：旧表改名（保留数据），删掉没有前缀的旧房间表和旧函数 ==========
 do $$
 declare t text[]; f record;
 begin
@@ -25,13 +28,6 @@ drop table if exists public.hands cascade;
 drop table if exists public.players cascade;
 drop table if exists public.rooms cascade;
 
-drop table if exists public.ddz_spectators cascade;
-drop table if exists public.ddz_photos cascade;
-drop table if exists public.ddz_messages cascade;
-drop table if exists public.ddz_room_secrets cascade;
-drop table if exists public.ddz_hands cascade;
-drop table if exists public.ddz_players cascade;
-drop table if exists public.ddz_rooms cascade;
 
 -- ========== 访问控制（密钥只存哈希；重复运行脚本不会清掉） ==========
 create table if not exists public.hub_config (
@@ -166,7 +162,7 @@ begin
 end $$;
 
 -- ========== 表 ==========
-create table public.ddz_rooms (
+create table if not exists public.ddz_rooms (
   id uuid primary key default gen_random_uuid(),
   name text not null,
   host uuid not null,
@@ -192,7 +188,7 @@ create table public.ddz_rooms (
   updated_at timestamptz not null default now()
 );
 
-create table public.ddz_players (
+create table if not exists public.ddz_players (
   room_id uuid not null references public.ddz_rooms(id) on delete cascade,
   user_id uuid not null,
   seat int not null,
@@ -204,9 +200,9 @@ create table public.ddz_players (
   joined_at timestamptz not null default now(),
   primary key (room_id, user_id)
 );
-create index players_user_idx on public.ddz_players(user_id);
+create index if not exists players_user_idx on public.ddz_players(user_id);
 
-create table public.ddz_hands (
+create table if not exists public.ddz_hands (
   room_id uuid not null,
   user_id uuid not null,
   cards int[] not null,
@@ -215,7 +211,7 @@ create table public.ddz_hands (
 );
 
 -- 观战者（只看不打，看不到任何人的手牌）
-create table public.ddz_spectators (
+create table if not exists public.ddz_spectators (
   room_id uuid not null references public.ddz_rooms(id) on delete cascade,
   user_id uuid not null,
   name text not null,
@@ -223,7 +219,7 @@ create table public.ddz_spectators (
   primary key (room_id, user_id)
 );
 
-create table public.ddz_messages (
+create table if not exists public.ddz_messages (
   id bigserial primary key,
   room_id uuid not null references public.ddz_rooms(id) on delete cascade,
   user_id uuid not null,
@@ -233,17 +229,18 @@ create table public.ddz_messages (
   photo boolean not null default false, -- 管理员发的照片，内容在 ddz_photos
   created_at timestamptz not null default now()
 );
-create index messages_room_idx on public.ddz_messages(room_id, id);
+alter table public.ddz_messages add column if not exists photo boolean not null default false;
+create index if not exists messages_room_idx on public.ddz_messages(room_id, id);
 
 -- 照片内容单独放，实时推送只带消息本身，不带大图
-create table public.ddz_photos (
+create table if not exists public.ddz_photos (
   message_id bigint primary key references public.ddz_messages(id) on delete cascade,
   room_id uuid not null references public.ddz_rooms(id) on delete cascade,
   data text not null
 );
-create index photos_room_idx on public.ddz_photos(room_id, message_id);
+create index if not exists photos_room_idx on public.ddz_photos(room_id, message_id);
 
-create table public.ddz_room_secrets (
+create table if not exists public.ddz_room_secrets (
   room_id uuid primary key references public.ddz_rooms(id) on delete cascade,
   bottom int[]
 );
@@ -254,10 +251,14 @@ alter table public.ddz_players enable row level security;
 alter table public.ddz_hands enable row level security;
 alter table public.ddz_room_secrets enable row level security;
 
+drop policy if exists rooms_read on public.ddz_rooms;
 create policy rooms_read on public.ddz_rooms for select using (public._hub_allowed());
+drop policy if exists players_read on public.ddz_players;
 create policy players_read on public.ddz_players for select using (public._hub_allowed());
+drop policy if exists hands_read_own on public.ddz_hands;
 create policy hands_read_own on public.ddz_hands for select using (user_id = auth.uid());
 alter table public.ddz_messages enable row level security;
+drop policy if exists messages_read on public.ddz_messages;
 create policy messages_read on public.ddz_messages for select using (public._hub_allowed());
 alter table public.ddz_photos enable row level security;
 revoke all on public.ddz_photos from anon, authenticated;
@@ -1435,15 +1436,8 @@ end $$;
 -- =====================================================================
 -- ========== 狼人杀（lls_）：暗牌局，游戏结束前不公开任何人的身份 ==========
 -- =====================================================================
-drop table if exists public.lls_messages cascade;
-drop table if exists public.lls_actions cascade;
-drop table if exists public.lls_secret cascade;
-drop table if exists public.lls_roles cascade;
-drop table if exists public.lls_spectators cascade;
-drop table if exists public.lls_players cascade;
-drop table if exists public.lls_rooms cascade;
 
-create table public.lls_rooms (
+create table if not exists public.lls_rooms (
   id uuid primary key default gen_random_uuid(),
   name text not null,
   host uuid not null,
@@ -1463,7 +1457,9 @@ create table public.lls_rooms (
   updated_at timestamptz not null default now()
 );
 
-create table public.lls_players (
+alter table public.lls_rooms add column if not exists roles jsonb not null default '{}'::jsonb;
+
+create table if not exists public.lls_players (
   room_id uuid not null references public.lls_rooms(id) on delete cascade,
   user_id uuid not null,
   seat int not null,
@@ -1473,9 +1469,9 @@ create table public.lls_players (
   primary key (room_id, user_id),
   unique (room_id, seat)
 );
-create index lls_players_user_idx on public.lls_players(user_id);
+create index if not exists lls_players_user_idx on public.lls_players(user_id);
 
-create table public.lls_spectators (
+create table if not exists public.lls_spectators (
   room_id uuid not null references public.lls_rooms(id) on delete cascade,
   user_id uuid not null,
   name text not null,
@@ -1484,17 +1480,17 @@ create table public.lls_spectators (
 );
 
 -- 以下三张表谁都不能直接读，只能通过 lls_get_state 按身份过滤后拿到
-create table public.lls_roles (
+create table if not exists public.lls_roles (
   room_id uuid not null references public.lls_rooms(id) on delete cascade,
   user_id uuid not null,
   role text not null,                         -- wolf / villager / seer / witch / hunter / guard
   primary key (room_id, user_id)
 );
-create table public.lls_secret (
+create table if not exists public.lls_secret (
   room_id uuid primary key references public.lls_rooms(id) on delete cascade,
   data jsonb not null default '{}'::jsonb     -- 解药/毒药、守卫上一晚、今晚刀口、猎人状态等
 );
-create table public.lls_actions (
+create table if not exists public.lls_actions (
   room_id uuid not null references public.lls_rooms(id) on delete cascade,
   day int not null,
   phase text not null,
@@ -1506,7 +1502,7 @@ create table public.lls_actions (
   primary key (room_id, day, phase, user_id)
 );
 
-create table public.lls_messages (
+create table if not exists public.lls_messages (
   id bigserial primary key,
   room_id uuid not null references public.lls_rooms(id) on delete cascade,
   user_id uuid not null,
@@ -1516,7 +1512,7 @@ create table public.lls_messages (
   text text not null,
   created_at timestamptz not null default now()
 );
-create index lls_messages_room_idx on public.lls_messages(room_id, id);
+create index if not exists lls_messages_room_idx on public.lls_messages(room_id, id);
 
 alter table public.lls_rooms enable row level security;
 alter table public.lls_players enable row level security;
@@ -1540,9 +1536,13 @@ language sql stable security definer set search_path = public as $$
     else false end
 $$;
 
+drop policy if exists lls_rooms_read on public.lls_rooms;
 create policy lls_rooms_read on public.lls_rooms for select using (public._hub_allowed());
+drop policy if exists lls_players_read on public.lls_players;
 create policy lls_players_read on public.lls_players for select using (public._hub_allowed());
+drop policy if exists lls_spectators_read on public.lls_spectators;
 create policy lls_spectators_read on public.lls_spectators for select using (public._hub_allowed());
+drop policy if exists lls_messages_read on public.lls_messages;
 create policy lls_messages_read on public.lls_messages for select
   using (public._hub_allowed() and public._lls_can_read(room_id, channel));
 
@@ -1563,6 +1563,7 @@ language sql security definer set search_path = public as $$
   update lls_rooms set ver = ver + 1, updated_at = now() where id = p_room
 $$;
 
+drop function if exists public._lls_preset(int);
 -- 各人数局的身份配置
 -- 标准板子
 create or replace function public._lls_default_roles(p_size int) returns jsonb
@@ -1573,6 +1574,8 @@ language sql immutable as $$
     when 12 then '{"wolf":4,"villager":4,"seer":1,"witch":1,"hunter":1,"guard":1}'::jsonb
   end
 $$;
+-- 自定义角色之前开的房间，补上标准配置
+update public.lls_rooms set roles = public._lls_default_roles(size) where roles = '{}'::jsonb and size in (6, 9, 12);
 
 -- 角色配置展开成身份列表
 create or replace function public._lls_role_list(p_roles jsonb) returns text[]
