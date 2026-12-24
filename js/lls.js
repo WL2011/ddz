@@ -9,7 +9,7 @@ export const ROLES = {
   wolf: { name: '狼人', icon: '🐺', team: 'wolf', desc: '每晚和狼队友一起刀一个人。白天藏好身份，别被投出去。' },
   villager: { name: '村民', icon: '🧑‍🌾', team: 'good', desc: '没有技能，靠发言和投票找出狼人。' },
   seer: { name: '预言家', icon: '🔮', team: 'good', desc: '每晚查验一名玩家，知道他是好人还是狼人。' },
-  witch: { name: '女巫', icon: '🧪', team: 'good', desc: '一瓶解药、一瓶毒药，每晚最多用一瓶；不能自救。' },
+  witch: { name: '女巫', icon: '🧪', team: 'good', desc: '一瓶解药、一瓶毒药，每晚最多用一瓶；自己被刀也可以救。' },
   hunter: { name: '猎人', icon: '🏹', team: 'good', desc: '被狼刀死或被投票出局时，可以开枪带走一人（被毒死不能开枪）。' },
   guard: { name: '守卫', icon: '🛡️', team: 'good', desc: '每晚守护一人不被狼刀；不能连续两晚守同一个人。' },
 };
@@ -505,11 +505,11 @@ function actionUI() {
     if (mine) return { hint: mine.kind === 'save' ? `你救了 ${mine.target + 1}号` : mine.kind === 'poison' ? `你毒了 ${mine.target + 1}号` : '今晚你没有用药' };
     const victim = info.victim;
     const parts = [];
-    if (info.antidote) parts.push(victim === null || victim === undefined ? '今晚没有人被刀（或者你不知道）。' : `今晚 ${seatName(victim)} 被刀了。`);
+    if (info.antidote) parts.push(victim === null || victim === undefined ? '今晚没有人被刀（或者你不知道）。' : victim === m.seat ? '今晚你被刀了，可以用解药救自己。' : `今晚 ${seatName(victim)} 被刀了。`);
     else parts.push('解药已经用掉了，看不到刀口。');
     return {
       hint: parts.join('') + `${info.poison ? '可以选一个人毒他。' : '毒药已经用掉了。'}`,
-      buttons: (info.antidote && victim !== null && victim !== undefined && victim !== m.seat ? btn(`救 ${victim + 1}号`, 'save', 'primary') : '')
+      buttons: (info.antidote && victim !== null && victim !== undefined ? btn(victim === m.seat ? '救自己' : `救 ${victim + 1}号`, 'save', 'primary') : '')
         + (info.poison ? need('毒', 'poison', 'danger') : '') + btn('不用药', 'skip'),
       pick: info.poison,
     };

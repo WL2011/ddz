@@ -2067,7 +2067,6 @@ begin
       if p_kind = 'save' then
         if not coalesce((s->>'antidote')::boolean, false) then raise exception '解药已经用掉了'; end if;
         if k is null then raise exception '今晚没有人被刀'; end if;
-        if k = me.seat then raise exception '女巫不能自救'; end if;
         p_target := k;
       elsif p_kind = 'poison' then
         if not coalesce((s->>'poison')::boolean, false) then raise exception '毒药已经用掉了'; end if;
