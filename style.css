@@ -1058,6 +1058,36 @@ body.fx-burst #app { animation: akBurst .12s linear .55s 9; }
 textarea#annText { height: 84px; padding: 10px 12px; resize: vertical; line-height: 1.5; }
 #banAnnText:disabled { opacity: .45; }
 
+/* ========== 管理员照片 ========== */
+.chat-photo {
+  flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; cursor: pointer;
+  border: 1px solid var(--border); background: var(--surface); color: var(--muted); transition: color .15s, border-color .15s, transform .15s;
+}
+.chat-photo:hover { color: var(--accent); border-color: var(--accent); }
+.chat-photo:active { transform: scale(.92); }
+.chat-photo.busy { animation: psBusy .8s ease-in-out infinite alternate; pointer-events: none; }
+@keyframes psBusy { to { opacity: .35; } }
+.msg-photo {
+  display: block; padding: 4px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--muted);
+  cursor: zoom-in; overflow: hidden; font: inherit; font-size: 13px;
+}
+.msg-photo:disabled { cursor: default; }
+.msg-photo span { display: block; padding: 6px 10px; }
+.msg-photo img { display: block; max-width: 180px; max-height: 180px; border-radius: 8px; }
+.photo-show { position: fixed; z-index: 170; pointer-events: none; transform: translate(-50%, -50%); }
+.ps-card {
+  position: relative; padding: 10px 10px 0; background: #fff; color: #3D3D3A; border-radius: 14px; overflow: hidden;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, .45), 0 4px 14px rgba(0, 0, 0, .2);
+  animation: psIn .55s cubic-bezier(.2, 1.3, .4, 1) both;
+}
+.ps-img img { display: block; border-radius: 8px; }
+.ps-cap { padding: 9px 4px 12px; font-size: 14px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ps-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: #D97757; transform-origin: left; animation: psBar 3s linear .55s both; }
+.photo-show.out .ps-card { animation: psOut .4s ease-in both; }
+@keyframes psIn { from { opacity: 0; transform: translateY(50px) scale(.25) rotate(-14deg); } to { opacity: 1; transform: rotate(-1.5deg); } }
+@keyframes psOut { from { opacity: 1; transform: rotate(-1.5deg); } to { opacity: 0; transform: translateY(-40px) scale(.6) rotate(8deg); } }
+@keyframes psBar { from { transform: none; } to { transform: scaleX(0); } }
+
 /* ========== 响应式 ========== */
 @media (max-width: 900px) {
   .hero-row { grid-template-columns: 1fr; }

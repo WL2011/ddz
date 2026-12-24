@@ -33,6 +33,7 @@ const ICON = {
   crown: '<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M3 7l4.5 4L12 4l4.5 7L21 7l-2 12H5z"/></svg>',
   banMark: '<svg class="ban-mark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2.6"/><path d="M5 5l14 14" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>',
   arrow: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>',
+  image: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="m21 16-5-5-9 9"/></svg>',
   chat: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/></svg>',
   ban: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="m5.7 5.7 12.6 12.6"/></svg>',
   shield: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/></svg>',
@@ -1098,6 +1099,7 @@ function mountChat() {
       <div class="chat-list" id="chatList"><div class="chat-empty">还没有消息，打个招呼吧 👋</div></div>
       <div class="chat-quick">${QUICK.map((q) => `<button type="button" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>
       <form class="chat-form" id="chatForm" autocomplete="off">
+        ${S.isAdmin ? `<button class="chat-photo" id="chatPhoto" type="button" title="发照片：在牌桌中间展示 3 秒">${ICON.image}</button><input type="file" id="chatFile" accept="image/*" hidden>` : ''}
         <input id="chatInput" maxlength="100" placeholder="说点什么…" enterkeyhint="send">
         <button class="btn primary sm" type="submit">发送</button>
       </form>
@@ -1114,11 +1116,28 @@ function mountChat() {
     input.value = '';
     sendChat(v);
   };
+  const file = document.getElementById('chatFile');
+  if (file) {
+    document.getElementById('chatPhoto').onclick = () => file.click();
+    file.onchange = () => { const f = file.files[0]; file.value = ''; if (f) sendPhoto(f); };
+    document.getElementById('chatInput').onpaste = (e) => {
+      const f = [...(e.clipboardData?.files || [])].find((x) => x.type.startsWith('image/'));
+      if (f) { e.preventDefault(); sendPhoto(f); }
+    };
+  }
+  document.getElementById('chatList').onclick = (e) => {
+    const b = e.target.closest('[data-photo]');
+    const m = b && S.chat?.msgs.find((x) => String(x.id) === b.dataset.photo);
+    if (m && !photoQueue.some((x) => x.id === m.id)) showPhoto(m);
+  };
 }
 
 function unmountChat() {
   document.getElementById('chat')?.remove();
   S.chat = null;
+  photoQueue.length = 0;
+  photoCache.clear();
+  document.getElementById('photoShow')?.remove();
 }
 
 function toggleChat(open) {
@@ -1170,7 +1189,7 @@ function msgHtml(m) {
       <span class="avatar xs${isAdminUid(m.user_id) ? ' is-admin' : ''}">${initial(m.name)}</span>
       <div class="msg-body">
         <div class="msg-meta">${mine ? '' : `<b>${nameHtml(m.name, isAdminUid(m.user_id))}</b>${isAdminUid(m.user_id) ? adminTag(true) : ''}${m.spectator ? '<span class="chip spec">观战</span>' : ''}`}<time>${hhmm(m.created_at)}</time></div>
-        <div class="msg-text">${esc(m.text)}</div>
+        ${m.photo ? `<button type="button" class="msg-photo" data-photo="${m.id}" title="再看一次"><span>照片</span></button>` : `<div class="msg-text">${esc(m.text)}</div>`}
       </div>
     </div>`;
 }
@@ -1186,13 +1205,15 @@ function addMsgs(list, live) {
     S.chat.lastId = Math.max(S.chat.lastId, m.id);
     S.chat.msgs.push(m);
     if (box) box.insertAdjacentHTML('beforeend', msgHtml(m));
+    if (m.photo) fillThumb(m.id);
   }
   scrollChat(!live || fresh.some((m) => m.user_id === S.uid));
   if (!live) return;
   const now = Date.now();
   for (const m of fresh) {
     if (now - new Date(m.created_at).getTime() > 30000) continue;
-    S.bubbles[m.user_id] = { text: m.text, until: now + 4500, id: m.id };
+    if (m.photo) showPhoto(m);
+    else S.bubbles[m.user_id] = { text: m.text, until: now + 4500, id: m.id };
     if (m.user_id !== S.uid && !S.chat.open) S.chat.unread++;
   }
   updateBadge();
@@ -1213,7 +1234,124 @@ function rerenderChat() {
   const box = document.getElementById('chatList');
   if (!box || !S.chat || !S.chat.msgs.length) return;
   box.innerHTML = S.chat.msgs.map(msgHtml).join('');
+  S.chat.msgs.forEach((m) => { if (m.photo) fillThumb(m.id); });
   scrollChat(true);
+}
+
+// ---------- 管理员照片 ----------
+const PHOTO_MAX = 1280;      // 最长边
+const PHOTO_CHARS = 420000;  // 压缩后的目标大小（约 300 KB）
+const photoCache = new Map();
+const photoQueue = [];
+
+async function shrinkPhoto(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    let side = PHOTO_MAX, q = 0.85, out = '';
+    for (let i = 0; i < 8; i++) {
+      const k = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(img.naturalWidth * k));
+      c.height = Math.max(1, Math.round(img.naturalHeight * k));
+      const g = c.getContext('2d');
+      g.fillStyle = '#fff';
+      g.fillRect(0, 0, c.width, c.height);
+      g.drawImage(img, 0, 0, c.width, c.height);
+      out = c.toDataURL('image/jpeg', q);
+      if (out.length <= PHOTO_CHARS) break;
+      if (q > 0.6) q -= 0.12; else side *= 0.8;
+    }
+    return out;
+  } finally { URL.revokeObjectURL(url); }
+}
+
+async function sendPhoto(file) {
+  const id = S.roomId;
+  const btn = document.getElementById('chatPhoto');
+  if (!id || !btn || btn.disabled) return;
+  btn.disabled = true;
+  btn.classList.add('busy');
+  try {
+    let data;
+    try { data = await shrinkPhoto(file); } catch { toast('这张图片打不开，换一张试试', true); return; }
+    const m = await rpc('ddz_send_photo', { p_room: id, p_data: data });
+    if (m && S.roomId === id) { photoCache.set(m.id, Promise.resolve(data)); addMsgs([m], true); }
+  } catch { /* 已提示 */ } finally {
+    btn.disabled = false;
+    btn.classList.remove('busy');
+  }
+}
+
+function getPhoto(id) {
+  if (!photoCache.has(id)) {
+    photoCache.set(id, S.sb.rpc('ddz_get_photo', { p_id: id }).then(({ data, error }) => {
+      if (error) photoCache.delete(id);
+      return data || null;
+    }));
+  }
+  return photoCache.get(id);
+}
+
+async function fillThumb(id) {
+  const src = await getPhoto(id);
+  const b = document.querySelector(`#chatList [data-photo="${id}"]`);
+  if (!b) return;
+  if (!src) { b.disabled = true; b.innerHTML = '<span>照片已过期</span>'; return; }
+  const img = new Image();
+  img.alt = '照片';
+  img.onload = () => { b.replaceChildren(img); scrollChat(); };
+  img.src = src;
+}
+
+// 一张一张排队放，每张完整展示 3 秒；不挡点击，照样能出牌
+function showPhoto(m) {
+  photoQueue.push(m);
+  if (photoQueue.length === 1) playPhotos();
+}
+
+async function playPhotos() {
+  while (photoQueue.length) {
+    const m = photoQueue[0];
+    const src = await getPhoto(m.id);
+    if (photoQueue[0] !== m) return; // 已经离开房间
+    if (src) await stagePhoto(m, src);
+    if (photoQueue[0] !== m) return;
+    photoQueue.shift();
+  }
+}
+
+async function stagePhoto(m, src) {
+  const img = new Image();
+  img.alt = '';
+  img.src = src;
+  try { await img.decode(); } catch { return; }
+  if (photoQueue[0] !== m) return;
+  // 放在牌桌正中间；等待房间没有牌桌，就放屏幕中间
+  const r = document.querySelector('.board')?.getBoundingClientRect();
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const top = r ? Math.max(0, r.top) : 0;
+  const bottom = r ? Math.min(vh, r.bottom) : vh;
+  const maxW = Math.min(r ? r.width : vw, vw) * 0.92 - 24;
+  const maxH = Math.max(bottom - top, vh * 0.5) - 64;
+  const k = Math.min(maxW / img.naturalWidth, maxH / img.naturalHeight, 3);
+  img.style.width = Math.round(img.naturalWidth * k) + 'px';
+  img.style.height = Math.round(img.naturalHeight * k) + 'px';
+  const el = document.createElement('div');
+  el.id = 'photoShow';
+  el.className = 'photo-show';
+  el.style.left = (r ? r.left + r.width / 2 : vw / 2) + 'px';
+  el.style.top = (top + bottom) / 2 + 'px';
+  el.innerHTML = `<div class="ps-card"><div class="ps-img"></div><div class="ps-cap"><b>${esc(m.name)}</b> 发了一张照片</div><i class="ps-bar"></i></div>`;
+  el.querySelector('.ps-img').append(img);
+  document.body.append(el);
+  const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  await wait(550 + 3000);
+  el.classList.add('out');
+  await wait(400);
+  el.remove();
 }
 
 function bubbleFor(uid) {

@@ -26,6 +26,7 @@ drop table if exists public.players cascade;
 drop table if exists public.rooms cascade;
 
 drop table if exists public.ddz_spectators cascade;
+drop table if exists public.ddz_photos cascade;
 drop table if exists public.ddz_messages cascade;
 drop table if exists public.ddz_room_secrets cascade;
 drop table if exists public.ddz_hands cascade;
@@ -229,9 +230,18 @@ create table public.ddz_messages (
   name text not null,
   text text not null,
   spectator boolean not null default false,
+  photo boolean not null default false, -- 管理员发的照片，内容在 ddz_photos
   created_at timestamptz not null default now()
 );
 create index messages_room_idx on public.ddz_messages(room_id, id);
+
+-- 照片内容单独放，实时推送只带消息本身，不带大图
+create table public.ddz_photos (
+  message_id bigint primary key references public.ddz_messages(id) on delete cascade,
+  room_id uuid not null references public.ddz_rooms(id) on delete cascade,
+  data text not null
+);
+create index photos_room_idx on public.ddz_photos(room_id, message_id);
 
 create table public.ddz_room_secrets (
   room_id uuid primary key references public.ddz_rooms(id) on delete cascade,
@@ -249,6 +259,8 @@ create policy players_read on public.ddz_players for select using (public._hub_a
 create policy hands_read_own on public.ddz_hands for select using (user_id = auth.uid());
 alter table public.ddz_messages enable row level security;
 create policy messages_read on public.ddz_messages for select using (public._hub_allowed());
+alter table public.ddz_photos enable row level security;
+revoke all on public.ddz_photos from anon, authenticated;
 alter table public.ddz_spectators enable row level security;
 revoke all on public.ddz_spectators from anon, authenticated;
 
@@ -887,6 +899,37 @@ begin
   delete from ddz_messages where room_id = p_room
     and id < (select id from ddz_messages where room_id = p_room order by id desc offset 199 limit 1);
   return to_jsonb(m);
+end $$;
+
+-- 管理员发照片：所有人的牌桌中间会放大展示 3 秒
+create or replace function public.ddz_send_photo(p_room uuid, p_data text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := _hub_uid(); nm text; m ddz_messages; spec boolean := false;
+begin
+  if not _hub_is_admin() then raise exception '只有管理员能发照片'; end if;
+  select name into nm from ddz_players where room_id = p_room and user_id = uid;
+  if nm is null then
+    select name into nm from ddz_spectators where room_id = p_room and user_id = uid;
+    spec := nm is not null;
+  end if;
+  if nm is null then raise exception '你不在这个房间'; end if;
+  if length(coalesce(p_data, '')) > 700000 then raise exception '照片太大了'; end if;
+  if coalesce(p_data, '') !~ '^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$' then raise exception '照片格式不对'; end if;
+  insert into ddz_messages(room_id, user_id, name, text, spectator, photo) values (p_room, uid, nm, '[照片]', spec, true) returning * into m;
+  insert into ddz_photos(message_id, room_id, data) values (m.id, p_room, p_data);
+  -- 每个房间只保留最近 20 张照片、200 条消息
+  delete from ddz_photos where room_id = p_room
+    and message_id < (select message_id from ddz_photos where room_id = p_room order by message_id desc offset 19 limit 1);
+  delete from ddz_messages where room_id = p_room
+    and id < (select id from ddz_messages where room_id = p_room order by id desc offset 199 limit 1);
+  return to_jsonb(m);
+end $$;
+
+create or replace function public.ddz_get_photo(p_id bigint) returns text
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform _hub_uid();
+  return (select data from ddz_photos where message_id = p_id);
 end $$;
 
 -- ========== 欢乐豆 ==========
