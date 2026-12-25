@@ -250,6 +250,7 @@ async function main() {
 }
 
 function cleanup() {
+  document.querySelector('.fun-fx')?.remove();
   if (S.onCleanup) { const f = S.onCleanup; S.onCleanup = null; f(); }
   document.documentElement.removeAttribute('data-game');
   if (S.watching && S.roomId) S.sb.rpc('ddz_leave_spectate', { p_room: S.roomId });
@@ -1523,31 +1524,60 @@ function funnyFx({ kind, name }) {
   fxTimer = setTimeout(() => { el.remove(); document.body.classList.remove('fx-shake', 'hard', 'fx-burst'); }, FX_TIME[kind] || 2600);
 }
 
-// 娱乐模式：全屏大字（不挡点击）
-function bigTitle(title, sub, cls = '') {
+// 娱乐模式：每种玩法一张卡。c 是卡的颜色，art 是中间的图案（浅色画在彩色底上）
+const FUN_ART = {
+  six7: { c: '#D2694A', art: `<g transform="rotate(-11 42 64)"><rect x="16" y="26" width="50" height="72" rx="8"/><text x="41" y="79" class="t">6</text></g><g transform="rotate(10 80 60)"><rect class="o" x="54" y="22" width="50" height="72" rx="8"/><text x="79" y="75" class="t">7</text></g>` },
+  big: { c: '#7257A3', art: `<path d="M22 80 13 38l25 19 22-33 22 33 25-19-9 42Z"/><rect x="22" y="87" width="76" height="11" rx="5.5"/><circle cx="13" cy="33" r="6"/><circle cx="60" cy="18" r="6"/><circle cx="107" cy="33" r="6"/><path class="c" d="m60 51 9 12-9 12-9-12Z"/>` },
+  boom: { c: '#BE3B2B', art: `<circle cx="52" cy="72" r="35"/><rect x="68" y="32" width="20" height="15" rx="4" transform="rotate(42 78 40)"/><path class="l" d="M84 33c6-11 15-8 18-17"/><path d="m104 2 3 8 8-2-5 7 6 6-8 0-3 8-3-8-8 0 6-6-4-7 7 2Z"/><path class="lc" d="M33 68a20 20 0 0 1 14-15"/>` },
+  open: { c: '#2F817C', art: `<path d="M6 62c14-23 32-35 54-35s40 12 54 35c-14 23-32 35-54 35S20 85 6 62Z"/><circle class="c" cx="60" cy="62" r="25"/><path d="m60 45 12 17-12 17-12-17Z"/>` },
+  reverse: { c: '#34466E', art: `<rect x="17" y="40" width="54" height="72" rx="8"/><text x="44" y="94" class="t">3</text><path d="m24 33-5-22 13 9 12-16 12 16 13-9-5 22Z"/><g transform="rotate(192 90 84)"><rect class="o" x="74" y="60" width="34" height="48" rx="6"/><text x="91" y="92" class="t s">王</text></g>` },
+  swap: { c: '#3F70AE', art: `<rect x="24" y="34" width="34" height="50" rx="6" transform="rotate(-8 41 59)"/><rect class="o" x="62" y="36" width="34" height="50" rx="6" transform="rotate(8 79 61)"/><path class="l" d="M26 22C44 6 76 6 93 20M94 98c-18 16-50 16-67 2"/><path d="m101 28-17-2 12-13ZM19 92l17 2-12 13Z"/>` },
+  flash: { c: '#C2486F', art: `<path d="M70 4 24 68h28l-10 48 54-68H66Z"/>` },
+  draw: { c: '#4C7F57', art: `<rect class="o" x="42" y="32" width="54" height="76" rx="8" transform="rotate(14 69 70)"/><rect class="o" x="34" y="28" width="54" height="76" rx="8" transform="rotate(4 61 66)"/><rect x="24" y="20" width="54" height="76" rx="8" transform="rotate(-8 51 58)"/><path class="lc" d="M51 43v30M36 58h30"/>` },
+};
+function funCard(key) {
+  const m = R.FUN_MODES[key], a = FUN_ART[key];
+  return `<div class="fd-face fd-front" style="--fc:${a.c}"><svg viewBox="0 0 120 120" aria-hidden="true">${a.art}</svg><b>${m.name}</b><p>${m.desc}</p></div>`;
+}
+function funStage(cls, html) {
   document.querySelector('.fun-fx')?.remove();
   const el = document.createElement('div');
   el.className = `fun-fx ${cls}`;
-  el.innerHTML = `<div class="ff-card"><div class="ff-label">${cls === 'swap' ? '换牌' : '本局玩法'}</div><div class="ff-title serif">${esc(title)}</div><div class="ff-sub">${esc(sub)}</div></div>`;
+  el.innerHTML = html;
   document.body.appendChild(el);
-  const end = () => { el.classList.add('out'); setTimeout(() => el.remove(), 350); };
-  return { el, end };
+  return el;
 }
-// 开局揭晓：玩法名字飞快滚动，最后停在这一局的玩法上
-function funIntro(mode) {
-  const { el, end } = bigTitle('', '');
-  const title = el.querySelector('.ff-title'), sub = el.querySelector('.ff-sub');
-  const names = Object.values(R.FUN_MODES).map((m) => m.name);
-  let i = Math.floor(Math.random() * names.length), step = 0;
-  const roll = () => {
-    if (!el.isConnected) return;
-    if (step++ < 14) { title.textContent = names[i++ % names.length]; setTimeout(roll, 45 + step * step * 0.9); return; }
-    title.textContent = mode.name;
-    sub.textContent = mode.desc;
-    el.classList.add('hit');
-    setTimeout(end, 2300);
-  };
-  roll();
+// 开局揭晓：展开 8 张牌背，挑来挑去抽出一张，翻开就是这一局的玩法，最后收进桌上的玩法标签（不挡点击）
+function funIntro(key) {
+  const n = Object.keys(R.FUN_MODES).length, pick = 2 + Math.floor(Math.random() * (n - 4));
+  const el = funStage('intro', Array.from({ length: n }, (_, i) => {
+    const x = i - (n - 1) / 2;
+    return `<div class="fd${i === pick ? ' pick' : ''}" style="--x:${x};--y:${(x * x).toFixed(2)};--i:${i}"><div class="fd-in"><div class="fd-face fd-back"></div>${i === pick ? funCard(key) : ''}</div></div>`;
+  }).join(''));
+  const cards = [...el.querySelectorAll('.fd')];
+  const at = (ms, f) => setTimeout(() => { if (el.isConnected) f(); }, ms);
+  at(30, () => el.classList.add('spread'));
+  const path = [0, 1, 2, 3, 4, 5, 6, 7, 6, 5, 4, 3, 2].filter((i) => i < n);
+  path.length = path.lastIndexOf(pick) + 1; // 从左扫到右再扫回来，停在抽中的那张
+  path.forEach((c, k) => at(880 + k * 55 + k * k * 3, () => cards.forEach((d, i) => d.classList.toggle('hot', i === c))));
+  const open = 880 + path.length * 55 + path.length ** 2 * 3 + 220;
+  at(open, () => el.classList.add('open'));
+  at(open + 2700, () => {
+    const to = document.querySelector('.fun-line')?.getBoundingClientRect(), from = cards[pick].getBoundingClientRect();
+    if (to) {
+      el.style.setProperty('--tx', `${to.left + to.width / 2 - from.left - from.width / 2}px`);
+      el.style.setProperty('--ty', `${to.top + to.height / 2 - from.top - from.height / 2}px`);
+    }
+    el.classList.add('out');
+  });
+  at(open + 3150, () => el.remove());
+}
+// 乾坤大挪移：每个人一叠牌，绕着桌子转一格
+function swapFx(count) {
+  const el = funStage('swapping', `<div class="sw-ring" style="--turn:${360 / count}deg">${Array.from({ length: count }, (_, i) => `<i style="--a:${(360 / count) * i}deg"><span class="fd-back"></span><span class="fd-back"></span><span class="fd-back"></span></i>`).join('')}</div>
+    <div class="sw-text"><b>乾坤大挪移</b><p>手牌全部传给了下家</p></div>`);
+  setTimeout(() => el.classList.add('out'), 2100);
+  setTimeout(() => el.remove(), 2500);
 }
 
 function confetti() {
@@ -1723,7 +1753,7 @@ function renderTable() {
       <div class="board n${k}">
         <div class="b-top">
           <div class="bottom-cards"><span class="lbl">底牌</span><div class="bc-row">${bottom}</div></div>
-          ${funMode(room) ? `<div class="fun-line"><b>${funMode(room).name}</b>${funMode(room).desc}</div>` : ''}
+          ${funMode(room) ? `<div class="fun-line"><b style="background:${FUN_ART[room.fun || 'six7'].c}">${funMode(room).name}</b>${funMode(room).desc}</div>` : ''}
           ${topPods ? `<div class="top-pods">${topPods}</div>` : ''}
         </div>
         <div class="b-left">${leftPod}</div>
@@ -1768,11 +1798,11 @@ function renderTable() {
   if (fxQueue.length) funnyFx(fxQueue[fxQueue.length - 1]);
   if (funMode(room) && room.status === 'bidding' && S.funRound !== `${room.id}:${room.round}`) {
     S.funRound = `${room.id}:${room.round}`;
-    funIntro(funMode(room));
+    funIntro(room.fun || 'six7');
   }
   if (room.fun === 'swap' && room.message?.startsWith('乾坤大挪移') && S.swapVer !== `${room.id}:${room.ver}`) {
     S.swapVer = `${room.id}:${room.ver}`;
-    setTimeout(bigTitle('乾坤大挪移', '所有人的手牌都传给了下家', 'swap').end, 1900);
+    swapFx(S.st.players.length);
   }
   autoPass(room, my, myTurn, last);
 }
