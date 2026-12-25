@@ -1054,8 +1054,8 @@ body.fx-burst #app { animation: akBurst .12s linear .55s 9; }
 .hc.red { color: var(--card-red); }
 
 /* 管理员自定义出牌 */
-.admin-play { background: linear-gradient(90deg, var(--admin-1), var(--admin-2)); color: #fff; border-color: transparent; box-shadow: 0 0 14px rgba(var(--admin-glow), .35); }
-.admin-play:hover:not(:disabled) { filter: brightness(1.06); background: linear-gradient(90deg, var(--admin-1), var(--admin-2)); border-color: transparent; }
+.admin-play { background: linear-gradient(90deg, var(--admin-1), var(--admin-2)) border-box; color: #fff; border-color: transparent; box-shadow: 0 0 14px rgba(var(--admin-glow), .35); }
+.admin-play:hover:not(:disabled) { filter: brightness(1.06); background: linear-gradient(90deg, var(--admin-1), var(--admin-2)) border-box; border-color: transparent; }
 .card.custom {
   display: flex; align-items: center; justify-content: center;
   background: linear-gradient(160deg, #FFF6D6 0%, #FFD86B 55%, #F2A93B 100%); border-color: #E2A93E;

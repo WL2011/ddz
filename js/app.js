@@ -420,6 +420,13 @@ async function loadAnnouncement() {
   };
 }
 
+// 浏览器标签页的标题跟着当前页面走
+function setTitle(h = '') {
+  document.title = h.startsWith('#/admin') && S.isAdmin ? '小游戏-管理员后台'
+    : h.startsWith('#/lls') ? '狼人杀'
+      : /^#\/(ddz|room|watch)/.test(h) ? '斗地主' : '小游戏';
+}
+
 async function route() {
   cleanup();
   const seq = ++routeSeq;
@@ -445,6 +452,7 @@ async function route() {
     await askName();
     if (seq !== routeSeq) return;
   }
+  setTitle(h);
   if (h.startsWith('#/admin')) { showAdmin(); return; }
   const id = '([0-9a-f-]{36})';
   let m;
@@ -459,6 +467,7 @@ async function route() {
 
 function showBanned(msg) {
   cleanup();
+  setTitle();
   S.view = 'banned';
   S.access = false;
   S.roomId = null;
@@ -537,6 +546,7 @@ function keyPage({ title, subtitle, placeholder, button, footer, onSubmit }) {
 function showGate() {
   S.view = 'gate';
   S.rendered = 'gate';
+  setTitle();
   keyPage({
     title: '小游戏',
     subtitle: '这是一个私人牌局，请输入访问密钥',
@@ -1873,7 +1883,7 @@ function renderTable() {
       <button class="btn" id="pass" ${last ? '' : 'disabled'}>不要</button>
       <button class="btn" id="hint">提示</button>
       <button class="btn primary" id="play">出牌</button>
-      ${my.is_admin ? '<button class="btn admin-play" id="customPlay">✦ 自定义<span class="cp-long">出牌</span></button>' : ''}`;
+      ${my.is_admin ? '<button class="btn admin-play" id="customPlay"><span>✦ 自定义<span class="cp-long">出牌</span></span></button>' : ''}`;
   }
   if (S.watching) {
     controls = `<div class="watch-bar">${ICON.eye}<span>观战中 · <b>${esc(my.name)}</b> 的视角</span>${allHands && !openHands ? '<span class="chip accent">管理员：可看所有手牌</span>' : ''}
