@@ -379,7 +379,9 @@ language sql immutable as $$
     ('six7king','67 教主',       '普通模式打出 670 次 67',     'six7', 670, 4, 27),
     ('rich10',  '千万富翁',      '打完一局有 10,000,000 豆',   'rich10', 1, 4, 28),
     ('fun100',  '快乐星球',      '打 100 局娱乐模式',          'fun', 100, 3, 29),
-    ('lls50',   '月下常客',      '玩 50 局狼人杀',             'lls_play', 50, 3, 30)
+    ('lls50',   '月下常客',      '玩 50 局狼人杀',             'lls_play', 50, 3, 30),
+    ('shop5',   '剁手党',        '在商店买 5 件东西',          'shop', 5, 2, 41),
+    ('lux',     '挥金如土',      '买下一件 1,000,000 豆以上的东西', 'lux', 1, 4, 42)
   ) x(k, name, descr, stat, need, tier, ord)
 $$;
 -- 累计次数加上 inc 里的数，reset 里的清零；达到条件就发成就
@@ -404,6 +406,59 @@ end $$;
 create or replace function public._hub_title(u uuid) returns jsonb
 language sql stable security definer set search_path = public as $$
   select jsonb_build_object('n', a.name, 't', a.tier) from hub_stats h join _hub_ach_list() a on a.k = h.title where h.user_id = u
+$$;
+
+
+-- ========== 欢乐豆商店 ==========
+-- 四类：frame 头像框、skin 牌面、boom 炸弹特效、toss 扔的东西。名字和画面在前端，这里只管价格和谁买了什么
+create table if not exists public.hub_owned (
+  user_id uuid not null,
+  item text not null,                       -- 「类:名」，比如 frame:pixel
+  price int not null,
+  at timestamptz not null default now(),
+  primary key (user_id, item)
+);
+create table if not exists public.hub_looks (  -- 现在戴着什么
+  user_id uuid primary key,
+  frame text, skin text, boom text,
+  toss_off text[] not null default '{}'     -- 有、但是不想扔的东西
+);
+alter table public.hub_owned enable row level security;
+alter table public.hub_looks enable row level security;
+revoke all on public.hub_owned, public.hub_looks from anon, authenticated;
+
+create or replace function public._hub_shop_list() returns table(kind text, k text, price int, ord int)
+language sql immutable as $$
+  select x.kind, x.k, x.price, x.ord from (values
+    ('frame', 'cookie', 5000, 1), ('frame', 'clover', 8000, 2), ('frame', 'sun', 12000, 3), ('frame', 'overlap', 20000, 4),
+    ('frame', 'offset', 30000, 5), ('frame', 'gap', 40000, 6), ('frame', 'quote', 55000, 7), ('frame', 'tick', 80000, 8),
+    ('frame', 'sprout', 150000, 9), ('frame', 'rain', 250000, 10), ('frame', 'phones', 400000, 11), ('frame', 'cat', 800000, 12),
+    ('frame', 'geese', 2000000, 13),
+    ('skin', 'block', 8000, 14), ('skin', 'overlap', 20000, 15), ('skin', 'line', 35000, 16), ('skin', 'type', 60000, 17),
+    ('skin', 'doodle', 300000, 18), ('skin', 'cat', 900000, 19), ('skin', 'goose', 2200000, 20),
+    ('boom', 'confetti', 10000, 21), ('boom', 'blocks', 25000, 22), ('boom', 'scribble', 40000, 23), ('boom', 'ripple', 70000, 24),
+    ('boom', 'paw', 400000, 25), ('boom', 'geese', 1000000, 26), ('boom', 'dino', 2500000, 27),
+    ('toss', 'slipper', 3000, 28), ('toss', 'duck', 6000, 29), ('toss', 'fish', 8000, 30), ('toss', 'poop', 12000, 31),
+    ('toss', 'balloon', 20000, 32), ('toss', 'cake', 30000, 33), ('toss', 'cactus', 50000, 34), ('toss', 'goose', 500000, 35)
+  ) x(kind, k, price, ord)
+$$;
+create or replace function public._hub_owns(u uuid, p_kind text, p_k text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from hub_owned where user_id = u and item = p_kind || ':' || p_k)
+$$;
+-- 别人看得到的打扮：f 头像框、s 牌面、b 炸弹特效
+create or replace function public._hub_look(u uuid) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_strip_nulls(jsonb_build_object('f', case when _hub_owns(u, 'frame', frame) then frame end,
+    's', case when _hub_owns(u, 'skin', skin) then skin end, 'b', case when _hub_owns(u, 'boom', boom) then boom end))
+  from hub_looks where user_id = u
+$$;
+-- 现在会扔哪些东西：鸡蛋、番茄人人都有
+create or replace function public._hub_toss(u uuid) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_agg(t.k order by t.ord) from (values ('egg', -1), ('tomato', 0) union all
+      select s.k, s.ord from _hub_shop_list() s join hub_owned o on o.user_id = u and o.item = 'toss:' || s.k where s.kind = 'toss') t(k, ord)
+  where t.k <> all (coalesce((select toss_off from hub_looks where user_id = u), '{}'))
 $$;
 
 -- ========== 工具函数 ==========
@@ -1213,7 +1268,7 @@ begin
       coalesce((select jsonb_object_agg(p.seat::text, to_jsonb(h.cards))
                 from ddz_players p join ddz_hands h on h.room_id = p.room_id and h.user_id = p.user_id
                 where p.room_id = p_room), '{}'::jsonb) end,
-    'players', coalesce((select jsonb_agg(to_jsonb(p) || jsonb_build_object('beans', coalesce(w.beans, 10000), 'title', _hub_title(p.user_id),
+    'players', coalesce((select jsonb_agg(to_jsonb(p) || jsonb_build_object('beans', coalesce(w.beans, 10000), 'title', _hub_title(p.user_id), 'look', _hub_look(p.user_id),
                            'is_admin', exists (select 1 from hub_admins ad where ad.user_id = p.user_id)) order by p.seat)
                          from ddz_players p left join hub_wallets w on w.user_id = p.user_id where p.room_id = p_room), '[]'::jsonb),
     'hand', (select to_jsonb(h.cards) from ddz_hands h where h.room_id = p_room and h.user_id = uid),
@@ -1321,7 +1376,8 @@ begin
   if v_reset then update hub_wallets set name_reset = false where user_id = uid; end if;
   return (select jsonb_build_object('beans', beans,
             'can_claim', last_claim is distinct from (now() at time zone 'Asia/Shanghai')::date,
-            'name_reset', coalesce(v_reset, false), 'name', name, 'names_locked', public._hub_name_locked(uid))
+            'name_reset', coalesce(v_reset, false), 'name', name, 'names_locked', public._hub_name_locked(uid),
+            'look', coalesce(_hub_look(uid), '{}'::jsonb), 'toss', _hub_toss(uid))
           from hub_wallets where user_id = uid);
 end $$;
 
@@ -1335,6 +1391,77 @@ begin
   returning beans into b;
   if b is null then raise exception '今天已经领过了，明天再来吧'; end if;
   return jsonb_build_object('beans', b, 'added', 500);
+end $$;
+
+
+-- ---------- 欢乐豆商店 ----------
+-- 正在打算豆的局：输赢还没结算，不能先把豆花掉
+create or replace function public._hub_playing(u uuid) returns boolean
+language plpgsql stable security definer set search_path = public as $$
+begin
+  return exists (select 1 from ddz_players p join ddz_rooms r on r.id = p.room_id where p.user_id = u
+      and r.status in ('bidding', 'playing') and r.bean_rate > 0 and r.updated_at > now() - interval '10 minutes')
+    or exists (select 1 from lls_players p join lls_rooms r on r.id = p.room_id where p.user_id = u
+      and r.status = 'playing' and r.updated_at > now() - interval '10 minutes');
+end $$;
+-- 让我在的房间刷新一下，别人马上看到新打扮
+create or replace function public._hub_bump(u uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  update ddz_rooms set ver = ver + 1 where id in (select room_id from ddz_players where user_id = u);
+  update lls_rooms set ver = ver + 1 where id in (select room_id from lls_players where user_id = u);
+end $$;
+create or replace function public.hub_shop() returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := _hub_uid();
+begin
+  perform _hub_wallet(uid);
+  return jsonb_build_object('beans', (select beans from hub_wallets where user_id = uid), 'look', coalesce(_hub_look(uid), '{}'::jsonb),
+    'toss', _hub_toss(uid), 'busy', _hub_playing(uid),
+    'items', (select jsonb_agg(jsonb_build_object('kind', s.kind, 'k', s.k, 'price', s.price, 'own', _hub_owns(uid, s.kind, s.k),
+        'owners', (select count(*) from hub_owned o join hub_wallets w on w.user_id = o.user_id where o.item = s.kind || ':' || s.k)) order by s.ord)
+      from _hub_shop_list() s));
+end $$;
+-- 戴上 / 摘下（p_k 传 null 就是摘下）
+create or replace function public.hub_wear(p_kind text, p_k text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := _hub_uid();
+begin
+  if p_kind is null or p_kind not in ('frame', 'skin', 'boom') then raise exception '这个不能戴'; end if;
+  if p_k is not null and not _hub_owns(uid, p_kind, p_k) then raise exception '你还没有这件东西'; end if;
+  insert into hub_looks(user_id) values (uid) on conflict do nothing;
+  update hub_looks set frame = case when p_kind = 'frame' then p_k else frame end, skin = case when p_kind = 'skin' then p_k else skin end,
+    boom = case when p_kind = 'boom' then p_k else boom end where user_id = uid;
+  perform _hub_bump(uid);
+  return coalesce(_hub_look(uid), '{}'::jsonb);
+end $$;
+-- 扔东西是随机的，这里选哪些要、哪些不要，至少留一样
+create or replace function public.hub_toss(p_k text, p_on boolean) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := _hub_uid();
+begin
+  if p_k is null or (p_k not in ('egg', 'tomato') and not _hub_owns(uid, 'toss', p_k)) then raise exception '你还没有这件东西'; end if;
+  insert into hub_looks(user_id) values (uid) on conflict do nothing;
+  update hub_looks set toss_off = array_remove(toss_off, p_k) || case when p_on then '{}'::text[] else array[p_k] end where user_id = uid;
+  if _hub_toss(uid) is null then raise exception '至少留一样能扔的'; end if;
+  return _hub_toss(uid);
+end $$;
+create or replace function public.hub_buy(p_kind text, p_k text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := _hub_uid(); cost int; b int;
+begin
+  select price into cost from _hub_shop_list() where kind = p_kind and k = p_k;
+  if cost is null then raise exception '商店里没有这件东西'; end if;
+  if _hub_playing(uid) then raise exception '这局还没打完，打完再来买'; end if;
+  perform _hub_wallet(uid);
+  select beans into b from hub_wallets where user_id = uid for update;
+  if _hub_owns(uid, p_kind, p_k) then raise exception '你已经有了'; end if;
+  if b < cost then raise exception '欢乐豆不够，还差 % 豆', cost - b; end if;
+  update hub_wallets set beans = beans - cost, updated_at = now() where user_id = uid returning beans into b;
+  insert into hub_owned(user_id, item, price) values (uid, p_kind || ':' || p_k, cost);
+  if p_kind <> 'toss' then perform hub_wear(p_kind, p_k); end if; -- 买了直接戴上
+  perform _hub_stat(uid, '{"shop": 1}'::jsonb || case when cost >= 1000000 then '{"lux": 1}'::jsonb else '{}'::jsonb end);
+  return jsonb_build_object('beans', b, 'look', coalesce(_hub_look(uid), '{}'::jsonb), 'toss', _hub_toss(uid));
 end $$;
 
 -- 我的成就：全部列出来，带进度
@@ -1375,7 +1502,7 @@ create or replace function public.hub_bean_rank() returns jsonb
 language plpgsql security definer set search_path = public stable as $$
 begin
   perform _hub_uid();
-  return coalesce((select jsonb_agg(jsonb_build_object('name', coalesce(name, '玩家'), 'beans', beans, 'me', user_id = public._hub_me(), 'title', _hub_title(user_id),
+  return coalesce((select jsonb_agg(jsonb_build_object('name', coalesce(name, '玩家'), 'beans', beans, 'me', user_id = public._hub_me(), 'title', _hub_title(user_id), 'look', _hub_look(user_id),
                                        'admin', exists (select 1 from hub_admins ad where ad.user_id = w.user_id),
                                        'banned', not exists (select 1 from hub_admins ad where ad.user_id = w.user_id) and exists (
                                          select 1 from hub_bans b left join hub_allowed_users au on au.user_id = w.user_id
@@ -2668,7 +2795,7 @@ begin
     'now', now(),
     'players', coalesce((select jsonb_agg(jsonb_build_object(
         'user_id', p.user_id, 'seat', p.seat, 'name', p.name, 'alive', p.alive,
-        'beans', coalesce(w.beans, 10000), 'title', _hub_title(p.user_id), 'is_admin', exists (select 1 from hub_admins a where a.user_id = p.user_id),
+        'beans', coalesce(w.beans, 10000), 'title', _hub_title(p.user_id), 'look', _hub_look(p.user_id), 'is_admin', exists (select 1 from hub_admins a where a.user_id = p.user_id),
         'role', case when see_all or p.user_id = uid
                        or (role = 'wolf' and r.status = 'playing' and _lls_role(p_room, p.user_id) = 'wolf')
                      then _lls_role(p_room, p.user_id) end,
@@ -2716,6 +2843,8 @@ revoke execute on function public._hub_stat(uuid, jsonb, text[]), public._ddz_ne
   public._lls_leave_all(uuid), public._lls_role(uuid, uuid), public._lls_seat_user(uuid, int), public._lls_alive_role(uuid, text),
   public._lls_winner(uuid), public._lls_sides(uuid), public._lls_wolf_target(uuid, int), public._lls_busy(uuid)
   from public, anon, authenticated;
+
+revoke execute on function public._hub_owns(uuid, text, text), public._hub_toss(uuid), public._hub_playing(uuid), public._hub_bump(uuid) from public, anon, authenticated;
 
 -- 最后设置访问密钥和管理员（换成你自己的）：
 -- select public.hub_set_access_key('访问密钥');

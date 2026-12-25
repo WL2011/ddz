@@ -120,16 +120,16 @@ html[data-theme="night"] .seat.mine { border-color: rgba(45, 212, 191, .5); }
 html[data-theme="night"] .seat.empty { border-color: var(--border-2); }
 
 /* 扑克牌：牌面保持白底黑/红字 */
-html[data-theme="night"] .card { color: #141413; border-color: #D8DCE4; box-shadow: -1px 1px 4px rgba(0, 0, 0, .45), 0 1px 0 rgba(255, 255, 255, .9) inset; }
-html[data-theme="night"] .card.red { color: var(--card-red); }
-html[data-theme="night"] .card.wild { color: #A83A7E; border-color: #DA93C1; }
-html[data-theme="night"] .card.back {
+:where(html[data-theme="night"]) .card { color: #141413; border-color: #D8DCE4; box-shadow: -1px 1px 4px rgba(0, 0, 0, .45), 0 1px 0 rgba(255, 255, 255, .9) inset; }
+:where(html[data-theme="night"]) .card.red { color: var(--card-red); }
+:where(html[data-theme="night"]) .card.wild { color: #A83A7E; border-color: #DA93C1; }
+:where(html[data-theme="night"]) .card.back {
   background:
     radial-gradient(circle at 50% 50%, rgba(255, 255, 255, .18) 0 16%, transparent 17%),
     repeating-linear-gradient(45deg, #1E3A6B 0 4px, #182F57 4px 8px);
   border: 2px solid #E8EDF6; box-shadow: 0 0 0 1px rgba(0, 0, 0, .3), -1px 1px 4px rgba(0, 0, 0, .4);
 }
-html[data-theme="night"] .hand .card.sel { box-shadow: 0 0 0 2px var(--accent), 0 0 22px rgba(45, 212, 191, .45); }
+:where(html[data-theme="night"]) .hand .card.sel { box-shadow: 0 0 0 2px var(--accent), 0 0 22px rgba(45, 212, 191, .45); }
 
 /* 牌桌 */
 html[data-theme="night"] .game { background: radial-gradient(1200px 700px at 50% 45%, #0F1D33 0%, var(--bg) 70%); }

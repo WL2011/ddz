@@ -1,0 +1,80 @@
+/* ========== 牌面皮肤 ==========
+   图在 js/skins.js 里写成变量，这里只管摆放。外层加 data-skin="名字" */
+[data-skin] .card { --f0: none; }
+[data-skin] .card:not(.wild, .custom, .back) { background: #FAF9F5; border-color: #DEDACD; color: #37342E; }
+[data-skin] .card.red:not(.wild, .custom, .back) { color: #C6613F; }
+[data-skin] .card::before, [data-skin] .card::after { position: absolute; inset: -1px; border-radius: inherit; pointer-events: none; background: center / 100% 100% no-repeat; }
+[data-skin] .card:not(.wild, .custom)::before { content: ""; }
+[data-skin] .card .cr, [data-skin] .card .cc { z-index: 1; }
+[data-skin] .card[data-s="0"] { --su: var(--s0); --sb: var(--b0, var(--s0)); --sm: var(--m0, var(--s0)); }
+[data-skin] .card[data-s="1"] { --su: var(--s1); --sb: var(--b1, var(--s1)); --sm: var(--m1, var(--s1)); }
+[data-skin] .card[data-s="2"] { --su: var(--s2); --sb: var(--b2, var(--s2)); --sm: var(--m2, var(--s2)); }
+[data-skin] .card[data-s="3"] { --su: var(--s3); --sb: var(--b3, var(--s3)); --sm: var(--m3, var(--s3)); }
+[data-skin] .card[data-s]:not(.wild) i { display: inline-block; font-size: 0; width: calc(var(--cw) * .25); height: calc(var(--cw) * .25); margin-top: calc(var(--cw) * .03); background: var(--su) center / contain no-repeat; }
+[data-skin] .card.mini[data-s]:not(.wild) i { background-image: var(--sm); }
+[data-skin] .card[data-s]:not(.wild) .cc { opacity: 1; }
+[data-skin] .card[data-s]:not(.wild) .cc i { width: calc(var(--cw) * .5); height: calc(var(--cw) * .5); background-image: var(--sb); }
+[data-skin] .card.joker .cc { display: none; }
+[data-skin] .card.joker::before { background-image: var(--j1); }
+[data-skin] .card.joker.red::before { background-image: var(--j2); }
+[data-skin] .card.back { border-width: 1px; box-shadow: 0 0 0 1px rgba(20, 20, 19, .06), -1px 1px 3px rgba(20, 20, 19, .12); }
+[data-skin] .card.back::before { background-image: var(--k); }
+[data-skin] .card.back * { animation-delay: var(--t, 0s); }
+[data-skin] .pod-cnt:not(.warn) { background: var(--pc, #FAF9F5) var(--n, none) center / 100% 100% no-repeat; color: var(--pi, #37342E); }
+
+[data-skin="line"] .card:not(.wild, .custom, .back) { border-color: #37342E; }
+[data-skin="line"] .card:not(.wild, .custom) .cr { font-weight: 500; }
+[data-skin="line"] .card.back { background: #FAF9F5; border-color: #37342E; }
+[data-skin="line"] .card.back::after { content: ""; background-image: var(--k2); animation: skTick 60s steps(60) infinite; animation-delay: var(--t, 0s); }
+[data-skin="line"] .card.mini.back::before { background-image: var(--km); }
+[data-skin="line"] .card.mini.back::after { background-image: var(--km2); }
+
+[data-skin="type"] .card:not(.wild, .custom) .cr { font-weight: 900; }
+[data-skin="type"] .card[data-r]:not(.wild) .cc { display: none; }
+[data-skin="type"] .card[data-r]:not(.wild)::before { content: attr(data-r); overflow: hidden; text-align: center; font: 900 calc(var(--cw) * 1.1)/1 var(--sans); letter-spacing: -.08em; white-space: nowrap; padding: calc(var(--cw) * .5) 0 0 calc(var(--cw) * .34); }
+[data-skin="type"] .card.mini[data-r]:not(.wild)::before { content: none; }
+[data-skin="type"] .card.joker::before { content: "王"; overflow: hidden; font: 900 calc(var(--cw) * .95)/1 var(--sans); padding: calc(var(--cw) * .56) 0 0 calc(var(--cw) * .3); white-space: nowrap; }
+[data-skin="type"] .card.joker.red:not(.back) { background: #D97757; border-color: #D97757; color: #FAF9F5; }
+[data-skin="type"] .card.back { background: #37342E; border-color: #37342E; }
+[data-skin="type"] .pod-cnt { --pc: #37342E; --pi: #FAF9F5; }
+
+[data-skin="block"] .card[data-s]:not(.wild, .custom) { border-color: transparent; color: #37342E; }
+[data-skin="block"] .card[data-s="0"]:not(.wild) { background: #A7BDD4; }
+[data-skin="block"] .card[data-s="1"]:not(.wild) { background: #E08F70; }
+[data-skin="block"] .card[data-s="2"]:not(.wild) { background: #A9BFA6; }
+[data-skin="block"] .card[data-s="3"]:not(.wild) { background: #F0CDBD; }
+[data-skin="block"] .card.joker.red { background: #F0CDBD; border-color: transparent; }
+[data-skin="block"] .card.back { background: #A7BDD4; border-color: #A7BDD4; }
+[data-skin="block"] .pod-cnt { --pc: #A7BDD4; }
+
+[data-skin="overlap"] .card[data-s]:not(.wild)::before { background-image: var(--f); }
+[data-skin="overlap"] .card.red[data-s]:not(.wild)::before { background-image: var(--fr); }
+[data-skin="overlap"] .card.red:not(.wild, .custom, .back) { color: #A8482B; }
+[data-skin="overlap"] .card.back { background: #FAF9F5; border-color: #DEDACD; }
+[data-skin="overlap"] .pod-cnt { --pc: #E9A48A; }
+
+[data-skin="doodle"] .card:not(.wild, .custom) { border-color: #37342E; }
+[data-skin="doodle"] .card.back { background: #FAF9F5; }
+[data-skin="doodle"] .pod-cnt { --pc: #A9BFA6; }
+
+[data-skin="cat"] .card[data-s]:not(.wild, .mini) .cc, [data-skin="goose"] .card[data-s]:not(.wild, .mini) .cc { display: none; }
+[data-skin="cat"] .card[data-s]:not(.wild, .mini)::before, [data-skin="goose"] .card[data-s]:not(.wild, .mini)::before { background-image: var(--f); }
+[data-skin="cat"] .card.red[data-s]:not(.wild, .mini)::before { background-image: var(--fr); }
+[data-skin="cat"] .card.back { background: #37342E; border-color: #37342E; }
+[data-skin="cat"] .card.back::before { transform-origin: 50% 47%; animation: skBlink 5.2s infinite; animation-delay: var(--t, 0s); }
+[data-skin="cat"] .card.back::after { content: ""; background-image: var(--k2); transform: translateY(-13%); }
+[data-skin="cat"] .pod-cnt { --pc: #37342E; --pi: #FAF9F5; }
+
+[data-skin="goose"] .card:not(.wild, .custom, .back) { background: #fff; }
+[data-skin="goose"] .card.joker:not(.back)::before, [data-skin="goose"] .card.joker.red:not(.back)::before { background-image: var(--f); }
+[data-skin="goose"] .card.joker.red:not(.back) { background: #F0CDBD; }
+[data-skin="goose"] .card.red:not(.wild, .custom, .back) { color: #D9653F; }
+[data-skin="goose"] .card.back { background: #fff; border-color: #37342E; }
+[data-skin="goose"] .card.back::before { transform-origin: 50% 28%; animation: skBlink 4.3s infinite; animation-delay: var(--t, 0s); }
+[data-skin="goose"] .card.back::after { content: ""; background-image: var(--k2); transform-origin: 50% 62%; animation: skHonk 6.4s infinite; animation-delay: var(--t, 0s); }
+[data-skin="goose"] .pod-cnt { --pc: #fff; --pi: #D9653F; }
+
+@keyframes skTick { to { transform: rotate(360deg); } }
+@keyframes skBlink { 0%, 93%, 97%, 100% { transform: none; } 95% { transform: scaleY(.08); } }
+@keyframes skHonk { 0%, 84%, 88%, 92%, 100% { transform: none; } 86%, 90% { transform: scale(1.05, 1.16); } }
+@media (prefers-reduced-motion: reduce) { [data-skin] .card::before, [data-skin] .card::after { animation: none !important; } }

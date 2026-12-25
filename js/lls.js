@@ -1,6 +1,6 @@
 // 狼人杀：大厅、等待房间、对局、聊天。暗牌局，结束前不公开任何身份。
 import {
-  S, $app, esc, initial, enterCls, ICON, fmt, bean, beans, adminTag, nameHtml, toast, rpc, confirmBox,
+  S, $app, esc, initial, ava, enterCls, ICON, fmt, bean, beans, adminTag, nameHtml, toast, rpc, confirmBox,
   userChip, openAccount, loadWallet, isBanErr, showBanned, ago, RATES, askRate,
 } from './app.js';
 import { createVoice } from './voice.js';
@@ -345,7 +345,7 @@ function renderWaiting() {
       <div class="lseat${p.user_id === S.uid ? ' mine' : ''}" data-uid="${p.user_id}">
         <div class="ls-no">${s + 1}</div>
         ${host ? `<span class="crown" title="房主">${ICON.crown}</span>` : ''}
-        <div class="avatar lg${p.is_admin ? ' is-admin' : ''}">${initial(p.name)}</div>
+        ${ava(p, 'lg')}
         <div class="ls-name">${nameHtml(p.name, p.is_admin)}${p.is_admin ? adminTag(true) : ''}</div>
         ${titleTag(p.title)}
         <div class="ls-beans">${beans(p.beans)}</div>
@@ -550,7 +550,7 @@ function renderGame() {
         ${p.acted ? '<span class="lc-acted" title="已操作">✓</span>' : ''}
         ${pickCount[p.seat] ? `<span class="lc-picks" title="狼队友选了他">🐺×${pickCount[p.seat]}</span>` : ''}
         ${checks[p.seat] !== undefined ? `<span class="lc-check ${checks[p.seat] ? 'bad' : 'good'}">${checks[p.seat] ? '查杀' : '金水'}</span>` : ''}
-        <span class="avatar lg${p.is_admin ? ' is-admin' : ''}">${initial(p.name)}</span>
+        ${ava(p, 'lg')}
         <span class="lc-name">${esc(p.name)}</span>
         ${titleTag(p.title)}
         ${role ? `<span class="lc-role ${role}">${ROLES[role].icon} ${ROLES[role].name}</span>` : '<span class="lc-role hidden">？</span>'}

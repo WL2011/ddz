@@ -2,7 +2,11 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from '../config.js';
 import * as R from './rules.js';
 import * as LLS from './lls.js';
+import { frameHtml } from './frames.js';
+import { showShop } from './shop.js';
 import * as X from './extras.js';
+import './skins.js';
+import { playBoom, clearBooms } from './booms.js';
 
 const $app = document.getElementById('app');
 const S = {
@@ -19,6 +23,15 @@ const S = {
 // ---------- 工具 ----------
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const initial = (n) => esc(String(n || '?').slice(0, 1));
+// 头像：带上买的头像框（p.look.f）；mine 是右上角、账号窗口里自己的头像，换了打扮要跟着变
+const ava = (p, cls = '', attrs = '', mine = false) => {
+  const f = frameHtml(p.look?.f);
+  return `<span class="avatar ${cls}${p.is_admin || p.admin ? ' is-admin' : ''}${f ? ' framed' : ''}"${attrs}><span class="ini${mine ? ' js-myinitial' : ''}">${initial(p.name)}</span>${f}</span>`;
+};
+const myAva = (cls) => ava({ name: S.name, look: S.wallet?.look }, `${cls} js-myava`, ` data-cls="${cls}"`, true);
+// 加在外层：里面的牌用这个人的牌面。--t 让会动的牌面接着原来的节奏走，牌桌重画时不会从头开始
+const skinAttr = (p) => (p?.look?.s ? ` data-skin="${esc(p.look.s)}" style="--t:-${(performance.now() / 1000).toFixed(2)}s"` : '');
+const refreshMe = () => document.querySelectorAll('.js-myava').forEach((el) => { el.outerHTML = myAva(el.dataset.cls); });
 // 只在第一次渲染某个视图时播放入场动画
 function enterCls(key) {
   const first = S.rendered !== key;
@@ -212,7 +225,7 @@ function openAccount() {
   let poll = null, tick = null;
   return modal(`
     <div class="acc-head">
-      <span class="avatar lg js-myinitial">${initial(S.name)}</span>
+      ${myAva('lg')}
       <div><h3 class="serif js-myname">${esc(S.name)}</h3><div class="acc-sub">${bean(15)}<span>${fmt(S.wallet?.beans)}</span></div></div>
       <button class="btn sm" data-x="rename">${ICON.pencil}改名</button>
     </div>
@@ -336,7 +349,7 @@ function enterSyncCode(fromGate = false) {
 
 const userChip = () => `
   <button class="user-chip" id="rename" title="我的账号">
-    <span class="avatar xs js-myinitial">${initial(S.name)}</span>
+    ${myAva('xs')}
     <span class="uc-name js-myname">${esc(S.name)}</span>
     <span class="uc-icon">${ICON.pencil}</span>
   </button>`;
@@ -391,6 +404,7 @@ async function main() {
 function cleanup() {
   document.querySelectorAll('.fun-fx, .draw-fly, .skill-fx, .modes-pop, .sk-modal').forEach((e) => e.remove());
   X.clearThrows();
+  clearBooms();
   S.fxKey = S.moleRound = undefined;
   S.lastHand = S.drawn = null;
   S.incoming.clear();
@@ -443,7 +457,7 @@ async function loadAnnouncement() {
 function setTitle(h = '') {
   const watch = /\/watch\//.test(h) ? '-观战' : '';
   document.title = h.startsWith('#/admin') && S.isAdmin ? '小游戏-管理员后台'
-    : h.startsWith('#/lls') ? '狼人杀' + watch
+    : h.startsWith('#/shop') ? '小游戏-商店' : h.startsWith('#/lls') ? '狼人杀' + watch
       : /^#\/(ddz|room|watch)/.test(h) ? '斗地主' + watch : '小游戏';
 }
 
@@ -480,6 +494,7 @@ async function route() {
   else if ((m = h.match(new RegExp('^#/(?:ddz/)?watch/' + id, 'i')))) enterRoom(m[1], true);
   else if ((m = h.match(new RegExp('^#/lls/room/' + id, 'i')))) LLS.enterRoom(m[1]);
   else if ((m = h.match(new RegExp('^#/lls/watch/' + id, 'i')))) LLS.enterRoom(m[1], true);
+  else if (h.startsWith('#/shop')) showShop();
   else if (h.startsWith('#/lls')) LLS.showLobby();
   else if (h.startsWith('#/ddz')) showLobby();
   else showHub();
@@ -663,6 +678,7 @@ function showHub() {
           </div>
           <div class="wallet-actions">
             <button class="btn primary sm" id="claim" ${S.wallet && !S.wallet.can_claim ? 'disabled' : ''}>${S.wallet && !S.wallet.can_claim ? '今日已领取' : '每日领取 +500'}</button>
+            <a class="btn sm" href="#/shop">商店</a>
             <button class="btn sm" id="achBtn">成就</button>
           </div>
         </section>
@@ -865,6 +881,7 @@ async function loadWallet() {
   if (error && isBanErr(error.message)) { showBanned(error.message); return; }
   if (error || !data) return;
   S.wallet = data;
+  refreshMe();
   if (data.name && data.name !== S.name) setMyName(data.name);
   if (data.name_reset && data.name) toast(`你的名字已被管理员重置为「${data.name}」`);
   document.querySelectorAll('.js-beans').forEach((el) => countUp(el, data.beans));
@@ -882,7 +899,7 @@ async function loadRank() {
       <span class="rank-no n${i + 1}">${i + 1}</span>
       ${r.banned
         ? `<span class="ava-ban" title="封禁中"><span class="avatar xs">${initial(r.name)}</span>${ICON.banMark}</span>`
-        : `<span class="avatar xs${r.admin ? ' is-admin' : ''}">${initial(r.name)}</span>`}
+        : ava(r, 'xs')}
       <span class="rank-name"><span class="rn">${nameHtml(r.name, r.admin, 'nmt')}${r.admin ? adminTag(true) : ''}${r.me ? '<span class="chip">我</span>' : ''}</span>${r.banned ? '' : X.titleTag(r.title)}</span>
       ${beans(r.beans)}
     </div>`).join('');
@@ -1245,7 +1262,7 @@ function renderWaiting() {
       <div class="seat${mine ? ' mine' : ''}" style="--i:${s}">
         ${bubbleFor(p.user_id)}
         ${host ? `<span class="crown" title="房主">${ICON.crown}</span>` : ''}
-        <div class="avatar lg${p.is_admin ? ' is-admin' : ''}" data-head="${p.user_id}"${X.throwTip(p)}>${initial(p.name)}</div>
+        ${ava(p, 'lg', ` data-head="${p.user_id}"${X.throwTip(p)}`)}
         <div class="seat-name">${nameHtml(p.name, p.is_admin)}</div>
         ${X.titleTag(p.title)}
         <div class="seat-tags">${p.is_admin ? adminTag() : ''}${host ? '<span class="chip accent">房主</span>' : ''}${mine ? '<span class="chip">我</span>' : ''}${p.score ? `<span class="chip">${p.score} 分</span>` : ''}</div>
@@ -1406,7 +1423,7 @@ function msgHtml(m) {
   const mine = m.user_id === S.uid;
   return `
     <div class="msg${mine ? ' me' : ''}">
-      <span class="avatar xs${isAdminUid(m.user_id) ? ' is-admin' : ''}">${initial(m.name)}</span>
+      ${ava({ name: m.name, is_admin: isAdminUid(m.user_id), look: S.st?.players?.find((p) => p.user_id === m.user_id)?.look }, 'xs')}
       <div class="msg-body">
         <div class="msg-meta">${mine ? '' : `<b>${nameHtml(m.name, isAdminUid(m.user_id))}</b>${isAdminUid(m.user_id) ? adminTag(true) : ''}${m.spectator ? '<span class="chip spec">观战</span>' : ''}`}<time>${hhmm(m.created_at)}</time></div>
         ${m.photo ? `<button type="button" class="msg-photo" data-photo="${m.id}" title="再看一次"><span>照片</span></button>` : `<div class="msg-text">${esc(m.text)}</div>`}
@@ -1586,10 +1603,10 @@ function cardHtml(c, cls = '', style = '') {
   const r = R.rank(c);
   const red = R.isRed(c) ? ' red' : '';
   if (r >= 16) {
-    return `<div class="card joker${red} ${cls}" data-c="${c}"${st}><span class="cr">${r === 17 ? '大<br>王' : '小<br>王'}</span><span class="cc">★</span></div>`;
+    return `<div class="card joker${red} ${cls}" data-c="${c}"${st}><span class="cr">${r === 17 ? '大<br>王' : '小<br>王'}</span><span class="cc"><i>★</i></span></div>`;
   }
   const s = R.SUITS[R.suit(c)];
-  return `<div class="card${red} ${cls}" data-c="${c}"${st}><span class="cr">${R.rankLabel(r)}<br>${s}</span><span class="cc">${s}</span></div>`;
+  return `<div class="card${red} ${cls}" data-c="${c}" data-s="${R.suit(c)}" data-r="${R.rankLabel(r)}"${st}><span class="cr">${R.rankLabel(r)}<br><i>${s}</i></span><span class="cc"><i>${s}</i></span></div>`;
 }
 // 管理员观战用：把手牌写成文字，比如「大王 2♠ K♥ …」
 const handText = (cards) => R.sortCards(cards).map((c) => {
@@ -1622,7 +1639,7 @@ function playedCards(a, anim = false) {
   const wild = S.st.room.wild;
   const list = a.cards.map((c, i) => ({ c, v: a.v[i] })).sort((x, y) => y.v - x.v || (R.rank(x.c) === wild) - (R.rank(y.c) === wild));
   return `<div class="mini-cards${anim ? ' pop' : ''}">${list.map(({ c, v }, i) => (R.rank(c) === wild
-    ? `<div class="card mini wild" style="--i:${i}" title="万能牌 ${R.rankLabel(wild)} 当 ${R.rankLabel(v)}"><span class="cr">${R.rankLabel(v)}<br>★</span></div>`
+    ? `<div class="card mini wild" style="--i:${i}" title="万能牌 ${R.rankLabel(wild)} 当 ${R.rankLabel(v)}"><span class="cr">${R.rankLabel(v)}<br><i>★</i></span></div>`
     : cardHtml(c, 'mini', `--i:${i}`))).join('')}</div>`;
 }
 
@@ -1681,6 +1698,12 @@ const AK_GUN = `
     </g>
   </svg>`;
 
+// 商店买的炸弹特效：从打出来的那几张牌上炸开
+function boomFx(p, my) {
+  const from = document.querySelector(p.seat === my.seat ? '.my-act .mini-cards' : `.pod[data-seat="${p.seat}"] .mini-cards`) || document.querySelector('.b-center');
+  const r = from?.getBoundingClientRect();
+  if (r) playBoom(p.look.b, { x: r.left + r.width / 2, y: r.top + r.height / 2, big: p.last_action.t === 'rocket' });
+}
 let fxTimer;
 const FX_TIME = { '67': 2600, '78': 3400, '67x2': 2900, '67x3': 3400, '67x4': 4200, ak47: 3600 };
 function funnyFx({ kind, name }) {
@@ -1839,8 +1862,9 @@ function markFresh(c) {
   if (el) { el.classList.remove('incoming'); el.classList.add('fresh'); }
   setTimeout(() => { S.fresh.delete(c); handCard(c)?.classList.remove('fresh'); }, 1800);
 }
-function flyer(html, w) {
+function flyer(html, w, p) { // p：用谁的牌面
   const el = document.createElement('div');
+  if (p?.look?.s) el.dataset.skin = p.look.s;
   el.className = 'draw-fly';
   el.style.cssText = `--cw:${w}px;width:${w}px;height:${w * 1.4}px`;
   el.innerHTML = html;
@@ -1856,7 +1880,7 @@ function drawFx(cards, tip = '摸到', from = null, drop = 0) {
   if (!pile || !board) { cards.forEach(markFresh); return; }
   const w = Math.min(104, board.width * .24);
   cards.forEach((c, i) => {
-    const el = flyer(`<div class="df-in"><div class="card back"></div>${cardHtml(c)}</div><div class="df-tip">${tip}</div>`, w);
+    const el = flyer(`<div class="df-in"><div class="card back"></div>${cardHtml(c)}</div><div class="df-tip">${tip}</div>`, w, me());
     const mid = over({ left: board.left + (i - (cards.length - 1) / 2) * w * 1.15, top: board.top + w * drop, width: board.width, height: board.height }, w, 1);
     const ease = 'cubic-bezier(.2, .8, .3, 1)';
     el.animate([{ transform: over(pile, w, .35), opacity: 0 }, { opacity: 1, offset: .25 }, { transform: mid }], { duration: 480, easing: ease, fill: 'both' });
@@ -1876,7 +1900,7 @@ function drawFxOther(seat) {
   const pile = document.querySelector('.bottom-cards')?.getBoundingClientRect();
   const to = (document.querySelector(`.pod[data-seat="${seat}"] .pod-avatar`) || document.getElementById('hand'))?.getBoundingClientRect();
   if (!pile || !to) return;
-  const el = flyer('<div class="card back"></div>', 44);
+  const el = flyer('<div class="card back"></div>', 44, bySeat(seat));
   el.animate([{ transform: over(pile, 44, .8), opacity: 0 }, { opacity: 1, offset: .2 }, { opacity: 1, offset: .8 }, { transform: over(to, 44, .6), opacity: 0 }], { duration: 750, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: 'both' });
   setTimeout(() => el.remove(), 760);
 }
@@ -1907,7 +1931,7 @@ function lastHand(room, result) {
   if (!lp?.cards || lp.seat !== result.winner_seat || result.hands?.[lp.seat]?.length) return '';
   const p = bySeat(lp.seat);
   const mine = p && p.user_id === S.uid;
-  return `<div class="last-hand"><span class="lh-label">${mine ? '你' : `<b>${esc(p?.name || '赢家')}</b> `}最后出的是<b>${R.playName(lp)}</b></span>${playedCards(lp)}</div>`;
+  return `<div class="last-hand"${skinAttr(p)}><span class="lh-label">${mine ? '你' : `<b>${esc(p?.name || '赢家')}</b> `}最后出的是<b>${R.playName(lp)}</b></span>${playedCards(lp)}</div>`;
 }
 
 function renderTable() {
@@ -1929,12 +1953,17 @@ function renderTable() {
     S.prevActs = {};
   }
   const fxQueue = [];
+  let boomBy = null; // 刚打出炸弹、又买了特效的人
   const drawSeats = []; // 刚摸了牌的对手
   const actChanged = (p) => {
     const k = JSON.stringify(p.last_action || null);
     const changed = S.prevActs[p.seat] !== undefined && S.prevActs[p.seat] !== k;
     S.prevActs[p.seat] = k;
-    if (changed) { const kind = specialPair(p.last_action); if (kind) fxQueue.push({ kind, name: p.name }); }
+    if (changed) {
+      const kind = specialPair(p.last_action);
+      if (kind) fxQueue.push({ kind, name: p.name });
+      else if (['bomb', 'rocket'].includes(p.last_action?.t) && p.look?.b) boomBy = p;
+    }
     return changed;
   };
 
@@ -1957,11 +1986,11 @@ function renderTable() {
     const pos = idx === 0 ? '上家' : idx === k - 1 ? '下家' : '';
     const seen = allHands && !result ? allHands[p.seat] : null;
     return `
-      <div class="pod pod-${slot}${turn ? ' turn' : ''}" data-seat="${p.seat}">
+      <div class="pod pod-${slot}${turn ? ' turn' : ''}" data-seat="${p.seat}"${skinAttr(p)}>
         <div class="pod-side">
         <div class="pod-info">
           ${bubbleFor(p.user_id)}
-          <div class="pod-avatar" data-head="${p.user_id}"${X.throwTip(p)}><div class="avatar${p.is_admin ? ' is-admin' : ''}">${initial(p.name)}</div><span class="pod-cnt${warn ? ' warn' : ''}" title="剩余手牌">${p.card_count}</span></div>
+          <div class="pod-avatar" data-head="${p.user_id}"${X.throwTip(p)}>${ava(p)}<span class="pod-cnt${warn ? ' warn' : ''}" title="剩余手牌">${p.card_count}</span></div>
           <div class="pod-text">
             <div class="pod-name">${nameHtml(p.name, p.is_admin, 'nmt')}${p.is_admin ? adminTag(true) : ''}${roleTag(p)}</div>
             ${X.titleTag(p.title)}
@@ -2062,24 +2091,24 @@ function renderTable() {
       ${room.message ? `<div class="notice">${esc(room.message)}</div>` : ''}
       <div class="board n${k}">
         <div class="b-top">
-          <div class="bottom-cards"><span class="lbl">底牌</span><div class="bc-row">${bottom}</div></div>
+          <div class="bottom-cards"><span class="lbl">底牌</span><div class="bc-row"${room.bottom ? skinAttr(bySeat(room.landlord_seat)) : ''}>${bottom}</div></div>
           ${funMode(room) ? `<div class="fun-line"><b style="background:${FUN_ART[room.fun || 'six7'].c}">${funMode(room).name}</b>${phrases(funText(room))}${X.modesHelp()}</div>` : ''}
           ${topPods ? `<div class="top-pods">${topPods}</div>` : ''}
         </div>
         <div class="b-left">${leftPod}</div>
         <div class="b-center">${resultHtml || `<div class="table-status${myTurn ? ' my-turn' : ''}">${status}</div>`}</div>
         <div class="b-right">${rightPod}</div>
-        <div class="b-mine"><div class="my-act">${myAct}</div></div>
+        <div class="b-mine"><div class="my-act"${skinAttr(my)}>${myAct}</div></div>
       </div>
       <div class="my-area${myTurn && !result ? ' turn' : ''}">
         <div class="controls">${controls}<span class="sel-info" id="selInfo"></span>
           <button class="chat-inline" data-chat-open title="聊天">${ICON.chat}<span class="chat-badge${S.chat?.unread ? ' on' : ''}">${S.chat?.unread || ''}</span></button>
         </div>
-        <div class="hand" id="hand"></div>
+        <div class="hand" id="hand"${skinAttr(my)}></div>
         <div class="mybar">
           ${bubbleFor(my.user_id)}
           ${S.watching ? `<span class="chip">${ICON.eye}视角</span>` : ''}
-          <span class="mb-g"><span class="avatar xs${S.watching ? '' : ' js-myinitial'}${my.is_admin ? ' is-admin' : ''}" data-head="${my.user_id}">${initial(my.name)}</span>
+          <span class="mb-g">${ava(my, 'xs', ` data-head="${my.user_id}"`, !S.watching)}
           <b class="${S.watching ? '' : 'js-myname'}${my.is_admin ? ' admin-name' : ''}">${esc(my.name)}</b>${my.is_admin ? adminTag(true) : ''}${X.titleTag(my.title)}${roleTag(my)}</span>
           <span class="mb-g"><span>${my.card_count} 张</span>
           <span class="mb-sep"></span>${beans(my.beans)}
@@ -2116,6 +2145,7 @@ function renderTable() {
   else if (myChanged && my.last_action?.draw) drawSeats.push(my.seat);
   drawSeats.forEach(drawFxOther);
   if (fxQueue.length) funnyFx(fxQueue[fxQueue.length - 1]);
+  else if (boomBy) boomFx(boomBy, my);
   if (funMode(room) && room.status === 'bidding' && S.funRound !== `${room.id}:${room.round}`) {
     S.funRound = `${room.id}:${room.round}`;
     funIntro(room);
@@ -3093,7 +3123,7 @@ main().catch((e) => {
 
 // 给狼人杀模块用的公共工具
 export {
-  S, $app, esc, initial, enterCls, ICON, fmt, bean, beans, adminTag, nameHtml, countUp, toast, rpc, modal, confirmBox,
+  refreshMe, S, $app, esc, initial, enterCls, ICON, fmt, bean, beans, adminTag, nameHtml, countUp, toast, rpc, modal, confirmBox,
   userChip, themeBtn, openAccount, loadWallet, isBanErr, showBanned, cleanup, ago, RATES, askRate,
-  cardHtml, miniCards, bySeat, me, loadRoom, FUN_ART, funStage,
+  cardHtml, miniCards, bySeat, me, loadRoom, FUN_ART, funStage, ava, skinAttr,
 };
