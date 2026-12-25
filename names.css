@@ -34,8 +34,8 @@ html:is([data-theme="night"], [data-game="lls"]) .t-grape { --c1: #BFA0FF; --c2:
 @keyframes nFillBig { 0%, 58%, 100% { color: transparent; } 64%, 84% { color: var(--n-hot); } }
 
 /* 小字把颜色画在自己身上，名字太长时省略号才不会被盖住；大字用手画的那一笔 */
-.n-mark { position: static; padding: 0 .28em; border-radius: .5em .2em .4em .2em; background: linear-gradient(var(--n-mark), var(--n-mark)) 0 90% / 100% var(--mh, 68%) no-repeat; animation: nMarkS 6s infinite; animation-delay: var(--t); }
-@keyframes nMarkS { 0% { background-size: 0 var(--mh, 68%); } 10%, 100% { background-size: 100% var(--mh, 68%); } }
+.n-mark { position: static; padding: 0 .28em; border-radius: .5em .2em .4em .2em; background: linear-gradient(var(--n-mark), var(--n-mark)) 0 90% / 100% 68% no-repeat; animation: nMarkS 6s infinite; animation-delay: var(--t); }
+@keyframes nMarkS { 0% { background-size: 0 68%; } 10%, 100% { background-size: 100% 68%; } }
 .nbig .n-mark { position: relative; z-index: 0; padding: 0; margin: 0 .24em; background: none; animation: none; }
 .nbig .n-mark::before { content: ""; position: absolute; z-index: -1; left: -.24em; right: -.24em; top: .32em; bottom: -.02em; background: var(--n-mark); border-radius: .5em .16em .42em .2em / .3em .5em .2em .4em; transform: rotate(-1.2deg); transform-origin: 0 50%; animation: nMark 6s infinite; animation-delay: var(--t); }
 @keyframes nMark { 0% { clip-path: inset(0 100% 0 0); } 10%, 100% { clip-path: inset(0); } }
@@ -50,24 +50,14 @@ html:is([data-theme="night"], [data-game="lls"]) .t-grape { --c1: #BFA0FF; --c2:
 
 /* ---------- 管理员：流动彩色 + 买的效果 ---------- */
 .adm .admin-name { font-weight: inherit; animation-delay: var(--t); }
-.adm.n-tone, .adm.n-hollow:not(.nbig *) { background: linear-gradient(90deg, var(--g1), var(--g2), var(--g1), var(--g2)) 0 50% / 200% 100%; -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; animation: shimmerText 3s linear infinite; animation-delay: var(--t); }
-.adm.n-tone { --g1: var(--c1); --g2: var(--c2); }
-.adm.n-hollow { --g1: var(--admin-1); --g2: var(--admin-2); }
+.adm.n-hollow:not(.nbig *) { background: linear-gradient(90deg, var(--admin-1), var(--admin-2), var(--admin-1), var(--admin-2)) 0 50% / 200% 100%; -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; animation: shimmerText 3s linear infinite; animation-delay: var(--t); }
 .adm.n-hollow span { animation-name: nFillAdm; }
 @keyframes nFillAdm { 0%, 58%, 100% { -webkit-text-fill-color: transparent; } 64%, 84% { -webkit-text-fill-color: var(--n-ink); } }
-.nbig .adm.n-mark::before { top: .12em; }
 .nbig .adm.n-hollow { -webkit-text-stroke-color: var(--admin-1); animation: nStroke 3s infinite; animation-delay: var(--t); }
 .nbig .adm.n-hollow span { animation-name: nFillBig; }
 @keyframes nStroke { 50% { -webkit-text-stroke-color: var(--admin-2); } }
-/* 错位印刷：字是透明的，影子会从字里透出来，所以换成 drop-shadow */
-.adm.n-off { --n-oa: #7E3420; --n-ob: #7FA6D2; animation-name: nOffAdm; }
-html:is([data-theme="night"], [data-game="lls"]) .adm.n-off { --n-oa: #A34A2C; --n-ob: #33507F; }
-/* 金字配浅粉底看不清，管理员用深色的笔 */
-.adm.n-mark { --n-mark: #3D3830; --mh: 100%; }
-html:is([data-theme="night"], [data-game="lls"]) .adm.n-mark { --n-mark: #6E3A2A; }
-.nbig .adm.n-off { animation-name: nOffAdmBig; }
-@keyframes nOffAdm { 0%, 100% { filter: drop-shadow(1px 1px 0 var(--n-oa)); } 30% { filter: drop-shadow(-1px 1px 0 var(--n-oa)); } 60% { filter: drop-shadow(1px 0 0 var(--n-ob)); } } /* 小字只垫一层，两层会糊 */
-@keyframes nOffAdmBig { 0%, 100% { filter: drop-shadow(.08em .06em 0 var(--n-oa)) drop-shadow(-.06em -.03em 0 var(--n-ob)); } 30% { filter: drop-shadow(-.06em .06em 0 var(--n-oa)) drop-shadow(.08em -.02em 0 var(--n-ob)); } 60% { filter: drop-shadow(.02em -.07em 0 var(--n-oa)) drop-shadow(-.08em .05em 0 var(--n-ob)); } }
+/* 浅粉底上金色看不清，字换深一点的橙红，照样流动 */
+html:not([data-theme="night"], [data-game="lls"]) .adm.n-mark { --admin-1: #A8321A; --admin-2: #E0622C; }
 /* 大鹅：每个字会被踩扁，彩色要画在每个字自己身上，一个接一个流过去 */
 .adm.n-goose > span { background: linear-gradient(90deg, var(--admin-1), var(--admin-2), var(--admin-1), var(--admin-2)) 0 50% / 600% 100%; -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; animation: nSquash 7s infinite, nFlow 3s linear infinite; animation-delay: calc(var(--t) + var(--i) / var(--c) * 2.9s), calc(var(--t) - var(--i) * .3s); }
 @keyframes nFlow { to { background-position: 80% 50%; } }

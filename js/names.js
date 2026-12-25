@@ -13,12 +13,12 @@ const letters = (s) => (window.Intl?.Segmenter ? [...new Intl.Segmenter('zh').se
 const GOOSE = '<svg viewBox="0 0 40 40" aria-hidden="true"><g stroke="#37342E" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"><path d="M16 33v5h3M22 33v5h3" fill="none" stroke="#E08F70"/><path d="M4 21c4 0 6 2 11 1 5 0 8-3 8-9 0-5 3-8 7-8s6 4 5 8c-2 4-4 6-4 10 0 7-6 11-13 11S5 30 4 21Z" fill="#fff"/><path d="M35 9l5 2.500-5 2.500Z" fill="#E08F70"/></g><circle cx="30.500" cy="10" r="1.500" fill="#37342E"/></svg>';
 
 // --t 让动画接着原来的节奏走，牌桌重画时不会从头开始。
-// admin：管理员自带的流动彩色和买的效果叠在一起（渐次用自己的颜色流动，空心字填色的时候盖过去）
+// admin：管理员自带的流动彩色和买的效果叠在一起；渐次、错位印刷自己就是颜色，直接盖掉管理员的
 export function nameFx(name, k, admin = false) {
   if (!NAMES[k]) return '';
   const s = String(name ?? ''), t = `--t:-${(performance.now() / 1000).toFixed(2)}s`;
-  const [kind, color] = k.split('-'), adm = admin ? ' adm' : '';
-  if (!['tone', 'hollow', 'goose'].includes(kind)) return `<span class="nfx n-${kind}${adm}" style="${t}">${admin ? `<span class="admin-name">${esc(s)}</span>` : esc(s)}</span>`;
+  const [kind, color] = k.split('-'), both = admin && !['tone', 'off'].includes(kind), adm = both ? ' adm' : '';
+  if (!['tone', 'hollow', 'goose'].includes(kind)) return `<span class="nfx n-${kind}${adm}" style="${t}">${both ? `<span class="admin-name">${esc(s)}</span>` : esc(s)}</span>`;
   const a = letters(s);
   return `<span class="nfx n-${kind}${color ? ` t-${color}` : ''}${adm}" style="${t};--c:${a.length}">${a.map((x, i) => `<span style="--i:${i}">${esc(x)}</span>`).join('')}${kind === 'goose' ? GOOSE : ''}</span>`;
 }
