@@ -910,7 +910,7 @@ async function loadRank() {
       ${r.banned
         ? `<span class="ava-ban" title="封禁中"><span class="avatar xs">${initial(r.name)}</span>${ICON.banMark}</span>`
         : ava(r, 'xs')}
-      <span class="rank-name"><span class="rn">${nameHtml(r.name, r.admin, 'nmt', r.look?.n)}${r.admin ? adminTag(true) : ''}${r.me ? '<span class="chip">我</span>' : ''}</span>${r.banned ? '' : X.titleTag(r.title)}</span>
+      <span class="rank-name"><span class="rn">${nameHtml(r.name, r.admin, 'nmt', r.look?.n)}${r.admin ? adminTag(true) : ''}</span>${r.banned ? '' : X.titleTag(r.title)}</span>
       ${beans(r.beans)}
     </div>`).join('');
 }

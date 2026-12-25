@@ -408,10 +408,10 @@ button.gate-foot { border: 0; background: none; font-family: inherit; cursor: po
 
 
 .rank { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); padding: 6px; box-shadow: var(--shadow-sm); }
-.rank-row { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 10px; transition: background .15s; }
+.rank-row { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 6px 10px; border-radius: 10px; transition: background .15s; }
 .rank-row:hover { background: var(--bg-2); }
 .rank-row.me { background: var(--accent-soft); }
-.rank-row.skeleton { height: 42px; margin: 4px; background: linear-gradient(90deg, var(--bg-2) 0, var(--bg-3) 40%, var(--bg-2) 80%); background-size: 800px 100%; animation: shimmer 1.4s infinite linear; }
+.rank-row.skeleton { height: 52px; margin: 4px; background: linear-gradient(90deg, var(--bg-2) 0, var(--bg-3) 40%, var(--bg-2) 80%); background-size: 800px 100%; animation: shimmer 1.4s infinite linear; }
 .rank-no { width: 22px; text-align: center; font-weight: 700; font-size: 13px; color: var(--faint); font-variant-numeric: tabular-nums; }
 .rank-no.n1 { color: #D4A017; }
 .rank-no.n2 { color: #9AA0A6; }
@@ -421,7 +421,9 @@ button.gate-foot { border: 0; background: none; font-family: inherit; cursor: po
 .ava-ban { position: relative; display: inline-flex; flex-shrink: 0; }
 .ava-ban .avatar { filter: grayscale(1); opacity: .55; }
 .ava-ban .ban-mark { position: absolute; inset: -2px; width: calc(100% + 4px); height: calc(100% + 4px); color: #E5484D; }
-.rank-name { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; white-space: nowrap; font-size: 14px; }
+/* 称号一律在名字下面一行，每行一样高 */
+.rank-name { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; white-space: nowrap; font-size: 14px; line-height: 1.35; }
+.rank-name .title-tag { height: 16px; padding: 0 6px; font-size: 10.5px; }
 .rn { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; }
 
 .foot { text-align: center; padding: 10px 0 30px; }
