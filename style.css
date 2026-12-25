@@ -785,6 +785,9 @@ table.data code { background: transparent; padding: 0; }
   background: var(--danger-soft); color: var(--danger); animation: popIn .5s var(--spring) .1s both;
 }
 .ban-mark svg { width: 34px; height: 34px; }
+.ban-left:empty { display: none; }
+.ban-left { font-size: 14px; color: var(--muted); }
+.ban-left b { display: block; margin-bottom: 2px; font: 600 40px/1.1 var(--serif); font-variant-numeric: tabular-nums; color: var(--text); }
 .uid-line { margin-top: 10px !important; font-size: 11px; }
 .uid-line code { font-size: 11px; }
 .ban-times { display: flex; flex-wrap: wrap; gap: 2px; padding: 3px; border-radius: 10px; background: var(--bg-3); }
@@ -1234,11 +1237,7 @@ textarea#annText { height: 84px; padding: 10px 12px; resize: vertical; line-heig
 
 /* ========== 扔鸡蛋、番茄 ========== */
 .pod-avatar[data-head], .seat:not(.mine) .avatar[data-head], .mybar .avatar[data-head]:not(.js-myinitial) { cursor: pointer; }
-.throw-menu { position: fixed; z-index: 90; display: flex; gap: 4px; padding: 5px; border-radius: 99px; background: var(--surface); border: 1px solid var(--border); box-shadow: 0 10px 30px rgba(20, 20, 19, .18); animation: popIn .22s var(--spring) both; }
-.throw-menu button { width: 42px; height: 42px; padding: 5px; border: 0; border-radius: 50%; background: none; cursor: pointer; transition: background .15s, transform .15s var(--spring), opacity .2s; }
-.throw-menu button:hover { background: var(--bg-3); transform: scale(1.12); }
-.throw-menu.cool button { opacity: .4; }
-.throw-menu svg, .throw-fly svg, .throw-hit svg { display: block; width: 100%; }
+.throw-fly svg, .throw-hit svg { display: block; width: 100%; }
 .throw-fly svg, .throw-hit svg { filter: drop-shadow(0 2px 3px rgba(40, 25, 10, .28)); }
 .throw-fly { position: fixed; left: 0; top: 0; z-index: 89; pointer-events: none; }
 .throw-fly > div { width: 38px; height: 38px; margin: -19px 0 0 -19px; }

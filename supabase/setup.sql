@@ -138,16 +138,22 @@ exception when others then
   return null;
 end $$;
 
--- 当前用户是否被封禁；被封返回提示文字，没被封返回 null
+-- 当前用户正在生效的封禁（没有就是一行空的；管理员不受封禁影响）
+create or replace function public._hub_my_ban() returns public.hub_bans
+language sql stable security definer set search_path = public as $$
+  select b.* from hub_bans b
+  where (b.user_id in (public._hub_me(), auth.uid()) or b.ip = public._hub_req_ip())
+    and (b.until is null or b.until > now())
+    and not exists (select 1 from hub_admins where user_id = public._hub_me())
+  order by b.until desc nulls first limit 1
+$$;
+
+-- 被封返回提示文字，没被封返回 null
 create or replace function public._hub_ban_msg() returns text
 language plpgsql stable security definer set search_path = public as $$
-declare b hub_bans; v_ip text := public._hub_req_ip();
+declare b hub_bans := public._hub_my_ban();
 begin
-  select * into b from hub_bans
-  where (hub_bans.user_id in (public._hub_me(), auth.uid()) or (v_ip is not null and hub_bans.ip = v_ip))
-    and (until is null or until > now())
-  order by until desc nulls first limit 1;
-  if not found or exists (select 1 from hub_admins where user_id = public._hub_me()) then return null; end if;
+  if b.id is null then return null; end if;
   return '你已被封禁' || coalesce('，原因：' || nullif(b.reason, ''), '')
     || case when b.until is null then '（永久）'
             else '，解封时间：' || to_char(b.until at time zone 'Asia/Shanghai', 'MM-DD HH24:MI') end;
@@ -669,6 +675,23 @@ begin
   perform _ddz_touch(rid);
 end $$;
 
+-- 正在打、现在退出要封号的那个房间，没有就返回 null。不封的情况：
+-- 管理员；轮到别人而对方 2 分钟没动（不能怪等不下去的人）；整局 10 分钟没人动
+create or replace function public._ddz_in_game(p_user uuid) returns uuid
+language sql stable security definer set search_path = public as $$
+  select p.room_id from ddz_players p join ddz_rooms r on r.id = p.room_id
+  where p.user_id = p_user and r.status in ('bidding', 'playing')
+    and r.updated_at > now() - case when p.seat = r.turn_seat then interval '10 minutes' else interval '2 minutes' end
+    and not exists (select 1 from hub_admins where user_id = p_user)
+  limit 1
+$$;
+
+-- 退出前先问一下：现在退出会不会封号
+create or replace function public.ddz_quit_penalty(p_room uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce(public._ddz_in_game(public._hub_uid()) = p_room, false)
+$$;
+
 create or replace function public._ddz_leave_all(uid uuid) returns void
 language plpgsql security definer set search_path = public as $$
 declare x uuid;
@@ -748,6 +771,7 @@ begin
   if lk.rooms_locked and not _hub_is_admin() then
     raise exception '%', coalesce(nullif(btrim(coalesce(lk.rooms_lock_msg, '')), ''), '管理员暂时关闭了创建房间');
   end if;
+  if _ddz_in_game(uid) is not null then raise exception '你还有一局斗地主没打完'; end if;
   perform _ddz_leave_all(uid);
   perform _lls_leave_all(uid);
   delete from ddz_spectators where user_id = uid;
@@ -773,6 +797,7 @@ begin
   if found and coalesce((select beans from hub_wallets where user_id = uid), 10000) < _ddz_stake(r.bean_rate) then
     raise exception '欢乐豆不够，这个房间至少需要 % 豆', _ddz_stake(r.bean_rate);
   end if;
+  if _ddz_in_game(uid) is not null then raise exception '你还有一局斗地主没打完'; end if;
   perform _ddz_leave_all(uid);
   select * into r from ddz_rooms where id = p_room for update;
   if not found then raise exception '房间不存在'; end if;
@@ -789,8 +814,14 @@ end $$;
 
 create or replace function public.ddz_leave_room(p_room uuid) returns void
 language plpgsql security definer set search_path = public as $$
+declare uid uuid := _hub_uid(); quit boolean := coalesce(_ddz_in_game(uid) = p_room, false); nm text;
 begin
-  perform _ddz_leave(p_room, _hub_uid());
+  select name into nm from ddz_players where room_id = p_room and user_id = uid;
+  perform _ddz_leave(p_room, uid);
+  if quit then
+    perform _hub_quit_ban(uid);
+    update ddz_rooms set message = nm || ' 中途退出，封号 5 分钟，本局取消' where id = p_room;
+  end if;
 end $$;
 
 create or replace function public.ddz_kick_player(p_room uuid, p_user uuid) returns void
@@ -1341,7 +1372,16 @@ language sql stable security definer set search_path = public as $$
     'allowed', exists (select 1 from hub_allowed_users where user_id = public._hub_me()),
     'user_id', public._hub_me(),
     'name', (select name from hub_wallets where user_id = public._hub_me()),
-    'ban', public._hub_ban_msg())
+    'ban', public._hub_ban_msg(),
+    'ban_left', (select ceil(extract(epoch from b.until - now()))::int from public._hub_my_ban() b)) -- 还剩几秒解封，永久为空
+$$;
+
+-- 中途退出对局：自动封 5 分钟。名字不重置，也不影响同一个 IP 的其他人
+create or replace function public._hub_quit_ban(p_user uuid) returns void
+language sql security definer set search_path = public as $$
+  delete from hub_bans where user_id = p_user and reason = '中途退出对局' and until <= now(); -- 过期的不留，免得记录越堆越多
+  insert into hub_bans(user_id, name, reason, until)
+  values (p_user, coalesce((select name from hub_wallets where user_id = p_user), '玩家'), '中途退出对局', now() + interval '5 minutes');
 $$;
 
 create or replace function public.hub_has_access() returns boolean
@@ -2294,6 +2334,7 @@ begin
   if coalesce((select beans from hub_wallets where user_id = uid), 10000) < 100 then
     raise exception '欢乐豆不够，至少需要 100 豆';
   end if;
+  if _ddz_in_game(uid) is not null then raise exception '你还有一局斗地主没打完'; end if;
   perform _lls_leave_all(uid);
   perform _ddz_leave_all(uid);
   perform _hub_wallet(uid, nm);
@@ -2317,6 +2358,7 @@ begin
     raise exception '欢乐豆不够，这个房间至少需要 % 豆', r.bean_rate;
   end if;
   if _lls_busy(uid) then raise exception '你还有一局狼人杀没打完'; end if;
+  if _ddz_in_game(uid) is not null then raise exception '你还有一局斗地主没打完'; end if;
   perform _lls_leave_all(uid);
   perform _ddz_leave_all(uid);
   select * into r from lls_rooms where id = p_room for update;
@@ -2615,7 +2657,7 @@ end $$;
 -- 前端可调用的函数；内部函数不允许前端直接调用
 grant execute on all functions in schema public to anon, authenticated;
 revoke execute on function public._hub_stat(uuid, jsonb, text[]), public._ddz_next(uuid, int, int), public._ddz_deal(uuid), public._ddz_abort(uuid, text), public._ddz_leave(uuid, uuid),
-  public._ddz_leave_all(uuid), public._ddz_finish(uuid, int), public._ddz_touch(uuid),
+  public._ddz_leave_all(uuid), public._ddz_finish(uuid, int), public._ddz_touch(uuid), public._ddz_in_game(uuid), public._hub_my_ban(), public._hub_quit_ban(uuid),
   public._hub_hash(text), public.hub_set_access_key(text), public.hub_add_admin(uuid), public._hub_wallet(uuid, text), public._hub_req_ip(),
   public._lls_touch(uuid), public._lls_log(uuid, jsonb), public._lls_set_phase(uuid, text, int), public._lls_night(uuid),
   public._lls_day(uuid), public._lls_finish(uuid, text), public._lls_after_deaths(uuid, text),

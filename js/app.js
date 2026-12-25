@@ -458,7 +458,7 @@ async function route() {
       fatal('数据库还没有初始化', `${esc(error.message)}<br>请在 Supabase 的 SQL Editor 中运行 setup.sql。`);
       return;
     }
-    if (data.ban) { showBanned(data.ban); return; }
+    if (data.ban) { showBanned(data.ban, data.ban_left); return; }
     if (data.user_id) S.uid = data.user_id; // 同步过来的设备：用账号的 ID，不是这台设备自己的
     if (!data.allowed) { showGate(); return; }
     if (data.name) setMyName(data.name);
@@ -485,7 +485,24 @@ async function route() {
   else showHub();
 }
 
-function showBanned(msg) {
+// 一小时内能解封的显示倒计时，到时间自动进去
+let banTick;
+function banCountdown(left) {
+  clearInterval(banTick);
+  const el = document.getElementById('banLeft');
+  if (!el || !(left > 0) || left > 3600) return;
+  const end = Date.now() + left * 1000;
+  const tick = () => {
+    const s = Math.ceil((end - Date.now()) / 1000);
+    if (!el.isConnected || s <= 0) clearInterval(banTick);
+    if (!el.isConnected) return;
+    if (s <= 0) { S.access = false; route(); return; }
+    el.innerHTML = `<b>${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}</b>后自动解封`;
+  };
+  banTick = setInterval(tick, 500);
+  tick();
+}
+function showBanned(msg, left) {
   cleanup();
   setTitle();
   S.view = 'banned';
@@ -501,11 +518,14 @@ function showBanned(msg) {
         <div class="ban-mark">${ICON.ban}</div>
         <h1 class="serif">你已被封禁</h1>
         <p class="muted">${esc(text) || '如有疑问请联系管理员'}</p>
+        <div class="ban-left" id="banLeft"></div>
         <button class="btn" id="banRetry">${ICON.refresh}重新检查</button>
         <p class="muted small uid-line">我的 UID：<code>${esc(S.uid)}</code></p>
       </div>
     </div>`;
   document.getElementById('banRetry').onclick = () => { S.access = false; route(); };
+  if (left !== undefined) banCountdown(left);
+  else S.sb.rpc('hub_access_status').then(({ data }) => { if (S.view === 'banned') banCountdown(data?.ban_left); });
 }
 
 // ---------- 访问密钥页 ----------
@@ -1065,8 +1085,16 @@ const inGame = () => ['bidding', 'playing'].includes(S.st.room.status);
 
 async function leave() {
   if (S.watching) { location.hash = '#/ddz'; return; }
-  if (inGame() && !(await confirmBox('离开房间？', '现在离开会取消本局，其他玩家需要重新开始。', '离开', true))) return;
-  try { await rpc('ddz_leave_room', { p_room: S.roomId }); } catch { return; }
+  const room = S.roomId, playing = inGame();
+  if (playing) {
+    // 中途退出要封号（管理员、等不到别人出牌的除外），由数据库判断
+    const banned = async () => !!(await S.sb.rpc('ddz_quit_penalty', { p_room: room })).data;
+    const warn = () => confirmBox('中途退出？', '本局会取消，你会被封号 5 分钟。', '仍要退出', true);
+    if (await banned()) { if (!await warn()) return; }
+    else if (!await confirmBox('离开房间？', '现在离开会取消本局，其他玩家需要重新开始。', '离开', true) || (await banned() && !await warn())) return;
+  }
+  try { await rpc('ddz_leave_room', { p_room: room }); } catch { return; }
+  if (playing) S.access = false; // 重新检查一次，被封了就直接显示封禁页
   location.hash = '#/ddz';
 }
 
@@ -1217,7 +1245,7 @@ function renderWaiting() {
       <div class="seat${mine ? ' mine' : ''}" style="--i:${s}">
         ${bubbleFor(p.user_id)}
         ${host ? `<span class="crown" title="房主">${ICON.crown}</span>` : ''}
-        <div class="avatar lg${p.is_admin ? ' is-admin' : ''}" data-head="${p.user_id}">${initial(p.name)}</div>
+        <div class="avatar lg${p.is_admin ? ' is-admin' : ''}" data-head="${p.user_id}"${X.throwTip(p)}>${initial(p.name)}</div>
         <div class="seat-name">${nameHtml(p.name, p.is_admin)}</div>
         ${X.titleTag(p.title)}
         <div class="seat-tags">${p.is_admin ? adminTag() : ''}${host ? '<span class="chip accent">房主</span>' : ''}${mine ? '<span class="chip">我</span>' : ''}${p.score ? `<span class="chip">${p.score} 分</span>` : ''}</div>
@@ -1924,7 +1952,7 @@ function renderTable() {
         <div class="pod-side">
         <div class="pod-info">
           ${bubbleFor(p.user_id)}
-          <div class="pod-avatar" data-head="${p.user_id}"><div class="avatar${p.is_admin ? ' is-admin' : ''}">${initial(p.name)}</div><span class="pod-cnt${warn ? ' warn' : ''}" title="剩余手牌">${p.card_count}</span></div>
+          <div class="pod-avatar" data-head="${p.user_id}"${X.throwTip(p)}><div class="avatar${p.is_admin ? ' is-admin' : ''}">${initial(p.name)}</div><span class="pod-cnt${warn ? ' warn' : ''}" title="剩余手牌">${p.card_count}</span></div>
           <div class="pod-text">
             <div class="pod-name">${nameHtml(p.name, p.is_admin, 'nmt')}${p.is_admin ? adminTag(true) : ''}${roleTag(p)}</div>
             ${X.titleTag(p.title)}
