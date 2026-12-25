@@ -1125,11 +1125,17 @@ async function leave() {
   if (S.watching) { location.hash = '#/ddz'; return; }
   const room = S.roomId, playing = inGame();
   if (playing) {
-    // 中途退出要封号（管理员、等不到别人出牌的除外），由数据库判断
-    const banned = async () => !!(await S.sb.rpc('ddz_quit_penalty', { p_room: room })).data;
-    const warn = () => confirmBox('中途退出？', '本局会取消，你会被封号 5 分钟。', '仍要退出', true);
-    if (await banned()) { if (!await warn()) return; }
-    else if (!await confirmBox('离开房间？', '现在离开会取消本局，其他玩家需要重新开始。', '离开', true) || (await banned() && !await warn())) return;
+    // 中途退出判负（管理员、等不到别人出牌的、只和机器人打的除外），扣多少由数据库算：null = 不用扣，0 = 这局不算豆
+    const cost = async () => (await S.sb.rpc('ddz_quit_penalty', { p_room: room })).data;
+    const free = (c) => c === null || c === undefined || c === false;
+    const warn = (c) => confirmBox('中途退出？', c === true ? '本局会取消，你会被封号 5 分钟。' // 数据库还没更新
+      : c ? `会判你负，按现在的底分和倍数扣 ${fmt(c)} 豆。` : '会判你负，本局取消。这局不算欢乐豆，不会扣豆。', '仍要退出', true);
+    let c = await cost();
+    if (free(c)) {
+      if (!await confirmBox('离开房间？', '现在离开会取消本局，其他玩家需要重新开始。', '离开', true)) return;
+      c = await cost();
+      if (!free(c) && !await warn(c)) return;
+    } else if (!await warn(c)) return;
   }
   try { await rpc('ddz_leave_room', { p_room: room }); } catch { return; }
   if (playing) S.access = false; // 重新检查一次，被封了就直接显示封禁页
