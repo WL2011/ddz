@@ -75,6 +75,7 @@ html[data-theme="night"] .modal .btn.danger { background: var(--danger); border-
 html[data-theme="night"] .mark { box-shadow: 0 0 18px rgba(45, 212, 191, .35); }
 html[data-theme="night"] .avatar { color: #DCE6F7; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08); }
 html[data-theme="night"] .avatar.empty { background: transparent; box-shadow: none; }
+html[data-theme="night"] .avatar.bot { background: linear-gradient(160deg, #E7EDF6, #A9B6CB); }
 html[data-theme="night"] .avatar.is-admin { box-shadow: 0 0 12px rgba(var(--admin-glow), .45); }
 html[data-theme="night"] .admin-btn { background: var(--accent-soft); color: var(--accent-ink); border-color: rgba(45, 212, 191, .35); }
 html[data-theme="night"] .admin-btn:hover:not(:disabled) { background: rgba(45, 212, 191, .2); border-color: var(--accent); box-shadow: none; }

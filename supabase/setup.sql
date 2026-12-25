@@ -257,6 +257,7 @@ create table if not exists public.ddz_players (
   primary key (room_id, user_id)
 );
 create index if not exists players_user_idx on public.ddz_players(user_id);
+alter table public.ddz_players add column if not exists bot boolean not null default false; -- 机器人，user_id 是随便生成的
 
 create table if not exists public.ddz_hands (
   room_id uuid not null,
@@ -300,6 +301,7 @@ create table if not exists public.ddz_room_secrets (
   room_id uuid primary key references public.ddz_rooms(id) on delete cascade,
   bottom int[]
 );
+alter table public.ddz_room_secrets add column if not exists seen int[];     -- 这一局已经打出来的牌，机器人记牌用
 
 alter table public.ddz_room_secrets add column if not exists pile int[]; -- 娱乐模式「不要就摸牌」剩下的牌
 alter table public.ddz_room_secrets add column if not exists mole int;      -- 「暗地主」的座位，只有他自己和地主知道
@@ -709,7 +711,7 @@ begin
   end if;
   insert into ddz_room_secrets(room_id, bottom, pile, skills)
   values (rid, deck[n * per + 1 : n * per + bcount], case when m = 'draw' then deck[n * per + bcount + 1 : total] end, sk)
-    on conflict (room_id) do update set bottom = excluded.bottom, pile = excluded.pile, skills = excluded.skills, mole = null, skip = null;
+    on conflict (room_id) do update set bottom = excluded.bottom, pile = excluded.pile, skills = excluded.skills, mole = null, skip = null, seen = null;
   update ddz_players set card_count = per, plays = 0, last_action = null where room_id = rid;
   update ddz_rooms set status = 'bidding', round = round + 1, turn_seat = floor(random() * n)::int,
     bid = 0, bid_seat = null, bid_count = 0, landlord_seat = null, bottom = null, last_play = null,
@@ -732,24 +734,25 @@ begin
     perform _ddz_abort(rid, p.name || ' 离开了房间，本局取消');
   end if;
   delete from ddz_players where room_id = rid and user_id = uid;
-  if not exists (select 1 from ddz_players where room_id = rid) then
+  if not exists (select 1 from ddz_players where room_id = rid and not bot) then -- 没有真人了，房间就关掉
     delete from ddz_rooms where id = rid;
     return;
   end if;
   if r.host = uid then
-    update ddz_rooms set host = (select user_id from ddz_players where room_id = rid order by seat limit 1) where id = rid;
+    update ddz_rooms set host = (select user_id from ddz_players where room_id = rid and not bot order by seat limit 1) where id = rid;
   end if;
   perform _ddz_touch(rid);
 end $$;
 
 -- 正在打、现在退出要封号的那个房间，没有就返回 null。不封的情况：
--- 管理员；轮到别人而对方 2 分钟没动（不能怪等不下去的人）；整局 10 分钟没人动
+-- 管理员；轮到别人而对方 2 分钟没动（不能怪等不下去的人）；整局 10 分钟没人动；除了自己全是机器人
 create or replace function public._ddz_in_game(p_user uuid) returns uuid
 language sql stable security definer set search_path = public as $$
   select p.room_id from ddz_players p join ddz_rooms r on r.id = p.room_id
   where p.user_id = p_user and r.status in ('bidding', 'playing')
     and r.updated_at > now() - case when p.seat = r.turn_seat then interval '10 minutes' else interval '2 minutes' end
     and not exists (select 1 from hub_admins where user_id = p_user)
+    and exists (select 1 from ddz_players o where o.room_id = p.room_id and o.user_id <> p_user and not o.bot)
   limit 1
 $$;
 
@@ -772,7 +775,7 @@ create or replace function public._ddz_finish(rid uuid, winner int) returns void
 language plpgsql security definer set search_path = public as $$
 declare
   r ddz_rooms; n int; lwin boolean; spring boolean; mult int; unit int; deltas jsonb; reveal jsonb;
-  pl record; d int; oldb int; newb int; bd jsonb := '{}'::jsonb; ml int; won boolean; st jsonb;
+  pl record; d int; oldb int; newb int; bd jsonb := '{}'::jsonb; ml int; won boolean; st jsonb; bots boolean := _ddz_has_bot(rid);
 begin
   select * into r from ddz_rooms where id = rid;
   select count(*) into n from ddz_players where room_id = rid;
@@ -797,7 +800,9 @@ begin
     where p.room_id = rid;
 
   -- 欢乐豆：每分 bean_rate 豆（房主设置），最多输光；娱乐模式不算豆时 bean_rate 是 0
-  for pl in select user_id, seat, name from ddz_players where room_id = rid loop
+  -- 有机器人的局不动豆，也不算成就，免得拿机器人刷
+  if bots then r.bean_rate := 0; end if;
+  for pl in select user_id, seat, name from ddz_players where room_id = rid and not bots loop
     d := coalesce((deltas->>(pl.seat::text))::int, 0) * r.bean_rate;
     perform _hub_wallet(pl.user_id, pl.name);
     select beans into oldb from hub_wallets where user_id = pl.user_id for update;
@@ -822,7 +827,7 @@ begin
   update ddz_rooms set status = 'finished', turn_seat = null, multiplier = mult,
     result = jsonb_build_object('winner', case when lwin then 'landlord' else 'farmers' end,
       'winner_seat', winner, 'spring', spring, 'multiplier', mult, 'unit', unit, 'bean_rate', r.bean_rate,
-      'delta', deltas, 'beans', bd, 'mole', ml, 'hands', coalesce(reveal, '{}'::jsonb)),
+      'delta', deltas, 'beans', bd, 'bots', bots, 'mole', ml, 'hands', coalesce(reveal, '{}'::jsonb)),
     ver = ver + 1, updated_at = now()
   where id = rid;
 end $$;
@@ -855,13 +860,15 @@ end $$;
 
 create or replace function public.ddz_join_room(p_room uuid, p_name text) returns void
 language plpgsql security definer set search_path = public as $$
-declare uid uuid := _hub_uid(); r ddz_rooms; n int; s int;
+declare uid uuid := _hub_uid(); r ddz_rooms; n int; s int; nb int;
 begin
   if exists (select 1 from ddz_players where room_id = p_room and user_id = uid) then
     return;
   end if;
   select * into r from ddz_rooms where id = p_room;
-  if found and coalesce((select beans from hub_wallets where user_id = uid), 10000) < _ddz_stake(r.bean_rate) then
+  select count(*), count(*) filter (where bot) into n, nb from ddz_players where room_id = p_room;
+  -- 坐下以后还有机器人的话，这局不算豆，不用看够不够
+  if r.id is not null and nb - (case when n >= r.max_players then 1 else 0 end) <= 0 and coalesce((select beans from hub_wallets where user_id = uid), 10000) < _ddz_stake(r.bean_rate) then
     raise exception '欢乐豆不够，这个房间至少需要 % 豆', _ddz_stake(r.bean_rate);
   end if;
   if _ddz_in_game(uid) is not null then raise exception '你还有一局斗地主没打完'; end if;
@@ -871,7 +878,12 @@ begin
   if r.status in ('bidding', 'playing') then raise exception '游戏进行中，无法加入'; end if;
   delete from ddz_spectators where user_id = uid;
   select count(*) into n from ddz_players where room_id = p_room;
-  if n >= r.max_players then raise exception '房间已满'; end if;
+  if n >= r.max_players then
+    -- 真人优先：满了就顶掉一个机器人
+    delete from ddz_players where room_id = p_room
+      and user_id = (select user_id from ddz_players where room_id = p_room and bot order by seat desc limit 1);
+    if not found then raise exception '房间已满'; end if;
+  end if;
   select min(g) into s from generate_series(0, r.max_players - 1) g
     where g not in (select seat from ddz_players where room_id = p_room);
   insert into ddz_players(room_id, user_id, seat, name) values (p_room, uid, s, _hub_name_for(uid, p_name));
@@ -960,7 +972,7 @@ begin
   end if;
   select string_agg(p.name, '、') into poor from ddz_players p left join hub_wallets w using (user_id)
     where p.room_id = p_room and coalesce(w.beans, 0) < _ddz_stake(r.bean_rate);
-  if poor is not null then raise exception '欢乐豆不够这局的门槛（% 豆）：%', _ddz_stake(r.bean_rate), poor; end if;
+  if poor is not null and not _ddz_has_bot(p_room) then raise exception '欢乐豆不够这局的门槛（% 豆）：%', _ddz_stake(r.bean_rate), poor; end if;
   with o as (select user_id, (row_number() over (order by seat) - 1)::int as s from ddz_players where room_id = p_room)
   update ddz_players p set seat = o.s from o where p.room_id = p_room and p.user_id = o.user_id;
   perform _ddz_deal(p_room);
@@ -990,9 +1002,10 @@ begin
     where room_id = p_room and user_id in (p_from, p_to);
 end $$;
 
-create or replace function public.ddz_bid(p_room uuid, p_amount int) returns void
+-- 叫分、出牌、不要、技能、送牌都分两层：_ddz_do_* 带着操作的人（真人和机器人共用），下面的同名函数给前端调用
+create or replace function public._ddz_do_bid(p_room uuid, uid uuid, p_amount int) returns void
 language plpgsql security definer set search_path = public as $$
-declare uid uuid := _hub_uid(); r ddz_rooms; me int; n int; b int[]; lid uuid;
+declare r ddz_rooms; me int; n int; b int[]; lid uuid;
 begin
   select * into r from ddz_rooms where id = p_room for update;
   if not found or r.status <> 'bidding' then raise exception '现在不是叫分阶段'; end if;
@@ -1031,6 +1044,8 @@ begin
     where id = p_room;
   end if;
 end $$;
+create or replace function public.ddz_bid(p_room uuid, p_amount int) returns void
+language sql security definer set search_path = public as $$ select public._ddz_do_bid(p_room, public._hub_uid(), p_amount) $$;
 
 -- 倒反天罡：点数小的压点数大的；炸弹、676767、王炸的等级不变
 create or replace function public._ddz_beats_rev(a jsonb, b jsonb) returns boolean
@@ -1057,9 +1072,9 @@ begin
   return (nxt + 1) % n;
 end $$;
 
-create or replace function public.ddz_play_cards(p_room uuid, p_cards int[], p_claim jsonb) returns void
+create or replace function public._ddz_do_play(p_room uuid, uid uuid, p_cards int[], p_claim jsonb) returns void
 language plpgsql security definer set search_path = public as $$
-declare uid uuid := _hub_uid(); r ddz_rooms; me int; n int; hand int[]; newhand int[]; p jsonb; nxt int; mult int;
+declare r ddz_rooms; me int; n int; hand int[]; newhand int[]; p jsonb; nxt int; mult int;
   virt int[] := p_cards; k int := 0; x int; six boolean;
 begin
   select * into r from ddz_rooms where id = p_room for update;
@@ -1111,8 +1126,10 @@ begin
   update ddz_players set card_count = coalesce(array_length(newhand, 1), 0), plays = plays + 1,
     last_action = jsonb_strip_nulls(jsonb_build_object('cards', to_jsonb(p_cards), 't', p->>'t', 'v', p->'v'))
   where room_id = p_room and user_id = uid;
-  -- 成就（只算普通模式）
-  if r.decks <> 14 then
+  -- 机器人靠这个记牌
+  if _ddz_has_bot(p_room) then update ddz_room_secrets set seen = coalesce(seen, '{}') || p_cards where room_id = p_room; end if;
+  -- 成就（只算普通模式，有机器人的局不算）
+  if r.decks <> 14 and not _ddz_has_bot(p_room) then
     six := p->>'t' = 'b67' or (p->>'t' = 'pair' and p->>'r' = '6.5');
     p_claim := jsonb_strip_nulls(jsonb_build_object(
       'bomb', case when _ddz_power(p) > 0 then 1 end, 'rocket', case when p->>'t' = 'rocket' then 1 end,
@@ -1131,6 +1148,8 @@ begin
     update ddz_players set last_action = null where room_id = p_room and seat = nxt;
   end if;
 end $$;
+create or replace function public.ddz_play_cards(p_room uuid, p_cards int[], p_claim jsonb) returns void
+language sql security definer set search_path = public as $$ select public._ddz_do_play(p_room, public._hub_uid(), p_cards, p_claim) $$;
 
 -- 管理员自定义出牌：牌和牌型名字自己填，谁都管不上（不消耗真实手牌）
 create or replace function public.ddz_admin_custom_play(p_room uuid, p_cards text, p_name text) returns void
@@ -1157,9 +1176,9 @@ begin
   update ddz_rooms set last_play = p, turn_seat = nxt, message = null, gift = false, ver = ver + 1, updated_at = now() where id = p_room;
 end $$;
 
-create or replace function public.ddz_pass_turn(p_room uuid) returns void
+create or replace function public._ddz_do_pass(p_room uuid, uid uuid) returns void
 language plpgsql security definer set search_path = public as $$
-declare uid uuid := _hub_uid(); r ddz_rooms; me int; n int; nxt int; lp jsonb; c int;
+declare r ddz_rooms; me int; n int; nxt int; lp jsonb; c int;
 begin
   select * into r from ddz_rooms where id = p_room for update;
   if not found or r.status <> 'playing' then raise exception '现在不能操作'; end if;
@@ -1170,7 +1189,7 @@ begin
   nxt := _ddz_next(p_room, me, n);
   -- 转了一圈没人管（出牌的人自己被跳过也算），下一个人自由出牌
   lp := case when (r.last_play->>'seat')::int in (nxt, (me + 1) % n) then null else r.last_play end;
-  if r.decks <> 14 then perform _hub_stat(uid, '{"pass": 1}'); end if;
+  if r.decks <> 14 and not _ddz_has_bot(p_room) then perform _hub_stat(uid, '{"pass": 1}'); end if;
   update ddz_players set last_action = '{"pass": true}'::jsonb where room_id = p_room and user_id = uid;
   if r.fun = 'draw' then
     -- 不要就摸一张，牌堆摸完为止
@@ -1197,12 +1216,14 @@ begin
     gift = coalesce(r.fun = 'gift', false) and lp is null
   where id = p_room;
 end $$;
+create or replace function public.ddz_pass_turn(p_room uuid) returns void
+language sql security definer set search_path = public as $$ select public._ddz_do_pass(p_room, public._hub_uid()) $$;
 
 -- 一次性取得房间、玩家和自己的手牌
 -- 娱乐模式「技能牌」：每人一局一次，轮到自己出牌时用，用完照样要出牌或不要
-create or replace function public.ddz_use_skill(p_room uuid, p_target int default null, p_card int default null) returns jsonb
+create or replace function public._ddz_do_skill(p_room uuid, uid uuid, p_target int, p_card int) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare uid uuid := _hub_uid(); r ddz_rooms; me int; n int; k text; sk jsonb; mine int[]; theirs int[]; tid uuid; c int; res jsonb := '{}';
+declare r ddz_rooms; me int; n int; k text; sk jsonb; mine int[]; theirs int[]; tid uuid; c int; res jsonb := '{}';
 begin
   select * into r from ddz_rooms where id = p_room for update;
   if not found or r.status <> 'playing' or r.fun is distinct from 'skill' then raise exception '现在不能用技能'; end if;
@@ -1240,14 +1261,16 @@ begin
   update ddz_room_secrets set skills = jsonb_set(skills, array[me::text, 'used'], 'true') where room_id = p_room;
   update ddz_rooms set last_play = r.last_play, fx = jsonb_build_object('id', r.ver + 1, 'k', k, 'by', me, 'to', p_target),
     ver = ver + 1, updated_at = now() where id = p_room;
-  perform _hub_stat(uid, '{"skill": 1}');
+  if not _ddz_has_bot(p_room) then perform _hub_stat(uid, '{"skill": 1}'); end if;
   return res;
 end $$;
+create or replace function public.ddz_use_skill(p_room uuid, p_target int default null, p_card int default null) returns jsonb
+language sql security definer set search_path = public as $$ select public._ddz_do_skill(p_room, public._hub_uid(), p_target, p_card) $$;
 
 -- 赢家送礼：其他人都不要、轮到自己重新出牌时，可以先塞一张牌给指定的人，每次拿到牌权只能塞一张
-create or replace function public.ddz_give_card(p_room uuid, p_target int, p_card int) returns void
+create or replace function public._ddz_do_gift(p_room uuid, uid uuid, p_target int, p_card int) returns void
 language plpgsql security definer set search_path = public as $$
-declare uid uuid := _hub_uid(); r ddz_rooms; me int; tid uuid;
+declare r ddz_rooms; me int; tid uuid;
 begin
   select * into r from ddz_rooms where id = p_room for update;
   if not found or r.status <> 'playing' or r.fun is distinct from 'gift' then raise exception '现在不能送牌'; end if;
@@ -1259,6 +1282,492 @@ begin
   perform _ddz_give(p_room, uid, tid, p_card);
   update ddz_rooms set gift = false, fx = jsonb_build_object('id', r.ver + 1, 'k', 'gift', 'by', me, 'to', p_target),
     ver = ver + 1, updated_at = now() where id = p_room;
+end $$;
+create or replace function public.ddz_give_card(p_room uuid, p_target int, p_card int) returns void
+language sql security definer set search_path = public as $$ select public._ddz_do_gift(p_room, public._hub_uid(), p_target, p_card) $$;
+
+-- ========== 机器人补位 ==========
+-- 机器人在数据库里打牌，谁的浏览器都拿不到它的手牌；出牌走上面的 _ddz_do_*，和真人一样检查
+create or replace function public._ddz_has_bot(p_room uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from ddz_players where room_id = p_room and bot)
+$$;
+
+create or replace function public.ddz_add_bot(p_room uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := _hub_uid(); r ddz_rooms; n int; s int; nm text;
+begin
+  select * into r from ddz_rooms where id = p_room for update;
+  if not found or r.host <> uid then raise exception '只有房主可以加机器人'; end if;
+  if r.status in ('bidding', 'playing') then raise exception '对局进行中，不能加机器人'; end if;
+  select count(*) into n from ddz_players where room_id = p_room;
+  if n >= r.max_players then raise exception '房间已满'; end if;
+  select min(g) into s from generate_series(0, r.max_players - 1) g where g not in (select seat from ddz_players where room_id = p_room);
+  select x into nm from unnest(array['铁憨憨', '大聪明', '算盘精', '小钢炮', '电饭煲', '咕噜噜', '小短路', '充电宝', '呆头鹅', '算不准', '懵圈圈', '小布丁', '省电模式', '正在加载']) x
+    where x not in (select name from ddz_players where room_id = p_room) order by random() limit 1;
+  insert into ddz_players(room_id, user_id, seat, name, bot) values (p_room, gen_random_uuid(), s, nm, true);
+  perform _ddz_touch(p_room);
+end $$;
+
+create or replace function public.ddz_remove_bot(p_room uuid, p_user uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := _hub_uid(); r ddz_rooms;
+begin
+  select * into r from ddz_rooms where id = p_room for update;
+  if not found or r.host <> uid then raise exception '只有房主可以移除机器人'; end if;
+  if r.status in ('bidding', 'playing') then raise exception '对局进行中，不能移除机器人'; end if;
+  delete from ddz_players where room_id = p_room and user_id = p_user and bot;
+  if found then perform _ddz_touch(p_room); end if;
+end $$;
+
+-- 每个点数有几张（下标就是点数），万能牌不算在里面
+create or replace function public._ddz_bot_count(cards int[], wr int) returns int[]
+language plpgsql immutable as $$
+declare c int[] := array_fill(0, array[17]); x int; k int;
+begin
+  foreach x in array coalesce(cards, '{}') loop
+    k := public.ddz_card_rank(x);
+    if k is distinct from wr then c[k] := c[k] + 1; end if;
+  end loop;
+  return c;
+end $$;
+
+-- 估一手牌有多好：拆成一手一手，大牌和炸弹加分，手数越多越差。返回 [分数, 大概还要出几手]
+-- c 每个点数几张；w 几张万能牌；rev 反过来比大小；dk 按几副牌算（14 = 炸弹固定 4 张）；ban 禁牌令
+create or replace function public._ddz_bot_eval(c int[], w int, rev boolean, dk int, ban text) returns numeric[]
+language plpgsql immutable as $$
+declare
+  v float8 := w * 6; g int := 0; cap int := 0; i int; j int; k int; two int; ones int; tris int; run int := 0; total int := w;
+  gain float8; best float8; a int; b int;
+begin
+  foreach k in array c loop total := total + k; end loop;
+  if total = 0 then return array[1000, 0]; end if;
+  if ban is distinct from 'bomb' then
+    if c[16] > 0 and c[17] > 0 then
+      g := 1;
+      if dk = 2 and c[16] = 2 and c[17] = 2 then v := v + 28; c[16] := 0; c[17] := 0;
+      else v := v + 21; c[16] := c[16] - 1; c[17] := c[17] - 1; end if;
+    end if;
+    for i in 3..15 loop
+      if c[i] >= 4 then
+        k := case when dk = 14 then c[i] / 4 else 1 end;
+        g := g + k;
+        v := v + k * (12 + (case when rev then 20 - i else i end) * .3) + case when dk = 14 then 0 else (c[i] - 4) * 4 end;
+        c[i] := case when dk = 14 then c[i] % 4 else 0 end;
+      end if;
+    end loop;
+  end if;
+  if ban is distinct from 'straight' then
+    loop -- 顺子：能带走的单张越多越好，尽量不拆对子和三张
+      best := 0;
+      for i in 3..10 loop
+        ones := 0; two := 0; tris := 0;
+        for j in i..14 loop
+          k := c[j];
+          exit when k = 0;
+          if k = 1 then ones := ones + 1; elsif k = 2 then two := two + 1; else tris := tris + 1; end if;
+          if j - i >= 4 then
+            gain := ones - 1 - tris * 1.1 - two * .35;
+            if gain > best then best := gain; a := i; b := j; end if;
+          end if;
+        end loop;
+      end loop;
+      exit when best <= 0;
+      for j in a..b loop c[j] := c[j] - 1; end loop;
+      g := g + 1; v := v + ((case when rev then 20 - b else b end) - 10) * .4;
+    end loop;
+    loop -- 连对
+      best := 0;
+      for i in 3..12 loop
+        two := 0; tris := 0;
+        for j in i..14 loop
+          k := c[j];
+          exit when k < 2;
+          if k = 2 then two := two + 1; else tris := tris + 1; end if;
+          if j - i >= 2 then
+            gain := two - 1 - tris * 1.1;
+            if gain > best then best := gain; a := i; b := j; end if;
+          end if;
+        end loop;
+      end loop;
+      exit when best <= 0;
+      for j in a..b loop c[j] := c[j] - 2; end loop;
+      g := g + 1; v := v + ((case when rev then 20 - b else b end) - 10) * .4;
+    end loop;
+  end if;
+  if ban is distinct from 'triple' then
+    for i in 3..15 loop
+      if c[i] >= 3 then
+        cap := cap + 1;                                 -- 每个三张能带走一张单牌或一个对子
+        if run = 0 or i = 15 then g := g + 1; end if;   -- 连着的三张算一手飞机
+        run := run + 1; c[i] := c[i] - 3;
+        v := v + ((case when rev then 20 - i else i end) - 10) * .5;
+      else run := 0; end if;
+    end loop;
+  end if;
+  for k in 3..17 loop -- 剩下的单张、对子，从小到大
+    i := case when rev then 20 - k else k end;
+    while c[i] > 0 loop
+      if c[i] >= 2 and ban is distinct from 'pair' then
+        if cap > 0 and k <= 12 then cap := cap - 1; else g := g + 1; v := v + (k - 10) * 1.1; end if;
+        c[i] := c[i] - 2;
+      else
+        if cap > 0 and k <= 13 then cap := cap - 1; else g := g + 1; v := v + k - 10; end if;
+        c[i] := c[i] - 1;
+      end if;
+    end loop;
+  end loop;
+  g := greatest(g, 1);
+  return array[v - 7 * g + case g when 1 then 10 when 2 then 4 else 0 end, g];
+end $$;
+
+-- 三带、飞机、四带二带什么：按 ord 的顺序拿 q 份，每份 size 张，跳过点数 a 到 b；不够就返回 null
+create or replace function public._ddz_bot_kick(x int[], c int[], ord int[], a int, b int, q int, size int, skip int) returns int[]
+language plpgsql immutable as $$
+declare i int; have int;
+begin
+  foreach i in array coalesce(ord, '{}') loop
+    if i between a and b then continue; end if;
+    if skip > 0 then skip := skip - 1; continue; end if;
+    have := c[i];
+    while q > 0 and have >= size loop x[i] := x[i] + size; have := have - size; q := q - 1; end loop;
+    exit when q = 0;
+  end loop;
+  return case when q = 0 then x end;
+end $$;
+
+-- 列出值得考虑的出法：need 是每个点数要几张，不够的用万能牌补。lt 是上家的牌型（空 = 自由出牌），大小由外面再比
+create or replace function public._ddz_bot_moves(c int[], w int, wr int, dk int, sp boolean, rev boolean, lt text, ln int)
+returns table(t text, r numeric, n int, need int[])
+language plpgsql immutable as $$
+declare z int[] := array_fill(0, array[17]); x int[]; i int; a int; b int; k int; miss int; ks int[]; kp int[]; sk int; w1 int := least(w, 1);
+begin
+  if lt is null or lt in ('single', 'ak47', 'b67') then
+    t := 'single'; n := 1;
+    for i in 3..17 loop
+      if c[i] > 0 or (w > 0 and i in (wr, 15)) then r := i; need := z; need[i] := 1; return next; end if;
+    end loop;
+  end if;
+  if lt is null or lt in ('pair', 'ak47', 'b67') then
+    t := 'pair'; n := 1;
+    for i in 3..17 loop
+      if c[i] >= 2 or (i <= 15 and c[i] = 1 and w > 0) or (i = wr and w >= 2) then r := i; need := z; need[i] := 2; return next; end if;
+    end loop;
+    if sp then
+      for i in 6..7 loop
+        if c[i] > 0 and c[i + 1] > 0 then r := i + .5; need := z; need[i] := 1; need[i + 1] := 1; return next; end if;
+      end loop;
+    end if;
+  end if;
+  if lt is null or lt in ('triple1', 'triple2', 'plane1', 'plane2', 'four2', 'four22') then
+    select array_agg(q order by (case when c[q] = 1 then 0 when c[q] = 2 then 4 when c[q] = 3 then 7 else 14 end) + (case when rev then 20 - q else q end) * .45)
+      into ks from generate_series(3, 17) q where c[q] > 0;
+    select array_agg(q order by (case when c[q] = 2 then 0 when c[q] = 3 then 4 else 14 end) + (case when rev then 20 - q else q end) * .45)
+      into kp from generate_series(3, 17) q where c[q] >= 2;
+  end if;
+  if lt is null or lt in ('triple', 'triple1', 'triple2') then
+    n := 1;
+    for i in 3..15 loop
+      if c[i] + w1 < 3 or c[i] < 2 then continue; end if;
+      x := z; x[i] := 3; r := i;
+      if lt is null or lt = 'triple' then t := 'triple'; need := x; return next; end if;
+      for sk in 0..1 loop
+        if lt is null or lt = 'triple1' then need := public._ddz_bot_kick(x, c, ks, i, i, 1, 1, sk); if need is not null then t := 'triple1'; return next; end if; end if;
+        if lt is null or lt = 'triple2' then need := public._ddz_bot_kick(x, c, kp, i, i, 1, 2, sk); if need is not null then t := 'triple2'; return next; end if; end if;
+      end loop;
+    end loop;
+  end if;
+  if lt is null or lt = 'straight' then
+    t := 'straight';
+    for a in 3..10 loop
+      x := z; miss := 0;
+      for b in a..14 loop
+        if c[b] = 0 then miss := miss + 1; end if;
+        exit when miss > w1;
+        x[b] := 1;
+        if b - a >= 4 and (ln is null or ln = b - a + 1) then r := b; n := b - a + 1; need := x; return next; end if;
+      end loop;
+    end loop;
+  end if;
+  if lt is null or lt = 'pairs' then
+    t := 'pairs';
+    for a in 3..12 loop
+      x := z; miss := 0;
+      for b in a..14 loop
+        miss := miss + greatest(0, 2 - c[b]);
+        exit when miss > w1;
+        x[b] := 2;
+        if b - a >= 2 and (ln is null or ln = b - a + 1) then r := b; n := b - a + 1; need := x; return next; end if;
+      end loop;
+    end loop;
+  end if;
+  if lt is null or lt in ('plane', 'plane1', 'plane2') then
+    for a in 3..13 loop
+      x := z; miss := 0;
+      for b in a..14 loop
+        miss := miss + greatest(0, 3 - c[b]);
+        exit when miss > w1;
+        x[b] := 3; n := b - a + 1; r := b;
+        if n < 2 or (ln is not null and ln <> n) then continue; end if;
+        -- 666777 当 676767 出更大，不当飞机
+        if (lt is null or lt = 'plane') and not (sp and a = 6 and b = 7) then t := 'plane'; need := x; return next; end if;
+        if lt is null or lt = 'plane1' then need := public._ddz_bot_kick(x, c, ks, a, b, n, 1, 0); if need is not null then t := 'plane1'; return next; end if; end if;
+        if lt is null or lt = 'plane2' then need := public._ddz_bot_kick(x, c, kp, a, b, n, 2, 0); if need is not null then t := 'plane2'; return next; end if; end if;
+      end loop;
+    end loop;
+  end if;
+  n := 1;
+  if dk = 1 and (lt is null or lt in ('four2', 'four22')) then
+    for i in 3..15 loop
+      if c[i] < 4 then continue; end if;
+      x := z; x[i] := 4; r := i;
+      if lt is null or lt = 'four2' then need := public._ddz_bot_kick(x, c, ks, i, i, 2, 1, 0); if need is not null then t := 'four2'; return next; end if; end if;
+      if lt is null or lt = 'four22' then need := public._ddz_bot_kick(x, c, kp, i, i, 2, 2, 0); if need is not null then t := 'four22'; return next; end if; end if;
+    end loop;
+  end if;
+  if sp and (lt is null or lt in ('single', 'pair', 'triple', 'triple1', 'triple2', 'ak47', 'b67')) then
+    if c[14] > 0 and c[13] > 0 and c[4] > 0 and c[7] > 0 then
+      t := 'ak47'; r := 14; need := z; need[14] := 1; need[13] := 1; need[4] := 1; need[7] := 1; return next;
+    end if;
+    if c[6] >= 2 and c[7] >= 2 then t := 'b67'; r := 2; need := z; need[6] := 2; need[7] := 2; return next; end if;
+  end if;
+  -- 炸弹这一类，什么时候都可以考虑
+  if sp then
+    for k in 3..4 loop
+      if c[6] >= k and c[7] >= k then t := 'b67'; r := k; need := z; need[6] := k; need[7] := k; return next; end if;
+    end loop;
+  end if;
+  t := 'bomb';
+  for i in 3..15 loop
+    if c[i] < 2 then continue; end if;
+    for k in 4..(case when dk = 14 then least(4, c[i]) else c[i] + least(w, 2) end) loop
+      r := i; need := z; need[i] := k; return next;
+    end loop;
+  end loop;
+  if c[16] > 0 and c[17] > 0 then
+    t := 'rocket'; r := 17; need := z; need[16] := 1; need[17] := 1; return next;
+    if dk = 2 and c[16] = 2 and c[17] = 2 then need[16] := 2; need[17] := 2; return next; end if;
+  end if;
+end $$;
+
+-- 轮到机器人出牌时挑一手：返回 {cards, claim, u}；没有 cards 就是不要。u 到 900 以上表示这一手能打完
+create or replace function public._ddz_bot_pick(r public.ddz_rooms, b public.ddz_players) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  hand int[]; seen int[]; ml int; n int; dk int; d int; rev boolean := coalesce(r.fun = 'reverse', false); wr int := case when r.fun = 'wild' then r.wild end;
+  sp boolean := r.allow_special and coalesce(r.fun, '') not in ('reverse', 'wild'); ban text := case when r.fun = 'taboo' then r.taboo end;
+  lp jsonb := case when (r.last_play->>'seat')::int <> b.seat then r.last_play end; lt text := lp->>'t'; ls numeric; lpow int := 0;
+  c int[]; c2 int[]; w int; used int; len int; i int; k int; m record; p jsonb; e numeric[]; u numeric; st numeric; pow int; top boolean;
+  foe_min int; ally_min int; ally boolean := false; lcnt int; nfoe boolean; ncnt int; mine int; pass numeric;
+  un int[] := array_fill(0, array[17]); best numeric := -100000; bm record; got boolean := false; cards int[]; sub int[] := '{}';
+begin
+  select h.cards into hand from ddz_hands h where h.room_id = r.id and h.user_id = b.user_id;
+  select x.mole, x.seen into ml, seen from ddz_room_secrets x where x.room_id = r.id;
+  select count(*) into n from ddz_players where room_id = r.id;
+  d := case when r.decks <> 14 then r.decks when n = 3 then 1 else 2 end;
+  dk := case when coalesce(r.fun, case when r.decks = 14 then 'six7' end) in ('six7', 'big') then 14 else d end;
+  c := _ddz_bot_count(hand, wr);
+  mine := array_length(hand, 1);
+  w := mine; for i in 3..17 loop w := w - c[i]; end loop;
+
+  -- 谁是一伙的：暗地主和地主互相知道，其他农民以为大家都是农民
+  select min(x.card_count) filter (where not x.ally), min(x.card_count) filter (where x.ally),
+         max(x.card_count) filter (where x.seat = (lp->>'seat')::int), bool_or(x.ally) filter (where x.seat = (lp->>'seat')::int),
+         bool_or(not x.ally) filter (where x.seat = (b.seat + 1) % n), max(x.card_count) filter (where x.seat = (b.seat + 1) % n)
+    into foe_min, ally_min, lcnt, ally, nfoe, ncnt
+    from (select q.seat, q.card_count, case when b.seat = r.landlord_seat then q.seat is not distinct from ml
+            when b.seat = ml then q.seat = r.landlord_seat else q.seat <> r.landlord_seat end as ally
+          from ddz_players q where q.room_id = r.id and q.seat <> b.seat) x;
+  if lp is not null and lt <> 'custom' then
+    ls := (lp->>'r')::numeric; if rev then ls := 20 - ls; end if;
+    lpow := _ddz_power(lp);
+    -- 暗地主前期偶尔压一下地主，装成农民；下家是对手、只剩一张时，队友的小单张也要顶上去
+    if ally and lpow = 0 and ls < 13 and lcnt > 2
+       and ((b.seat = ml and lcnt > 8 and random() < .4) or (nfoe and ncnt = 1 and lt = 'single')) then ally := false; lcnt := 9; end if;
+  end if;
+
+  -- 外面还有哪些牌没出现
+  c2 := _ddz_bot_count(hand || coalesce(seen, '{}'), null);
+  for i in 3..17 loop
+    un[i] := case when i > 15 then d when r.fun = 'six7' then (case when i in (6, 7) then 27 * d else 0 end)
+      when r.fun = 'big' then (case when i >= 10 then 99 else 0 end) else 4 * d end - c2[i];
+  end loop;
+
+  if lt is distinct from 'custom' then
+    for m in select * from _ddz_bot_moves(c, w, wr, dk, sp, rev, lt, (lp->>'n')::int) loop
+      c2 := c; used := 0; len := 0;
+      for i in 3..17 loop
+        k := m.need[i];
+        if k > 0 then len := len + k; c2[i] := greatest(0, c[i] - k); used := used + greatest(0, k - c[i]); end if;
+      end loop;
+      if used > w then continue; end if;
+      p := jsonb_build_object('t', m.t, 'r', m.r, 'n', m.n, 'len', len);
+      if ban is not null and _ddz_kind(p) = ban then continue; end if;
+      if lp is not null and not (case when rev then _ddz_beats_rev(p, lp) else _ddz_beats(p, lp) end) then continue; end if;
+      e := _ddz_bot_eval(c2, w - used, rev, dk, ban);
+      u := e[1];
+      if u < 900 then
+        pow := _ddz_power(p); st := case when rev then 20 - m.r else m.r end;
+        -- 这一手别人还管不管得上（不算炸弹）
+        k := case m.t when 'single' then 1 when 'pair' then 2 when 'triple' then 3 when 'triple1' then 3 when 'triple2' then 3 else 0 end;
+        top := pow >= 4 or k > 0;
+        if k > 0 then
+          for i in 3..17 loop
+            if un[i] >= k and (case when rev then 20 - i else i end) > st then top := false; exit; end if;
+          end loop;
+        end if;
+        if e[2] <= 1 then u := u + case when top then 26 when pow > 0 then 14 else 0 end;
+        elsif e[2] = 2 and top then u := u + 5; end if;
+        -- 对手快出完了：别出小单张、小对子
+        if foe_min = 1 and m.t = 'single' and not top then u := u - (17 - st) * 1.5;
+        elsif foe_min = 2 and m.t = 'pair' and not top then u := u - (16 - st) * .5; end if;
+        if lp is null then
+          u := u + least(len - 1, 11) * 1.3;  -- 自己先出：长的牌先走
+          if pow > 0 then u := u - 5 - least(len - 1, 11) * 1.3; end if;
+          if m.t in ('four2', 'four22') then u := u - 9; end if;     -- 炸弹留着，不急着四带二
+          if foe_min = 1 and m.t = 'single' and not top then u := u - 16;
+          elsif foe_min = 2 and m.t = 'pair' and not top then u := u - 4; end if;
+          if ally_min = 1 and foe_min > 1 and m.t = 'single' then u := u + 14 - st * .6; end if; -- 送队友走
+        elsif ally then
+          if pow > 0 or st > 13 or ls >= 11 or lcnt <= 4 or m.t in ('ak47', 'b67') then continue; end if; -- 队友的大牌不压
+          u := u - 4;
+        else
+          if pow > 0 and lpow = 0 then u := u - case when lcnt <= 3 then 0 when lcnt <= 6 or foe_min <= 3 or mine <= 8 then 3 else 9 end; end if;
+          if k in (1, 2) and st >= 15 and ls < 12 and lcnt > 7 and mine > 7 then u := u - 6; end if;
+        end if;
+      end if;
+      u := u + random() * .8;
+      if u > best then best := u; bm := m; got := true; end if;
+    end loop;
+  end if;
+
+  if not got then return '{}'::jsonb; end if;
+  if lp is not null and best < 900 then
+    pass := (_ddz_bot_eval(c, w, rev, dk, ban))[1] + case when ally then 3 when lcnt <= 2 then -28 when lcnt <= 5 then -14 when lcnt <= 9 then -8 else -5 end
+      - case when r.fun = 'draw' then 3 else 0 end;
+    if pass >= best then return '{}'::jsonb; end if;
+  end if;
+
+  -- 按点数把牌挑出来，不够的用万能牌补，补成几点写在 as 里
+  select array_agg(x.q) into cards from (
+    select q, ddz_card_rank(q) as rk, row_number() over (partition by ddz_card_rank(q) order by random()) as o from unnest(hand) q) x
+    where x.rk is distinct from wr and x.o <= bm.need[x.rk];
+  for i in 3..15 loop
+    for k in 1..(bm.need[i] - c[i]) loop sub := sub || i; end loop;
+  end loop;
+  if array_length(sub, 1) > 0 then
+    cards := coalesce(cards, '{}') || array(select q from unnest(hand) q where ddz_card_rank(q) = wr limit array_length(sub, 1));
+  end if;
+  return jsonb_build_object('cards', to_jsonb(cards), 'u', best, 'claim', jsonb_build_object('t', bm.t, 'r', bm.r, 'n', bm.n, 'as', to_jsonb(sub)));
+end $$;
+
+-- 最想扔掉的一张牌（送人、换牌、甩锅用）；返回 [牌, 扔掉以后分数涨多少]
+create or replace function public._ddz_bot_junk(hand int[]) returns numeric[]
+language plpgsql immutable set search_path = public as $$
+declare c int[] := _ddz_bot_count(hand, null); c2 int[]; i int; x numeric; b numeric := -1000; k int := 0;
+begin
+  for i in 3..17 loop
+    if c[i] = 0 then continue; end if;
+    c2 := c; c2[i] := c2[i] - 1;
+    x := (_ddz_bot_eval(c2, 0, false, 2, null))[1];
+    if x > b then b := x; k := i; end if;
+  end loop;
+  return array[(select q from unnest(hand) q where ddz_card_rank(q) = k limit 1), b - (_ddz_bot_eval(c, 0, false, 2, null))[1]];
+end $$;
+
+-- 叫分：和从没见过的牌里随便抓的 15 手比一比，强得越多叫得越高
+create or replace function public._ddz_bot_bid(r public.ddz_rooms, b public.ddz_players) returns int
+language plpgsql security definer set search_path = public as $$
+declare
+  hand int[]; rest int[]; rev boolean := coalesce(r.fun = 'reverse', false); wr int := case when r.fun = 'wild' then r.wild end;
+  me numeric; x numeric; win int := 0; i int; h int[]; w int; dk int; want int;
+begin
+  select q.cards into hand from ddz_hands q where q.room_id = r.id and q.user_id = b.user_id;
+  select array_agg(y.q) into rest from (
+    select unnest(o.cards) as q from ddz_hands o where o.room_id = r.id and o.user_id <> b.user_id
+    union all select unnest(s.bottom || coalesce(s.pile, '{}')) from ddz_room_secrets s where s.room_id = r.id) y;
+  dk := case when r.fun in ('six7', 'big') then 14 when r.decks = 1 or (r.decks = 14 and (select count(*) from ddz_players where room_id = r.id) = 3) then 1 else 2 end;
+  for i in 0..15 loop
+    h := case when i = 0 then hand else array(select q from unnest(rest) q order by random() limit array_length(hand, 1)) end;
+    select count(*) into w from unnest(h) q where ddz_card_rank(q) = wr;
+    x := (_ddz_bot_eval(_ddz_bot_count(h, wr), w, rev, dk, r.taboo))[1];
+    if i = 0 then me := x; elsif me > x then win := win + 1; end if;
+  end loop;
+  want := case when win >= 12 then 3 when win >= 10 then 2 when win >= 7 then 1 else 0 end;
+  return case when want > r.bid then want else 0 end;
+end $$;
+
+-- 让机器人走一步。房间里的人（或观战的人）看到轮到机器人就会叫它；ver 对不上说明别人已经叫过了
+create or replace function public.ddz_bot_step(p_room uuid, p_ver int) returns text
+language plpgsql security definer set search_path = public as $$
+declare
+  uid uuid := _hub_uid(); r ddz_rooms; b ddz_players; n int; m jsonb; k text; nxt int; foe int; fcnt int; ncnt int; lcnt int; lseat int;
+  junk numeric[]; hand int[]; lead boolean; vs boolean;
+begin
+  if not exists (select 1 from ddz_players where room_id = p_room and user_id = uid)
+     and not exists (select 1 from ddz_spectators where room_id = p_room and user_id = uid) then return null; end if;
+  select * into r from ddz_rooms where id = p_room for update;
+  if not found or r.status not in ('bidding', 'playing') or r.ver is distinct from p_ver or r.updated_at > now() - interval '0.7 seconds' then return null; end if;
+  select * into b from ddz_players where room_id = p_room and seat = r.turn_seat and bot;
+  if not found then return null; end if;
+  if r.status = 'bidding' then
+    perform _ddz_do_bid(p_room, b.user_id, _ddz_bot_bid(r, b));
+    return 'bid';
+  end if;
+
+  m := _ddz_bot_pick(r, b);
+  lseat := (r.last_play->>'seat')::int;
+  lead := lseat is null or lseat = b.seat;
+  -- 先看要不要送牌、用技能；一次只做一件事，做完还轮到它
+  if r.fun in ('skill', 'gift') and coalesce((m->>'u')::numeric, 0) < 900 then
+    select count(*) into n from ddz_players where room_id = p_room;
+    select cards into hand from ddz_hands where room_id = p_room and user_id = b.user_id;
+    -- 对手里牌最少的那个
+    select seat, card_count into foe, fcnt from ddz_players
+      where room_id = p_room and seat <> b.seat and (b.seat = r.landlord_seat or seat = r.landlord_seat) order by card_count, random() limit 1;
+    junk := _ddz_bot_junk(hand);
+    if r.gift and array_length(hand, 1) > 1 and junk[2] > 1 then
+      begin
+        perform _ddz_do_gift(p_room, b.user_id, foe, junk[1]::int);
+        return 'gift';
+      exception when others then null; end; -- 送不了就算了，直接出牌，不能卡住
+    end if;
+    select skills->(b.seat::text)->>'k' into k from ddz_room_secrets where room_id = p_room and not (skills->(b.seat::text)->>'used')::boolean;
+    nxt := (b.seat + 1) % n;
+    select card_count into ncnt from ddz_players where room_id = p_room and seat = nxt;
+    select card_count into lcnt from ddz_players where room_id = p_room and seat = lseat;
+    vs := b.seat = r.landlord_seat or lseat = r.landlord_seat;
+    if (case k
+         when 'lead' then not lead and m->'cards' is null and vs and (lcnt <= 8 or random() < .4)
+         when 'skip' then (b.seat = r.landlord_seat or nxt = r.landlord_seat) and (ncnt <= 5 or random() < .2)
+         when 'peek' then random() < .5
+         when 'dump' then array_length(hand, 1) > 2 and junk[2] > 1 and (fcnt <= 3 or random() < .35)
+         when 'swap' then array_length(hand, 1) > 1 and junk[2] > 1 and random() < .4
+         else false end) then
+      begin
+        perform _ddz_do_skill(p_room, b.user_id, foe, junk[1]::int);
+        return 'skill';
+      exception when others then null; end;
+    end if;
+  end if;
+
+  if m->'cards' is null and not lead then
+    perform _ddz_do_pass(p_room, b.user_id);
+    return 'pass';
+  end if;
+  begin
+    perform _ddz_do_play(p_room, b.user_id, array(select jsonb_array_elements_text(m->'cards')::int), m->'claim');
+    return 'play';
+  exception when others then
+    -- 万一算错了也不能卡住：能不要就不要，不然出最小的一张
+    if not lead then
+      perform _ddz_do_pass(p_room, b.user_id);
+    else
+      select array[q] into hand from ddz_hands h, unnest(h.cards) q where h.room_id = p_room and h.user_id = b.user_id order by ddz_card_rank(q) limit 1;
+      perform _ddz_do_play(p_room, b.user_id, hand, jsonb_build_object('t', 'single', 'r', ddz_card_rank(hand[1]), 'n', 1));
+    end if;
+    return 'fallback';
+  end;
 end $$;
 
 create or replace function public.ddz_get_state(p_room uuid) returns jsonb
@@ -1273,7 +1782,7 @@ begin
       coalesce((select jsonb_object_agg(p.seat::text, to_jsonb(h.cards))
                 from ddz_players p join ddz_hands h on h.room_id = p.room_id and h.user_id = p.user_id
                 where p.room_id = p_room), '{}'::jsonb) end,
-    'players', coalesce((select jsonb_agg(to_jsonb(p) || jsonb_build_object('beans', coalesce(w.beans, 10000), 'title', _hub_title(p.user_id), 'look', _hub_look(p.user_id),
+    'players', coalesce((select jsonb_agg(to_jsonb(p) || jsonb_build_object('beans', case when not p.bot then coalesce(w.beans, 10000) end, 'title', _hub_title(p.user_id), 'look', _hub_look(p.user_id),
                            'is_admin', exists (select 1 from hub_admins ad where ad.user_id = p.user_id)) order by p.seat)
                          from ddz_players p left join hub_wallets w on w.user_id = p.user_id where p.room_id = p_room), '[]'::jsonb),
     'hand', (select to_jsonb(h.cards) from ddz_hands h where h.room_id = p_room and h.user_id = uid),
@@ -1684,7 +2193,7 @@ begin
   return jsonb_build_object(
     'stats', jsonb_build_object(
       'rooms', (select count(*) from ddz_rooms) + (select count(*) from lls_rooms),
-      'players', (select count(*) from ddz_players) + (select count(*) from lls_players),
+      'players', (select count(*) from ddz_players where not bot) + (select count(*) from lls_players),
       'playing', (select count(*) from ddz_rooms where status in ('bidding', 'playing')) + (select count(*) from lls_rooms where status = 'playing'),
       'allowed', (select count(*) from hub_allowed_users),
       'admins', (select count(*) from hub_admins),
@@ -1696,7 +2205,7 @@ begin
         'id', r.id, 'name', r.name, 'decks', r.decks, 'status', r.status, 'round', r.round,
         'host', r.host, 'max_players', r.max_players, 'bean_rate', r.bean_rate, 'created_at', r.created_at, 'updated_at', r.updated_at,
         'players', coalesce((select jsonb_agg(jsonb_build_object('user_id', p.user_id, 'name', p.name, 'seat', p.seat,
-                    'score', p.score, 'card_count', p.card_count) order by p.seat) from ddz_players p where p.room_id = r.id), '[]'::jsonb)
+                    'score', p.score, 'card_count', p.card_count, 'bot', p.bot) order by p.seat) from ddz_players p where p.room_id = r.id), '[]'::jsonb)
       ) order by r.updated_at desc) from ddz_rooms r), '[]'::jsonb),
     'lls_rooms', coalesce((
       select jsonb_agg(jsonb_build_object(
@@ -1929,13 +2438,13 @@ begin
     select count(*) into total from ddz_rooms r where r.name ilike q;
     select jsonb_agg(x) into rows from (
       select r.id::text as key, r.name, r.status, r.decks, r.bean_rate, r.round,
-             (select count(*) from ddz_players p where p.room_id = r.id) as player_count, r.updated_at
+             (select count(*) from ddz_players p where p.room_id = r.id and not p.bot) as player_count, r.updated_at
       from ddz_rooms r where r.name ilike q order by r.updated_at desc limit 50 offset off) x;
   elsif p_table = 'ddz_players' then
-    select count(*) into total from ddz_players p join ddz_rooms r on r.id = p.room_id where p.name ilike q or r.name ilike q;
+    select count(*) into total from ddz_players p join ddz_rooms r on r.id = p.room_id where not p.bot and (p.name ilike q or r.name ilike q);
     select jsonb_agg(x) into rows from (
       select p.room_id::text || ':' || p.user_id::text as key, p.name, r.name as room, p.seat, p.score, p.card_count, p.joined_at
-      from ddz_players p join ddz_rooms r on r.id = p.room_id where p.name ilike q or r.name ilike q
+      from ddz_players p join ddz_rooms r on r.id = p.room_id where not p.bot and (p.name ilike q or r.name ilike q)
       order by r.updated_at desc, p.seat limit 50 offset off) x;
   elsif p_table = 'ddz_messages' then
     select count(*) into total from ddz_messages m where m.text ilike q or m.name ilike q;
@@ -2847,6 +3356,10 @@ revoke execute on function public._hub_stat(uuid, jsonb, text[]), public._ddz_ne
   public._lls_hunter_or(uuid, int[], int, text), public._lls_dawn(uuid), public._lls_next(uuid), public._lls_maybe_early(uuid),
   public._lls_leave_all(uuid), public._lls_role(uuid, uuid), public._lls_seat_user(uuid, int), public._lls_alive_role(uuid, text),
   public._lls_winner(uuid), public._lls_sides(uuid), public._lls_wolf_target(uuid, int), public._lls_busy(uuid)
+  from public, anon, authenticated;
+revoke execute on function public._ddz_do_bid(uuid, uuid, int), public._ddz_do_play(uuid, uuid, int[], jsonb), public._ddz_do_pass(uuid, uuid),
+  public._ddz_do_skill(uuid, uuid, int, int), public._ddz_do_gift(uuid, uuid, int, int),
+  public._ddz_bot_pick(public.ddz_rooms, public.ddz_players), public._ddz_bot_bid(public.ddz_rooms, public.ddz_players)
   from public, anon, authenticated;
 
 revoke execute on function public._hub_owns(uuid, text, text), public._hub_toss(uuid), public._hub_playing(uuid), public._hub_bump(uuid) from public, anon, authenticated;

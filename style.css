@@ -163,6 +163,13 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .avatar.xs { width: 24px; height: 24px; font-size: 11px; }
 .avatar.sm { width: 32px; height: 32px; font-size: 13px; }
 .avatar.lg { width: 56px; height: 56px; font-size: 22px; }
+/* 机器人：整个圆就是头 */
+.avatar.bot { padding: 0; background: linear-gradient(160deg, #FFFFFF, #DCE1E8); box-shadow: inset 0 0 0 1px rgba(20, 20, 19, .1); }
+.bot-face { width: 100%; height: 100%; display: block; }
+.bot-eyes { transform-box: fill-box; transform-origin: center; animation: botBlink 5s infinite; }
+@keyframes botBlink { 0%, 94%, 100% { transform: none; } 97% { transform: scaleY(.12); } }
+.bot-note { text-align: center; margin: 14px 0 0; }
+.seat.empty .btn { margin-top: 4px; }
 .avatar.empty { padding: 0; border-radius: 50%; background: transparent; border: 1.5px dashed var(--border-2); box-shadow: none; }
 
 .mark {

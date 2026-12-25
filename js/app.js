@@ -25,7 +25,14 @@ const S = {
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const initial = (n) => esc(String(n || '?').slice(0, 1));
 // 头像：带上买的头像框（p.look.f）；mine 是右上角、账号窗口里自己的头像，换了打扮要跟着变
+// 机器人的脸：一条深色面罩、两只亮眼睛，眼睛颜色按名字定
+const BOT_EYES = ['#8FE7DA', '#A9D3FF', '#FFC9A8', '#D3C2FF'];
+const botFace = (name) => {
+  const e = BOT_EYES[[...String(name)].reduce((a, c) => a + c.codePointAt(0), 0) % 4];
+  return `<svg class="bot-face" viewBox="0 0 40 40" aria-hidden="true"><rect x="6.5" y="12" width="27" height="16" rx="8" fill="#262A33"/><g class="bot-eyes" fill="${e}"><rect x="13.4" y="16.2" width="3.9" height="7.6" rx="1.95"/><rect x="22.7" y="16.2" width="3.9" height="7.6" rx="1.95"/></g></svg>`;
+};
 const ava = (p, cls = '', attrs = '', mine = false) => {
+  if (p.bot) return `<span class="avatar bot ${cls}"${attrs}>${botFace(p.name)}</span>`;
   const f = frameHtml(p.look?.f);
   return `<span class="avatar ${cls}${p.is_admin || p.admin ? ' is-admin' : ''}${f ? ' framed' : ''}"${attrs}><span class="ini${mine ? ' js-myinitial' : ''}">${initial(p.name)}</span>${f}</span>`;
 };
@@ -411,6 +418,7 @@ async function main() {
 }
 
 function cleanup() {
+  clearTimeout(S.botTimer);
   document.querySelectorAll('.fun-fx, .draw-fly, .skill-fx, .modes-pop, .sk-modal').forEach((e) => e.remove());
   X.clearThrows();
   clearBooms();
@@ -645,6 +653,7 @@ const multText = (m) => `${m} 倍${m >= MAX_MULT ? '（封顶）' : ''}`;
 const isFun = (r) => r.decks === R.FUN; // 每局随机玩法，不翻倍
 const noBeans = (r) => isFun(r) && !r.bean_rate; // 娱乐模式默认不算欢乐豆，房主可以打开
 const funMode = (r) => (isFun(r) && r.status !== 'waiting' ? R.FUN_MODES[r.fun || 'six7'] : null);
+const isOpenRoom = (r, ps) => (r.status === 'waiting' || r.status === 'finished') && ps.filter((p) => !p.bot).length < r.max_players; // 机器人会给真人让位
 const rateText = (r) => (noBeans(r) ? '不算欢乐豆' : `每分 ${fmt(r.bean_rate ?? 100)} 豆`);
 function greet() {
   const h = new Date().getHours();
@@ -959,12 +968,12 @@ async function createRoom(mode, btn) {
 }
 
 async function loadLobby() {
-  const [rooms, mine] = await Promise.all([
-    S.sb.from('ddz_rooms')
-      .select('id,name,decks,min_players,max_players,status,host,updated_at,bean_rate,allow_special,players:ddz_players(name,seat,user_id)')
-      .order('created_at', { ascending: false }).limit(100),
-    S.sb.from('ddz_players').select('room_id').eq('user_id', S.uid),
-  ]);
+  const load = () => S.sb.from('ddz_rooms')
+    .select(`id,name,decks,min_players,max_players,status,host,updated_at,bean_rate,allow_special,players:ddz_players(name,seat,user_id${S.noBots ? '' : ',bot'})`)
+    .order('created_at', { ascending: false }).limit(100);
+  let [rooms, mine] = await Promise.all([load(), S.sb.from('ddz_players').select('room_id').eq('user_id', S.uid)]);
+  // 数据库还没更新到有机器人的版本：没有 bot 这一列，照旧显示
+  if (rooms.error && !S.noBots && /bot/.test(rooms.error.message)) { S.noBots = true; rooms = await load(); }
   if (S.view !== 'lobby') return;
   if (rooms.error) {
     document.getElementById('rooms').innerHTML = `<div class="empty"><p>加载失败：${esc(rooms.error.message)}</p></div>`;
@@ -981,7 +990,7 @@ async function loadLobby() {
 function renderRooms() {
   if (!S.lobby || S.view !== 'lobby') return;
   const { rooms, mine } = S.lobby;
-  const isOpen = (r) => (r.status === 'waiting' || r.status === 'finished') && r.players.length < r.max_players;
+  const isOpen = (r) => isOpenRoom(r, r.players);
   const isLive = (r) => r.status === 'bidding' || r.status === 'playing';
   document.getElementById('c-all').textContent = rooms.length;
   document.getElementById('c-open').textContent = rooms.filter(isOpen).length;
@@ -1014,11 +1023,11 @@ function renderRooms() {
     const cnt = ps.length;
     const inRoom = mine.has(r.id);
     const canJoin = inRoom || isOpen(r);
-    const label = inRoom ? '回到房间' : cnt >= r.max_players ? '已满' : canJoin ? '加入' : '进行中';
+    const label = inRoom ? '回到房间' : canJoin ? '加入' : cnt >= r.max_players ? '已满' : '进行中';
     const [stText, stCls] = STATUS[r.status] || [r.status, 'idle'];
     const avatars = Array.from({ length: r.max_players }, (_, k) => {
       const p = ps[k];
-      return p ? `<span class="avatar xs" title="${esc(p.name)}">${initial(p.name)}</span>` : '<span class="avatar xs empty"></span>';
+      return p ? ava({ name: p.name, bot: p.bot }, 'xs', ` title="${esc(p.name)}${p.bot ? '（机器人）' : ''}"`) : '<span class="avatar xs empty"></span>';
     }).join('');
     return `
       <div class="room-card${anim ? ' rise' : ''}${inRoom ? ' mine' : ''}" style="--i:${i}">
@@ -1105,7 +1114,9 @@ async function loadRoom() {
 const me = () => S.st.players.find((p) => p.user_id === S.uid);
 // 观战时用 1 号位的视角
 const viewer = () => (S.watching ? S.st.players.find((p) => p.seat === 0) || S.st.players[0] : me());
-const canJoinNow = () => ['waiting', 'finished'].includes(S.st.room.status) && S.st.players.length < S.st.room.max_players;
+const canJoinNow = () => isOpenRoom(S.st.room, S.st.players);
+const hasBot = () => S.st.players.some((p) => p.bot);
+const canAddBot = () => isHost() && !S.watching && S.st.players.length < S.st.room.max_players && 'bot' in S.st.players[0]; // 没有 bot 这个字段说明数据库还没更新
 const bySeat = (s) => S.st.players.find((p) => p.seat === s);
 const isHost = () => S.st.room.host === S.uid;
 const inGame = () => ['bidding', 'playing'].includes(S.st.room.status);
@@ -1139,7 +1150,27 @@ async function act(fn, args) {
   }
 }
 
+// 机器人在数据库里出牌，房间里的人负责叫它。座位最前的真人先叫，他掉线了后面的人接着叫；
+// 带着 ver，几个人同时叫也只会走一步
+function driveBot() {
+  clearTimeout(S.botTimer);
+  const { room, players, spectators } = S.st;
+  if (!inGame() || !bySeat(room.turn_seat)?.bot) return;
+  const people = [...players].filter((p) => !p.bot).sort((a, b) => a.seat - b.seat).map((p) => p.user_id);
+  const at = S.watching ? people.length + Math.max(0, (spectators || []).findIndex((x) => x.user_id === S.uid)) : people.indexOf(S.uid);
+  const first = room.status === 'bidding' && !room.bid_count; // 等发牌、揭晓玩法的动画放完
+  const step = async () => {
+    if (S.view !== 'room' || S.roomId !== room.id) return;
+    await S.sb.rpc('ddz_bot_step', { p_room: room.id, p_ver: room.ver });
+    if (S.view !== 'room' || S.roomId !== room.id) return;
+    await loadRoom();
+    if (S.st?.room.id === room.id && S.st.room.ver === room.ver) S.botTimer = setTimeout(step, 3000); // 没走成（断网之类），过会儿再叫
+  };
+  S.botTimer = setTimeout(step, (first ? (isFun(room) ? 5200 : 1800) : 1000 + Math.random() * 900) + at * 2500);
+}
+
 function renderRoom() {
+  driveBot();
   document.getElementById('chat')?.classList.toggle('in-game', S.st.room.status !== 'waiting');
   if (S.st.room.status === 'waiting') renderWaiting();
   else renderTable();
@@ -1256,6 +1287,12 @@ function bindRate() {
   });
 }
 
+const BOT_NOTE = '有机器人的局不算欢乐豆，也不算成就';
+function bindBots() {
+  $app.querySelectorAll('[data-addbot]').forEach((b) => { b.onclick = () => act('ddz_add_bot', {}); });
+  $app.querySelectorAll('[data-delbot]').forEach((b) => { b.onclick = () => act('ddz_remove_bot', { p_user: b.dataset.delbot }); });
+}
+
 function renderWaiting() {
   const { room, players } = S.st;
   const n = players.length;
@@ -1263,7 +1300,7 @@ function renderWaiting() {
   for (let s = 0; s < room.max_players; s++) {
     const p = players.find((x) => x.seat === s);
     if (!p) {
-      seats.push(`<div class="seat empty" style="--i:${s}"><div class="avatar lg empty"></div><div class="seat-name">等待加入<span class="dots"><i></i><i></i><i></i></span></div></div>`);
+      seats.push(`<div class="seat empty" style="--i:${s}"><div class="avatar lg empty"></div><div class="seat-name">等待加入<span class="dots"><i></i><i></i><i></i></span></div>${canAddBot() ? '<button class="btn sm" data-addbot>＋ 机器人</button>' : ''}</div>`);
       continue;
     }
     const host = p.user_id === room.host;
@@ -1275,9 +1312,9 @@ function renderWaiting() {
         ${ava(p, 'lg', ` data-head="${p.user_id}"${X.throwTip(p)}`)}
         <div class="seat-name">${nameHtml(p.name, p.is_admin, '', p.look?.n)}</div>
         ${X.titleTag(p.title)}
-        <div class="seat-tags">${p.is_admin ? adminTag() : ''}${host ? '<span class="chip accent">房主</span>' : ''}${mine ? '<span class="chip">我</span>' : ''}${p.score ? `<span class="chip">${p.score} 分</span>` : ''}</div>
-        <div class="seat-beans">${beans(p.beans)}</div>
-        ${isHost() && !mine ? `<button class="seat-kick" data-kick="${p.user_id}" title="移出房间">×</button>` : ''}
+        <div class="seat-tags">${p.bot ? '<span class="chip">机器人</span>' : ''}${p.is_admin ? adminTag() : ''}${host ? '<span class="chip accent">房主</span>' : ''}${mine ? '<span class="chip">我</span>' : ''}${p.score ? `<span class="chip">${p.score} 分</span>` : ''}</div>
+        ${p.bot ? '' : `<div class="seat-beans">${beans(p.beans)}</div>`}
+        ${isHost() && !mine ? `<button class="seat-kick" data-${p.bot ? 'delbot' : 'kick'}="${p.user_id}" title="${p.bot ? '移除机器人' : '移出房间'}">×</button>` : ''}
       </div>`);
   }
   const enough = n >= room.min_players && n <= room.max_players;
@@ -1299,6 +1336,7 @@ function renderWaiting() {
           <div class="sp-line">${specialControl(room.allow_special)}</div>
         </div>`}
         <div class="seats">${seats.join('')}</div>
+        ${hasBot() ? `<p class="muted small bot-note">${BOT_NOTE}，豆不够也能玩。有真人进来时，机器人会让位。</p>` : ''}
         <div class="room-actions">
           ${S.watching
             ? `<div class="waiting-pill">${ICON.eye}你正在观战</div>
@@ -1314,6 +1352,7 @@ function renderWaiting() {
   const st = document.getElementById('start');
   if (st) st.onclick = () => act('ddz_start_game', {});
   bindRate();
+  bindBots();
   const jw = document.getElementById('joinWatch');
   if (jw) jw.onclick = () => { location.hash = `#/ddz/room/${room.id}`; };
   document.getElementById('invite').onclick = async () => {
@@ -1950,7 +1989,7 @@ function renderTable() {
   const my = viewer();
   const myTurn = !S.watching && room.turn_seat === my.seat;
   const viewTurn = room.turn_seat === my.seat;
-  const freeGame = room.result && noBeans({ ...room, bean_rate: room.result.bean_rate }); // 刚结束的这局没算豆（房主可能已经改了下一局的）
+  const freeGame = room.result && (room.result.bots || noBeans({ ...room, bean_rate: room.result.bean_rate })); // 刚结束的这局没算豆（房主可能已经改了下一局的）
   const openHands = room.fun === 'open'; // 娱乐模式「全员透视」：大家都看得到
   const allHands = S.watching || openHands ? S.st.all_hands : null;
   const last = room.last_play && room.last_play.seat !== my.seat ? room.last_play : null;
@@ -2003,7 +2042,7 @@ function renderTable() {
           <div class="pod-avatar" data-head="${p.user_id}"${X.throwTip(p)}>${ava(p)}<span class="pod-cnt${warn ? ' warn' : ''}" title="剩余手牌">${p.card_count}</span></div>
           <div class="pod-text">
             <div class="pod-name">${nameHtml(p.name, p.is_admin, 'nmt', p.look?.n)}${p.is_admin ? adminTag(true) : ''}${X.titleTag(p.title)}${roleTag(p)}</div>
-            <div class="pod-sub">${beans(p.beans, 12)}${pos ? `<span class="pos">${pos}</span>` : ''}</div>
+            <div class="pod-sub">${p.bot ? '<span>机器人</span>' : beans(p.beans, 12)}${pos ? `<span class="pos">${pos}</span>` : ''}</div>
           </div>
         </div>
         ${seen ? `<div class="pod-hand">${handText(seen)}</div>` : ''}
@@ -2035,7 +2074,7 @@ function renderTable() {
   }
 
   let resultHtml = '';
-  const resultInfo = result && `底分 ${room.bid} × ${multText(result.multiplier)} · ${rateText({ ...room, bean_rate: result.bean_rate ?? room.bean_rate })}`;
+  const resultInfo = result && `底分 ${room.bid} × ${multText(result.multiplier)} · ${result.bots ? '有机器人，不算欢乐豆' : rateText({ ...room, bean_rate: result.bean_rate ?? room.bean_rate })}`;
   if (result && S.watching) {
     resultHtml = `
       <div class="result win">
@@ -2064,7 +2103,7 @@ function renderTable() {
         ${isFun(room) ? `<div class="result-rate fun">${beansControl(room, true)}</div>` : `<div class="result-rate">${rateControl(room.bean_rate, true)}</div>
         <div class="result-rate">${specialControl(room.allow_special, true)}</div>`}
         ${isHost()
-          ? `<button class="btn primary" id="again" ${n >= room.min_players ? '' : 'disabled'}>再来一局</button>${n < room.min_players ? `<p class="muted small">人数不足 ${room.min_players} 人</p>` : ''}`
+          ? `<button class="btn primary" id="again" ${n >= room.min_players ? '' : 'disabled'}>再来一局</button>${canAddBot() && n < room.min_players ? '<button class="btn" data-addbot>＋ 机器人补位</button>' : ''}${n < room.min_players ? `<p class="muted small">人数不足 ${room.min_players} 人</p>` : ''}`
           : '<div class="waiting-pill"><span class="pulse-dot"></span>等待房主开始下一局</div>'}
       </div>`;
   }
@@ -2096,7 +2135,7 @@ function renderTable() {
 
   $app.innerHTML = `
     <div class="page game ${room.status}${enterCls('table:' + room.id)}">
-      ${roomNav(`<span class="mult-chip">底分 <b>${room.bid || '-'}</b><i></i><b>${room.multiplier}</b> 倍${room.multiplier >= MAX_MULT ? '（封顶）' : ''}${noBeans(room) ? '' : `<i class="mc-rate"></i><span class="mc-rate"><b>${fmt(room.bean_rate ?? 100)}</b> 豆/分</span>`}</span>`)}
+      ${roomNav(`<span class="mult-chip">底分 <b>${room.bid || '-'}</b><i></i><b>${room.multiplier}</b> 倍${room.multiplier >= MAX_MULT ? '（封顶）' : ''}${noBeans(room) || hasBot() ? '' : `<i class="mc-rate"></i><span class="mc-rate"><b>${fmt(room.bean_rate ?? 100)}</b> 豆/分</span>`}</span>`)}
       ${room.message ? `<div class="notice">${esc(room.message)}</div>` : ''}
       <div class="board n${k}">
         <div class="b-top">
@@ -2120,7 +2159,7 @@ function renderTable() {
           <span class="mb-g">${ava(my, 'xs', ` data-head="${my.user_id}"`, !S.watching)}
           <b class="${S.watching ? '' : 'js-myname'}${my.is_admin && !my.look?.n ? ' admin-name' : ''}" data-fx>${nameFx(my.name, my.look?.n, my.is_admin) || esc(my.name)}</b>${my.is_admin ? adminTag(true) : ''}${X.titleTag(my.title)}${roleTag(my)}</span>
           <span class="mb-g"><span>${my.card_count} 张</span>
-          <span class="mb-sep"></span>${beans(my.beans)}
+          <span class="mb-sep"></span>${my.bot ? '机器人' : beans(my.beans)}
           <span class="mb-sep"></span><span>${my.score} 分</span></span>
         </div>
       </div>
@@ -2131,6 +2170,7 @@ function renderTable() {
   const again = document.getElementById('again');
   if (again) again.onclick = () => act('ddz_start_game', {});
   bindRate();
+  bindBots();
   const pass = document.getElementById('pass');
   if (pass) pass.onclick = () => { S.selected.clear(); act('ddz_pass_turn', {}); };
   const hint = document.getElementById('hint');
@@ -2474,10 +2514,10 @@ async function adminOverview(main) {
           </div>
           <div class="ar-players">${r.players.map((p) => `
             <span class="ap">
-              <span class="avatar xs">${initial(p.name)}</span>${esc(p.name)}${p.user_id === r.host ? ' <span class="chip accent">房主</span>' : ''}
+              ${ava({ name: p.name, bot: p.bot }, 'xs')}${esc(p.name)}${p.bot ? ' <span class="chip">机器人</span>' : ''}${p.user_id === r.host ? ' <span class="chip accent">房主</span>' : ''}
               <span class="muted">${p.score} 分</span>
               <button class="ap-kick" data-ra="kick" data-room="${r.id}" data-user="${p.user_id}" title="移出">×</button>
-              <button class="ap-kick ban" data-ban="${p.user_id}" data-name="${esc(p.name)}" title="封禁">${ICON.ban}</button>
+              ${p.bot ? '' : `<button class="ap-kick ban" data-ban="${p.user_id}" data-name="${esc(p.name)}" title="封禁">${ICON.ban}</button>`}
             </span>`).join('') || '<span class="muted">没有玩家</span>'}
           </div>
         </div>`;
