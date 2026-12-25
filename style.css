@@ -1289,8 +1289,8 @@ textarea#annText { height: 84px; padding: 10px 12px; resize: vertical; line-heig
 @keyframes skIn { from { opacity: 0; transform: translate(-50%, 24px) scale(.85); } to { opacity: 1; transform: translate(-50%, 0); } }
 @keyframes skOut { from { opacity: 1; transform: translate(-50%, 0); } to { opacity: 0; transform: translate(-50%, -18px); } }
 .say.skip { color: #2B7299; }
-.card.wild { background: linear-gradient(165deg, #FFF7FC 0%, #F6DFEE 100%); border-color: #DA93C1; color: #A83A7E; }
-.hand .card.wild::after { content: '★'; position: absolute; left: calc(var(--cw) * .1); bottom: calc(var(--cw) * .08); font-size: calc(var(--cw) * .25); line-height: 1; color: #A83A7E; }
+.card.wild { isolation: isolate; background: linear-gradient(165deg, #FFF7FC 0%, #F6DFEE 100%); border-color: #DA93C1; color: #A83A7E; }
+.hand .card.wild::after { content: '★'; position: absolute; inset: auto auto calc(var(--cw) * .08) calc(var(--cw) * .1); z-index: 1; font-size: calc(var(--cw) * .25); line-height: 1; color: #A83A7E; }
 .fun-line .ph { display: inline-block; }
 .fun-line strong { color: var(--on-felt-strong); font-size: 15px; }
 .fun-line strong.ban { color: var(--danger); }

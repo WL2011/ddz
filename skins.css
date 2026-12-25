@@ -5,6 +5,7 @@
 [data-skin] .card.red:not(.wild, .custom, .back) { color: #C6613F; }
 [data-skin] .card::before, [data-skin] .card::after { position: absolute; inset: -1px; border-radius: inherit; pointer-events: none; background: center / 100% 100% no-repeat; }
 [data-skin] .card:not(.wild, .custom)::before { content: ""; }
+[data-skin] .card { isolation: isolate; } /* 图案只在自己这张牌里，不会盖到旁边的牌上 */
 [data-skin] .card .cr, [data-skin] .card .cc { z-index: 1; }
 [data-skin] .card[data-s="0"] { --su: var(--s0); --sb: var(--b0, var(--s0)); --sm: var(--m0, var(--s0)); }
 [data-skin] .card[data-s="1"] { --su: var(--s1); --sb: var(--b1, var(--s1)); --sm: var(--m1, var(--s1)); }
