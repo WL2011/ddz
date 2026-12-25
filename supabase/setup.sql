@@ -237,7 +237,9 @@ create table if not exists public.ddz_rooms (
 
 alter table public.ddz_rooms add column if not exists fun text; -- 娱乐模式这一局的玩法，见 _ddz_deal
 alter table public.ddz_rooms add column if not exists wild int; -- 「万能牌」这一局哪个点数是万能牌
-alter table public.ddz_rooms add column if not exists fx jsonb; -- 「技能牌」最近一次用的技能，只用来放动画
+alter table public.ddz_rooms add column if not exists fx jsonb; -- 「技能牌」「赢家送礼」最近一次谁对谁做了什么，只用来放动画
+alter table public.ddz_rooms add column if not exists taboo text; -- 「禁牌令」这一轮不准出哪类牌，见 _ddz_kind
+alter table public.ddz_rooms add column if not exists gift boolean not null default false; -- 「赢家送礼」现在轮到的人能不能先塞一张牌给别人
 
 create table if not exists public.ddz_players (
   room_id uuid not null references public.ddz_rooms(id) on delete cascade,
@@ -605,7 +607,7 @@ begin
   d := case when r.decks <> 14 then r.decks when n = 3 then 1 else 2 end;  -- 用几副牌的张数
   total := 54 * d;
   if r.decks = 14 then
-    select x into m from unnest(array['six7', 'big', 'boom', 'open', 'reverse', 'swap', 'flash', 'draw', 'mole', 'skill', 'wild']) x
+    select x into m from unnest(array['six7', 'big', 'boom', 'open', 'reverse', 'swap', 'flash', 'draw', 'mole', 'skill', 'wild', 'taboo', 'gift']) x
       where x is distinct from r.fun and (x <> 'mole' or n >= 4) order by random() limit 1;
   end if;
   if m = 'six7' then
@@ -648,7 +650,7 @@ begin
   update ddz_players set card_count = per, plays = 0, last_action = null where room_id = rid;
   update ddz_rooms set status = 'bidding', round = round + 1, turn_seat = floor(random() * n)::int,
     bid = 0, bid_seat = null, bid_count = 0, landlord_seat = null, bottom = null, last_play = null,
-    multiplier = 1, result = null, message = null, fun = m, fx = null,
+    multiplier = 1, result = null, message = null, fun = m, fx = null, taboo = null, gift = false,
     wild = case when m = 'wild' then 3 + floor(random() * 13)::int end, ver = ver + 1, updated_at = now()
   where id = rid;
 end $$;
@@ -899,6 +901,41 @@ begin
   perform _ddz_deal(p_room);
 end $$;
 
+-- 「禁牌令」把牌型分成 5 类；四带二、AK47、6767 不属于任何一类，不会被禁
+create or replace function public._ddz_kind(p jsonb) returns text
+language sql immutable set search_path = public as $$
+  select case
+    when _ddz_power(p) > 0 then 'bomb'
+    when p->>'t' in ('single', 'pair') then p->>'t'
+    when p->>'t' in ('triple', 'triple1', 'triple2', 'plane', 'plane1', 'plane2') then 'triple'
+    when p->>'t' in ('straight', 'pairs') then 'straight' end
+$$;
+
+-- 新的一轮随机禁一类，不和上一轮重复。先出的人手里没有对子时不禁单张，免得他没牌可出
+create or replace function public._ddz_roll_taboo(p_room uuid, p_seat int) returns text
+language sql volatile security definer set search_path = public as $$
+  select k from unnest(array['single', 'pair', 'triple', 'straight', 'bomb']) k
+  where k is distinct from (select taboo from ddz_rooms where id = p_room)
+    and (k <> 'single' or exists (
+      select 1 from ddz_players p join ddz_hands h on h.room_id = p.room_id and h.user_id = p.user_id, unnest(h.cards) c
+      where p.room_id = p_room and p.seat = p_seat group by ddz_card_rank(c) having count(*) > 1))
+  order by random() limit 1
+$$;
+
+-- 把自己的一张牌塞给别人（「甩锅」和「赢家送礼」用）
+create or replace function public._ddz_give(p_room uuid, p_from uuid, p_to uuid, p_card int) returns void
+language plpgsql security definer set search_path = public as $$
+declare mine int[];
+begin
+  select cards into mine from ddz_hands where room_id = p_room and user_id = p_from;
+  if p_card is null or not (p_card = any (mine)) then raise exception '请先选一张自己的牌'; end if;
+  if array_length(mine, 1) < 2 then raise exception '只剩一张牌了，不能塞给别人'; end if;
+  update ddz_hands set cards = array_remove(cards, p_card) where room_id = p_room and user_id = p_from;
+  update ddz_hands set cards = cards || p_card where room_id = p_room and user_id = p_to;
+  update ddz_players set card_count = card_count + case when user_id = p_from then -1 else 1 end
+    where room_id = p_room and user_id in (p_from, p_to);
+end $$;
+
 create or replace function public.ddz_bid(p_room uuid, p_amount int) returns void
 language plpgsql security definer set search_path = public as $$
 declare uid uuid := _hub_uid(); r ddz_rooms; me int; n int; b int[]; lid uuid;
@@ -932,6 +969,7 @@ begin
     update ddz_players set last_action = null where room_id = p_room;
     update ddz_rooms set status = 'playing', bid = r.bid, bid_seat = r.bid_seat, bid_count = r.bid_count,
       landlord_seat = r.bid_seat, bottom = b, turn_seat = r.bid_seat, last_play = null, message = null,
+      taboo = case when r.fun = 'taboo' then _ddz_roll_taboo(p_room, r.bid_seat) end,
       ver = ver + 1, updated_at = now()
     where id = p_room;
   else
@@ -997,6 +1035,10 @@ begin
   if p is null then raise exception '牌型不合法'; end if;
   if r.fun in ('reverse', 'wild') and _ddz_is_special(p) then raise exception '这个玩法没有特殊牌'; end if;
   if not r.allow_special and _ddz_is_special(p) then raise exception '这个房间没有开启特殊牌'; end if;
+  if r.fun = 'taboo' and _ddz_kind(p) = r.taboo then
+    raise exception '这一轮不准出%', case r.taboo when 'single' then '单张' when 'pair' then '对子' when 'triple' then '三张和飞机'
+      when 'straight' then '顺子和连对' else '炸弹和王炸' end;
+  end if;
   if r.last_play is not null and (r.last_play->>'seat')::int <> me
      and not (case when r.fun = 'reverse' then _ddz_beats_rev(p, r.last_play) else _ddz_beats(p, r.last_play) end) then
     raise exception '管不上';
@@ -1027,7 +1069,7 @@ begin
   end if;
 
   nxt := case when coalesce(array_length(newhand, 1), 0) = 0 then (me + 1) % n else _ddz_next(p_room, me, n) end;
-  update ddz_rooms set last_play = p, multiplier = mult, turn_seat = nxt, message = null,
+  update ddz_rooms set last_play = p, multiplier = mult, turn_seat = nxt, message = null, gift = false,
     ver = ver + 1, updated_at = now() where id = p_room;
 
   if coalesce(array_length(newhand, 1), 0) = 0 then
@@ -1059,7 +1101,7 @@ begin
   update ddz_players set last_action = jsonb_build_object('custom', to_jsonb(labels), 'name', nm)
     where room_id = p_room and user_id = uid;
   update ddz_players set last_action = null where room_id = p_room and seat = nxt;
-  update ddz_rooms set last_play = p, turn_seat = nxt, message = null, ver = ver + 1, updated_at = now() where id = p_room;
+  update ddz_rooms set last_play = p, turn_seat = nxt, message = null, gift = false, ver = ver + 1, updated_at = now() where id = p_room;
 end $$;
 
 create or replace function public.ddz_pass_turn(p_room uuid) returns void
@@ -1098,7 +1140,10 @@ begin
     update ddz_rooms set message = '乾坤大挪移！所有人的手牌都传给了下家' where id = p_room;
   end if;
   update ddz_players set last_action = null where room_id = p_room and seat = nxt;
-  update ddz_rooms set turn_seat = nxt, last_play = lp, ver = ver + 1, updated_at = now() where id = p_room;
+  update ddz_rooms set turn_seat = nxt, last_play = lp, ver = ver + 1, updated_at = now(),
+    taboo = case when r.fun = 'taboo' and lp is null then _ddz_roll_taboo(p_room, nxt) else r.taboo end,
+    gift = coalesce(r.fun = 'gift', false) and lp is null
+  where id = p_room;
 end $$;
 
 -- 一次性取得房间、玩家和自己的手牌
@@ -1136,10 +1181,7 @@ begin
     update ddz_hands set cards = array_remove(cards, p_card) || c where room_id = p_room and user_id = uid;
     update ddz_hands set cards = array_remove(cards, c) || p_card where room_id = p_room and user_id = tid;
   elsif k = 'dump' then
-    if array_length(mine, 1) < 2 then raise exception '只剩一张牌了，不能塞给别人'; end if;
-    update ddz_hands set cards = array_remove(cards, p_card) where room_id = p_room and user_id = uid;
-    update ddz_hands set cards = cards || p_card where room_id = p_room and user_id = tid;
-    update ddz_players set card_count = card_count + case when user_id = uid then -1 else 1 end where room_id = p_room and user_id in (uid, tid);
+    perform _ddz_give(p_room, uid, tid, p_card);
   elsif k = 'lead' then
     r.last_play := null;
   end if;
@@ -1148,6 +1190,23 @@ begin
     ver = ver + 1, updated_at = now() where id = p_room;
   perform _hub_stat(uid, '{"skill": 1}');
   return res;
+end $$;
+
+-- 赢家送礼：其他人都不要、轮到自己重新出牌时，可以先塞一张牌给指定的人，每次拿到牌权只能塞一张
+create or replace function public.ddz_give_card(p_room uuid, p_target int, p_card int) returns void
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := _hub_uid(); r ddz_rooms; me int; tid uuid;
+begin
+  select * into r from ddz_rooms where id = p_room for update;
+  if not found or r.status <> 'playing' or r.fun is distinct from 'gift' then raise exception '现在不能送牌'; end if;
+  select seat into me from ddz_players where room_id = p_room and user_id = uid;
+  if me is null or me <> r.turn_seat then raise exception '还没轮到你'; end if;
+  if not r.gift then raise exception '其他人都不要、轮到你重新出牌时才能送，每次一张'; end if;
+  select user_id into tid from ddz_players where room_id = p_room and seat = p_target and seat <> me;
+  if tid is null then raise exception '请选一个人'; end if;
+  perform _ddz_give(p_room, uid, tid, p_card);
+  update ddz_rooms set gift = false, fx = jsonb_build_object('id', r.ver + 1, 'k', 'gift', 'by', me, 'to', p_target),
+    ver = ver + 1, updated_at = now() where id = p_room;
 end $$;
 
 create or replace function public.ddz_get_state(p_room uuid) returns jsonb
@@ -2657,7 +2716,7 @@ end $$;
 -- 前端可调用的函数；内部函数不允许前端直接调用
 grant execute on all functions in schema public to anon, authenticated;
 revoke execute on function public._hub_stat(uuid, jsonb, text[]), public._ddz_next(uuid, int, int), public._ddz_deal(uuid), public._ddz_abort(uuid, text), public._ddz_leave(uuid, uuid),
-  public._ddz_leave_all(uuid), public._ddz_finish(uuid, int), public._ddz_touch(uuid), public._ddz_in_game(uuid), public._hub_my_ban(), public._hub_quit_ban(uuid),
+  public._ddz_leave_all(uuid), public._ddz_finish(uuid, int), public._ddz_touch(uuid), public._ddz_in_game(uuid), public._ddz_roll_taboo(uuid, int), public._ddz_give(uuid, uuid, uuid, int), public._hub_my_ban(), public._hub_quit_ban(uuid),
   public._hub_hash(text), public.hub_set_access_key(text), public.hub_add_admin(uuid), public._hub_wallet(uuid, text), public._hub_req_ip(),
   public._lls_touch(uuid), public._lls_log(uuid, jsonb), public._lls_set_phase(uuid, text, int), public._lls_night(uuid),
   public._lls_day(uuid), public._lls_finish(uuid, text), public._lls_after_deaths(uuid, text),

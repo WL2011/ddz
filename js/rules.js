@@ -13,6 +13,8 @@ export const FUN_MODES = {
   mole: { name: '暗地主', desc: '有个农民其实是地主的人，只有他和地主知道', note: '4-6 人' },
   skill: { name: '技能牌', desc: '每人随机一个技能，一局只能用一次' },
   wild: { name: '万能牌', desc: '随机一个点数，可以当 3 到 2 的任何牌；没有特殊牌' },
+  taboo: { name: '禁牌令', desc: '每一轮随机禁一种牌型，禁到什么就不准出什么' },
+  gift: { name: '赢家送礼', desc: '别人都不要你的牌时，可以塞一张牌给指定的人' },
 };
 // 技能牌。target：要选一个人；card：要先选一张自己的牌
 export const SKILLS = {
@@ -22,13 +24,15 @@ export const SKILLS = {
   dump: { name: '甩锅', desc: '把你选的一张牌塞给别人', target: true, card: true },
   lead: { name: '掀桌子', desc: '不管上一手是什么，这一轮改成由你先出' },
 };
-// 这一局的规则：[按几副牌算, 能不能出特殊牌, 是不是反过来比大小, 哪个点数是万能牌]。14 表示炸弹固定 4 张
+// 禁牌令：可能被禁的 5 类牌
+export const TABOO = { single: '单张', pair: '对子', triple: '三张和飞机', straight: '顺子和连对', bomb: '炸弹和王炸' };
+// 这一局的规则：[按几副牌算, 能不能出特殊牌, 是不是反过来比大小, 哪个点数是万能牌, 这一轮禁哪类牌]。14 表示炸弹固定 4 张
 export function ruleArgs(room, players) {
   const special = room.allow_special !== false;
-  if (room.decks !== FUN) return [room.decks, special, false, null];
+  if (room.decks !== FUN) return [room.decks, special, false, null, null];
   const m = room.fun || 'six7';
   const decks = m === 'six7' || m === 'big' ? FUN : players === 3 ? 1 : 2;
-  return [decks, special && m !== 'reverse' && m !== 'wild', m === 'reverse', m === 'wild' ? room.wild : null];
+  return [decks, special && m !== 'reverse' && m !== 'wild', m === 'reverse', m === 'wild' ? room.wild : null, (m === 'taboo' && room.taboo) || null];
 }
 // 点数：3..15 对应 3..2，16 小王，17 大王
 export const rank = (c) => {
@@ -76,6 +80,10 @@ export function power(p) {
 const gunRank = (p) => (p?.t === 'ak47' ? 1 : p?.t === 'b67' && b67Level(p) === 2 ? 2 : 0);
 const SMALL = ['single', 'pair', 'triple', 'triple1', 'triple2'];
 const isJoker = (p) => (p.t === 'single' || p.t === 'pair') && p.r >= 16;
+
+// 禁牌令：这手牌属于哪一类（四带二、AK47、6767 不属于任何一类，不会被禁）
+const KIND = { single: 'single', pair: 'pair', triple: 'triple', triple1: 'triple', triple2: 'triple', plane: 'triple', plane1: 'triple', plane2: 'triple', straight: 'straight', pairs: 'straight' };
+export const kind = (p) => (power(p) ? 'bomb' : KIND[p?.t]);
 
 // 是不是特殊牌（房间关掉特殊牌时不能出）
 export const isSpecial = (p) => !!p && (p.t === 'b67' || p.t === 'ak47' || (p.t === 'pair' && p.r % 1 !== 0));
@@ -283,14 +291,23 @@ export function beats(a, b, rev = false) {
 }
 
 // 选出一个合法且能压过 last 的牌型解释；last 为 null 表示自由出牌
-export function choosePlay(cards, last, decks, special = true, rev = false, wild = null) {
-  const cands = classify(cards, decks, special, rev, wild);
+export function choosePlay(cards, last, decks, special = true, rev = false, wild = null, ban = null) {
+  const cands = classify(cards, decks, special, rev, wild).filter((x) => !ban || kind(x) !== ban);
   if (!last) return cands[0] || null;
   return cands.find((x) => beats(x, last, rev)) || null;
 }
 
 // 提示：返回若干组可出的牌
-export function hints(hand, last, decks, special = true, rev = false, wild = null) {
+export function hints(hand, last, decks, special = true, rev = false, wild = null, ban = null) {
+  if (ban) {
+    const can = (h) => choosePlay(h, last, decks, special, rev, wild, ban);
+    if (last) return hints(hand, last, decks, special, rev, wild).filter(can);
+    // 自由出牌：每个点数能出几张就出几张，正好被禁就少出一张
+    const by = {};
+    for (const x of sortCards(hand).reverse()) (by[rank(x)] ||= []).push(x);
+    return Object.keys(by).map(Number).sort((a, b) => a - b)
+      .map((r) => by[r].map((_, i) => by[r].slice(0, by[r].length - i)).find(can)).filter(Boolean);
+  }
   if (wild) return hintsWild(hand, last, decks, wild);
   if (rev) {
     // 先按「压最小的」找出所有同类型的牌，再留下反过来能压的；大的点数更弱，所以先出大的

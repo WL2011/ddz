@@ -199,22 +199,22 @@ document.addEventListener('click', (e) => {
 }, true);
 
 // ---------- 技能牌 ----------
-export function skillDialog() {
-  const sk = S.st.skill, def = R.SKILLS[sk.k], hand = R.sortCards(S.st.hand || []), my = me();
-  const others = S.st.players.filter((p) => p.seat !== my.seat);
-  let card = def.card && S.selected.size === 1 ? [...S.selected][0] : null;
-  let target = def.target && others.length === 1 ? others[0].seat : null;
+// 选一张自己的牌、选一个人的窗口。run(座位, 牌) 成功后关掉
+function pickDialog({ icon, color, name, text, needCard, needTarget, no, yes, run }) {
+  const hand = R.sortCards(S.st.hand || []), others = S.st.players.filter((p) => p.seat !== me().seat);
+  let card = needCard && S.selected.size === 1 ? [...S.selected][0] : null;
+  let target = needTarget && others.length === 1 ? others[0].seat : null;
   return modal(`
-    <div class="sk-head"><span class="sk-icon">${SKILL_ICON[sk.k]}</span><div><h3 class="serif">${def.name}</h3><p class="muted">${sk.k === 'skip' ? `让下家${esc(bySeat((my.seat + 1) % S.st.players.length)?.name || '')}跳过一轮` : def.desc}。一局只能用一次。</p></div></div>
-    ${def.card ? `<label class="field-label">选一张自己的牌</label><div class="sk-cards">${hand.map((c) => cardHtml(c, 'mini')).join('')}</div>` : ''}
-    ${def.target ? `<label class="field-label">选一个人</label><div class="sk-people">${others.map((p) => `<button class="btn" data-seat="${p.seat}">${esc(p.name)}<small>${p.card_count} 张</small></button>`).join('')}</div>` : ''}
-    <div class="modal-row"><button class="btn ghost" data-x="no">先不用</button><button class="btn primary" data-x="ok">使用</button></div>`, (w, done) => {
+    <div class="sk-head"${color ? ` style="--sk:${color}"` : ''}><span class="sk-icon">${icon}</span><div><h3 class="serif">${name}</h3><p class="muted">${text}</p></div></div>
+    ${needCard ? `<label class="field-label">选一张自己的牌</label><div class="sk-cards">${hand.map((c) => cardHtml(c, 'mini')).join('')}</div>` : ''}
+    ${needTarget ? `<label class="field-label">选一个人</label><div class="sk-people">${others.map((p) => `<button class="btn" data-seat="${p.seat}">${esc(p.name)}<small>${p.card_count} 张</small></button>`).join('')}</div>` : ''}
+    <div class="modal-row"><button class="btn ghost" data-x="no">${no}</button><button class="btn primary" data-x="ok">${yes}</button></div>`, (w, done) => {
     w.classList.add('sk-modal'); // 离开房间时一起关掉
     const ok = w.querySelector('[data-x=ok]');
     const paint = () => {
       w.querySelectorAll('.sk-cards .card').forEach((e) => e.classList.toggle('on', +e.dataset.c === card));
       w.querySelectorAll('[data-seat]').forEach((e) => e.classList.toggle('primary', +e.dataset.seat === target));
-      ok.disabled = (def.card && card === null) || (def.target && target === null);
+      ok.disabled = (needCard && card === null) || (needTarget && target === null);
     };
     paint();
     w.addEventListener('click', async (e) => {
@@ -224,16 +224,34 @@ export function skillDialog() {
       if (x === 'no') done(null);
       if (x === 'ok') {
         ok.disabled = true;
-        let res;
-        try { res = await rpc('ddz_use_skill', { p_room: S.roomId, p_target: target, p_card: card }); } catch { paint(); return; }
+        let after;
+        try { after = await run(target, card); } catch { paint(); return; }
         S.selected.clear();
         done(true);
         loadRoom();
-        if (sk.k === 'peek') peekResult(bySeat(target)?.name, res.cards);
+        after?.();
       }
     });
   });
 }
+export function skillDialog() {
+  const k = S.st.skill.k, def = R.SKILLS[k], next = bySeat((me().seat + 1) % S.st.players.length)?.name || '';
+  return pickDialog({
+    icon: SKILL_ICON[k], name: def.name, text: `${k === 'skip' ? `让下家${esc(next)}跳过一轮` : def.desc}。一局只能用一次。`,
+    needCard: def.card, needTarget: def.target, no: '先不用', yes: '使用',
+    run: async (target, card) => {
+      const res = await rpc('ddz_use_skill', { p_room: S.roomId, p_target: target, p_card: card });
+      if (k === 'peek') return () => peekResult(bySeat(target)?.name, res.cards);
+    },
+  });
+}
+// 赢家送礼：拿到牌权时可以先送一张牌
+export const giftButton = (myTurn) => (S.st.room.gift && myTurn && !S.watching && S.st.hand?.length > 1
+  ? `<button class="btn skill-btn" id="giveCard" style="--sk:${FUN_ART.gift.c}">${SKILL_ICON.gift}<span>送一张牌</span></button>` : '');
+export const giftDialog = () => pickDialog({
+  icon: SKILL_ICON.gift, color: FUN_ART.gift.c, name: '送一张牌', text: '送完还是由你先出牌。', needCard: true, needTarget: true, no: '先不送', yes: '送出',
+  run: async (target, card) => { await rpc('ddz_give_card', { p_room: S.roomId, p_target: target, p_card: card }); },
+});
 function peekResult(name, cards) {
   modal(`<h3 class="serif">${esc(name)} 的手牌</h3><p class="muted">${cards.length} 张，关掉以后就看不到了</p><div class="sk-cards look">${R.sortCards(cards).map((c) => cardHtml(c, 'mini')).join('')}</div>
     <div class="modal-row"><button class="btn primary" data-x="ok">记住了</button></div>`, (w, done) => { w.querySelector('[data-x=ok]').onclick = () => done(null); });
@@ -245,6 +263,7 @@ export const SKILL_ICON = {
   swap: ico('<path d="M4 8h14l-3-3M20 16H6l3 3"/>'),
   dump: ico('<path d="M12 3v11m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>'),
   lead: ico('<path d="M3 17h18M6 17v4M18 17v4M5 11l12-7M8 14l-1.500-2.600"/>'),
+  gift: ico('<path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7M3 8h18v4H3zM12 8v12M12 8S7.500 8.200 7 5.700 11 3.500 12 8Zm0 0s4.500.2 5-2.300S13 3.500 12 8Z"/>'),
 };
 export function skillButton(myTurn) {
   const sk = S.st.skill;
@@ -256,13 +275,22 @@ export function skillButton(myTurn) {
 export function skillFx(fx) {
   const nm = (s) => { const p = bySeat(s); return p?.user_id === S.uid ? '你' : esc(p?.name || ''); };
   if (fx.k === 'peek' && nm(fx.by) === '你') return; // 自己偷看时已经弹出对方的手牌了
+  const to = nm(fx.to);
+  banner(SKILL_ICON[fx.k], R.SKILLS[fx.k]?.name || '赢家送礼', nm(fx.by) + { peek: `偷看了${to}的手牌`, skip: `让${to}跳过一轮`, swap: `和${to}换了一张牌`,
+    dump: `塞给${to}一张牌`, gift: `送给${to}一张牌`, lead: `掀了桌子，这一轮由${nm(fx.by)}先出` }[fx.k], fx.k === 'gift' ? FUN_ART.gift.c : '');
+}
+// 禁牌令：新的一轮禁什么
+const BAN_ICON = ico('<circle cx="12" cy="12" r="9"/><path d="m5.700 5.700 12.600 12.600"/>');
+export const tabooFx = (k) => banner(BAN_ICON, `不准出${R.TABOO[k]}`, '这一轮的禁牌令', FUN_ART.taboo.c, 1700);
+function banner(icon, title, text, color, ms = 2300) {
   document.querySelector('.skill-fx')?.remove();
   const el = document.createElement('div');
   el.className = 'skill-fx';
-  el.innerHTML = `<span class="sk-icon">${SKILL_ICON[fx.k]}</span><div><b>${R.SKILLS[fx.k].name}</b><p>${nm(fx.by)}${{ peek: `偷看了${nm(fx.to)}的手牌`, skip: `让${nm(fx.to)}跳过一轮`, swap: `和${nm(fx.to)}换了一张牌`, dump: `塞给${nm(fx.to)}一张牌`, lead: `掀了桌子，这一轮由${nm(fx.by)}先出` }[fx.k]}</p></div>`;
+  if (color) el.style.setProperty('--sk', color);
+  el.innerHTML = `<span class="sk-icon">${icon}</span><div><b>${title}</b><p>${text}</p></div>`;
   document.body.appendChild(el);
-  setTimeout(() => el.classList.add('out'), 2300);
-  setTimeout(() => el.remove(), 2600);
+  setTimeout(() => el.classList.add('out'), ms);
+  setTimeout(() => el.remove(), ms + 300);
 }
 
 // ---------- 暗地主：地主定下来以后，告诉每个人自己的身份 ----------

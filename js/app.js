@@ -391,7 +391,7 @@ async function main() {
 function cleanup() {
   document.querySelectorAll('.fun-fx, .draw-fly, .skill-fx, .modes-pop, .sk-modal').forEach((e) => e.remove());
   X.clearThrows();
-  S.fxKey = S.moleRound = undefined;
+  S.fxKey = S.moleRound = S.banKey = undefined;
   S.lastHand = S.drawn = null;
   S.incoming.clear();
   S.fresh.clear();
@@ -1759,7 +1759,15 @@ const FUN_ART = {
   mole: { c: '#4B3D63', art: `<path d="M30 46c2-22 8-34 16-34 6 0 8 5 14 5s8-5 14-5c8 0 14 12 16 34Z"/><rect x="10" y="46" width="100" height="11" rx="5.5"/><path d="M22 66h76c2 12-6 25-19 25-9 0-13-8-19-8s-10 8-19 8C28 91 20 78 22 66Z"/><path class="c" d="M33 74c8-3 16-1 20 5-7 5-17 3-20-5ZM87 74c-8-3-16-1-20 5 7 5 17 3 20-5Z"/><path class="lc" d="M31 38h58"/>` },
   skill: { c: '#2B7299', art: `<path d="M60 8 73 41l35 3-27 23 9 34-30-19-30 19 9-34L12 44l35-3Z" opacity=".35"/><rect x="33" y="24" width="54" height="76" rx="8"/><path class="c" d="M60 38l6 16 17 1-13 11 4 16-14-9-14 9 4-16-13-11 17-1Z"/>` },
   wild: { c: '#A83A7E', art: `<rect class="o" x="20" y="30" width="48" height="68" rx="8" transform="rotate(-14 44 64)"/><rect class="o" x="54" y="30" width="48" height="68" rx="8" transform="rotate(14 78 64)"/><rect class="o" x="34" y="20" width="54" height="78" rx="8"/><path class="c" d="M61 34l7 17 18 1-14 12 5 18-16-10-16 10 5-18-14-12 18-1Z"/>` },
+  taboo: { c: '#4E5661', art: `<rect class="o" x="20" y="30" width="48" height="68" rx="8" transform="rotate(-13 44 64)"/><rect class="o" x="40" y="22" width="56" height="78" rx="8"/><circle class="lc" cx="68" cy="61" r="19"/><path class="lc" d="M55 48l26 26"/>` },
+  gift: { c: '#D65A86', art: `<path class="l" d="M60 38C47 39 34 34 37 25s19-4 23 13c4-17 20-22 23-13s-10 14-23 13Z"/><rect x="16" y="40" width="88" height="20" rx="5"/><path d="M23 65h74v31a6 6 0 0 1-6 6H29a6 6 0 0 1-6-6Z"/><path class="c" d="M53 40h14v20H53ZM53 65h14v37H53Z"/>` },
 };
+// 牌桌上那行玩法说明
+function funText(room) {
+  if (room.wild) return `这局的万能牌是 <strong>${R.rankLabel(room.wild)}</strong>，可以当 3 到 2 的任何牌`;
+  if (room.taboo && room.status === 'playing') return `这一轮不准出 <strong class="ban">${R.TABOO[room.taboo]}</strong>`;
+  return funMode(room).desc;
+}
 const phrases = (s) => s.match(/[^，；]+[，；]?/g).map((t) => `<span class="ph">${t}</span>`).join(''); // 换行只断在标点后面
 function funCard(key, wild = null) {
   const m = R.FUN_MODES[key], a = FUN_ART[key];
@@ -1812,7 +1820,7 @@ function swapFx(count) {
 function trackDraw(room, hand) {
   const key = `${room.id}:${room.round}:${S.watching}`;
   const prev = S.lastHand;
-  S.lastHand = ['draw', 'skill'].includes(room.fun) && room.status === 'playing' && hand ? { key, cards: hand } : null;
+  S.lastHand = ['draw', 'skill', 'gift'].includes(room.fun) && room.status === 'playing' && hand ? { key, cards: hand } : null;
   if (!S.lastHand) { S.drawn = null; return []; }
   if (prev?.key !== key) { S.drawn = null; return []; }
   const got = hand.filter((c) => !prev.cards.includes(c));
@@ -1983,7 +1991,7 @@ function renderTable() {
   if (room.status === 'bidding') {
     status = myTurn ? `轮到你叫分${room.bid ? `<small>当前 ${room.bid} 分</small>` : ''}` : `等待 <b>${turnName}</b> 叫分`;
   } else if (room.status === 'playing') {
-    if (myTurn) status = last ? `轮到你出牌<small>要大过 ${esc(bySeat(last.seat)?.name)} 的${R.playName(last)}</small>` : '轮到你出牌<small>可以出任意牌型</small>';
+    if (myTurn) status = last ? `轮到你出牌<small>要大过 ${esc(bySeat(last.seat)?.name)} 的${R.playName(last)}</small>` : `轮到你出牌<small>${room.gift ? '可以先送一张牌给别人' : room.taboo ? `这一轮不准出${R.TABOO[room.taboo]}` : '可以出任意牌型'}</small>`;
     else status = `等待 <b>${turnName}</b> 出牌`;
   }
 
@@ -2033,7 +2041,7 @@ function renderTable() {
       <button class="btn primary" id="play">出牌</button>
       ${my.is_admin ? '<button class="btn admin-play" id="customPlay"><span>✦ 自定义<span class="cp-long">出牌</span></span></button>' : ''}`;
   }
-  controls += X.skillButton(myTurn);
+  controls += X.skillButton(myTurn) + X.giftButton(myTurn);
   if (S.watching) {
     controls = `<div class="watch-bar">${ICON.eye}<span>观战中 · <b>${esc(my.name)}</b> 的视角</span>${allHands && !openHands ? '<span class="chip accent">管理员：可看所有手牌</span>' : ''}
       ${canJoinNow() ? '<button class="btn sm primary" id="joinWatch">加入游戏</button>' : ''}</div>`;
@@ -2054,7 +2062,7 @@ function renderTable() {
       <div class="board n${k}">
         <div class="b-top">
           <div class="bottom-cards"><span class="lbl">底牌</span><div class="bc-row">${bottom}</div></div>
-          ${funMode(room) ? `<div class="fun-line"><b style="background:${FUN_ART[room.fun || 'six7'].c}">${funMode(room).name}</b>${phrases(room.wild ? `这局的万能牌是 <strong>${R.rankLabel(room.wild)}</strong>，可以当 3 到 2 的任何牌` : funMode(room).desc)}${X.modesHelp()}</div>` : ''}
+          ${funMode(room) ? `<div class="fun-line"><b style="background:${FUN_ART[room.fun || 'six7'].c}">${funMode(room).name}</b>${phrases(funText(room))}${X.modesHelp()}</div>` : ''}
           ${topPods ? `<div class="top-pods">${topPods}</div>` : ''}
         </div>
         <div class="b-left">${leftPod}</div>
@@ -2094,13 +2102,15 @@ function renderTable() {
   if (cp) cp.onclick = customPlayDialog;
   const us = document.getElementById('useSkill');
   if (us) us.onclick = X.skillDialog;
+  const gc = document.getElementById('giveCard');
+  if (gc) gc.onclick = X.giftDialog;
   const jw = document.getElementById('joinWatch');
   if (jw) jw.onclick = () => { location.hash = `#/ddz/room/${room.id}`; };
 
   renderHand();
-  if (drewNow.length && room.fun === 'skill') {
+  if (drewNow.length && room.fun !== 'draw') {
     const other = room.fx?.by === my.seat ? room.fx?.to : room.fx?.by;
-    drawFx(drewNow, room.fx?.k === 'dump' ? '收到' : '换到', document.querySelector(`.pod[data-seat="${other}"] .pod-avatar`), .8); // 放低一点，上面要放技能横幅
+    drawFx(drewNow, room.fx?.k === 'swap' ? '换到' : '收到', document.querySelector(`.pod[data-seat="${other}"] .pod-avatar`), .8); // 放低一点，上面要放技能横幅
   } else if (drewNow.length) drawFx(drewNow);
   else if (myChanged && my.last_action?.draw) drawSeats.push(my.seat);
   drawSeats.forEach(drawFxOther);
@@ -2121,6 +2131,9 @@ function renderTable() {
   const fxKey = room.fx ? `${room.round}:${room.fx.id}` : null;
   if (fxKey && S.fxKey !== undefined && S.fxKey !== fxKey) X.skillFx(room.fx);
   S.fxKey = fxKey;
+  const banKey = room.status === 'playing' && room.taboo ? `${room.round}:${room.taboo}` : null;
+  if (banKey && S.banKey !== undefined && S.banKey !== banKey) X.tabooFx(room.taboo);
+  S.banKey = banKey;
   autoPass(room, my, myTurn, last);
 }
 
@@ -2149,6 +2162,12 @@ function autoPass(room, my, myTurn, last) {
 
 // 这一局的规则参数，传给 rules.js
 const rules = () => R.ruleArgs(S.st.room, S.st.players.length);
+// 选的牌为什么不能出
+function whyNot(cards, last) {
+  const a = rules(), ban = a[4];
+  if (ban && R.choosePlay(cards, last, ...a.slice(0, 4))) return `这一轮不准出${R.TABOO[ban]}`;
+  return R.classify(cards, ...a).length ? '管不上' : '不是有效牌型';
+}
 
 function selInfo() {
   const el = document.getElementById('selInfo');
@@ -2162,7 +2181,7 @@ function selInfo() {
   if (!cards.length) { el.textContent = ''; el.className = 'sel-info'; play.disabled = true; return; }
   const ok = R.choosePlay(cards, last, ...rules());
   if (ok) { el.textContent = R.playName(ok) + (ok.as?.some((r) => r !== room.wild) ? `（万能牌当 ${[...new Set(ok.as)].map(R.rankLabel).join('、')}）` : ''); el.className = 'sel-info ok'; play.disabled = false; }
-  else { el.textContent = R.classify(cards, ...rules()).length ? '管不上' : '不是有效牌型'; el.className = 'sel-info bad'; play.disabled = true; }
+  else { el.textContent = whyNot(cards, last); el.className = 'sel-info bad'; play.disabled = true; }
 }
 
 function doHint(last) {
@@ -2216,7 +2235,7 @@ async function doPlay(last) {
   const cards = [...S.selected];
   if (!cards.length) { toast('请先选牌'); return; }
   const claim = R.choosePlay(cards, last, ...rules());
-  if (!claim) { toast(R.classify(cards, ...rules()).length ? '管不上' : '不是有效牌型', true); return; }
+  if (!claim) { toast(whyNot(cards, last), true); return; }
   const ok = await act('ddz_play_cards', { p_cards: cards, p_claim: claim });
   if (ok) S.selected.clear();
 }
