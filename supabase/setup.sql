@@ -97,6 +97,24 @@ alter table public.hub_links enable row level security;
 alter table public.hub_sync_codes enable row level security;
 revoke all on public.hub_links, public.hub_sync_codes from anon, authenticated;
 
+-- 成就：hub_stats 是累计次数，达到条件就记一条 hub_achievements；title 是名字旁边戴的称号
+create table if not exists public.hub_stats (
+  user_id uuid primary key,
+  s jsonb not null default '{}',
+  title text,
+  title_set boolean not null default false  -- 自己选过称号（包括选了不戴），就不再自动戴
+);
+create table if not exists public.hub_achievements (
+  user_id uuid not null,
+  key text not null,
+  at timestamptz not null default now(),
+  seen boolean not null default false,
+  primary key (user_id, key)
+);
+alter table public.hub_stats enable row level security;
+alter table public.hub_achievements enable row level security;
+revoke all on public.hub_stats, public.hub_achievements from anon, authenticated;
+
 -- 当前是哪个账号（所有地方都用它认人，不要直接用 auth.uid()）
 create or replace function public._hub_me() returns uuid
 language sql stable security definer set search_path = public as $$
@@ -212,6 +230,8 @@ create table if not exists public.ddz_rooms (
 );
 
 alter table public.ddz_rooms add column if not exists fun text; -- 娱乐模式这一局的玩法，见 _ddz_deal
+alter table public.ddz_rooms add column if not exists wild int; -- 「万能牌」这一局哪个点数是万能牌
+alter table public.ddz_rooms add column if not exists fx jsonb; -- 「技能牌」最近一次用的技能，只用来放动画
 
 create table if not exists public.ddz_players (
   room_id uuid not null references public.ddz_rooms(id) on delete cascade,
@@ -271,6 +291,9 @@ create table if not exists public.ddz_room_secrets (
 );
 
 alter table public.ddz_room_secrets add column if not exists pile int[]; -- 娱乐模式「不要就摸牌」剩下的牌
+alter table public.ddz_room_secrets add column if not exists mole int;      -- 「暗地主」的座位，只有他自己和地主知道
+alter table public.ddz_room_secrets add column if not exists skills jsonb;  -- 「技能牌」每个座位的技能 {"0": {"k": "peek", "used": false}}
+alter table public.ddz_room_secrets add column if not exists skip int;      -- 被「定身术」定住、下一次要跳过的座位
 
 -- ========== 权限：所有人可读房间和玩家，手牌只能看自己的，写操作全部走函数 ==========
 alter table public.ddz_rooms enable row level security;
@@ -310,6 +333,67 @@ begin
     alter publication supabase_realtime add table public.ddz_messages;
   end if;
 end $$;
+
+-- ========== 成就 ==========
+-- tier：1 铜 2 银 3 金 4 传说
+create or replace function public._hub_ach_list() returns table(k text, name text, descr text, stat text, need int, tier int, ord int)
+language sql immutable as $$
+  select x.k, x.name, x.descr, x.stat, x.need, x.tier, x.ord from (values
+    ('win1',    '初出茅庐',      '赢 1 局斗地主',              'win', 1, 1, 1),
+    ('win30',   '牌桌老手',      '赢 30 局斗地主',             'win', 30, 2, 2),
+    ('win100',  '斗地主之王',    '赢 100 局斗地主',            'win', 100, 4, 3),
+    ('streak',  '势不可挡',      '连赢 5 局',                  'streak', 5, 3, 4),
+    ('lstreak', '越挫越勇',      '连输 5 局',                  'lstreak', 5, 1, 5),
+    ('lordwin', '地主老财',      '当地主赢 20 局',             'lord_win', 20, 2, 6),
+    ('lordlose','地主家没余粮',  '当地主输 10 局',             'lord_lose', 10, 1, 7),
+    ('bomb',    '炸弹狂魔',      '普通模式打出 30 个炸弹',     'bomb', 30, 2, 8),
+    ('rocket',  '王炸专业户',    '普通模式打出 10 次王炸',     'rocket', 10, 3, 9),
+    ('six7',    '67 传人',       '普通模式打出 67 次 67',      'six7', 67, 3, 10),
+    ('six7max', '终极 SIX SEVEN','普通模式打出一次 67676767',  'six7max', 1, 4, 11),
+    ('se78',    '数学课代表',    '普通模式打出 10 次 78',      'se78', 10, 1, 12),
+    ('ak',      '枪王',          '普通模式打出 20 次 AK47',    'ak', 20, 2, 13),
+    ('spring',  '春风得意',      '让对手 3 次春天',            'spring', 3, 2, 14),
+    ('sprung',  '春天受害者',    '被春天 3 次',                'sprung', 3, 1, 15),
+    ('pass',    '不要之王',      '普通模式说 500 次不要',      'pass', 500, 2, 16),
+    ('cap64',   '六十四倍人生',  '赢下一局 64 倍',             'cap64', 1, 3, 17),
+    ('rich',    '百万富翁',      '打完一局有 1,000,000 豆',    'rich', 1, 3, 18),
+    ('broke',   '倾家荡产',      '把欢乐豆输到 0',             'broke', 1, 1, 19),
+    ('fun',     '乐子人',        '打 20 局娱乐模式',           'fun', 20, 2, 20),
+    ('mole',    '潜伏大师',      '当暗地主赢 3 局',            'mole_win', 3, 3, 21),
+    ('skill',   '技能大师',      '用 10 次技能牌',             'skill', 10, 2, 22),
+    ('lls',     '天黑请闭眼',    '玩 10 局狼人杀',             'lls_play', 10, 1, 23),
+    ('good',    '好人卡',        '当好人赢 10 局狼人杀',       'lls_good', 10, 2, 24),
+    ('wolf',    '狼王',          '当狼人赢 10 局狼人杀',       'lls_wolf', 10, 3, 25),
+    ('bomb200', '拆迁队长',      '普通模式打出 200 个炸弹',    'bomb', 200, 3, 26),
+    ('six7king','67 教主',       '普通模式打出 670 次 67',     'six7', 670, 4, 27),
+    ('rich10',  '千万富翁',      '打完一局有 10,000,000 豆',   'rich10', 1, 4, 28),
+    ('fun100',  '快乐星球',      '打 100 局娱乐模式',          'fun', 100, 3, 29),
+    ('lls50',   '月下常客',      '玩 50 局狼人杀',             'lls_play', 50, 3, 30)
+  ) x(k, name, descr, stat, need, tier, ord)
+$$;
+-- 累计次数加上 inc 里的数，reset 里的清零；达到条件就发成就
+create or replace function public._hub_stat(u uuid, inc jsonb, reset text[] default '{}') returns void
+language plpgsql security definer set search_path = public as $$
+declare cur jsonb; e record; got text;
+begin
+  insert into hub_stats(user_id) values (u) on conflict do nothing;
+  select s - reset into cur from hub_stats where user_id = u for update;
+  for e in select key, value::int as v from jsonb_each_text(inc) loop
+    cur := cur || jsonb_build_object(e.key, coalesce((cur->>e.key)::int, 0) + e.v);
+  end loop;
+  update hub_stats set s = cur where user_id = u;
+  with n as (insert into hub_achievements(user_id, key)
+      select u, a.k from _hub_ach_list() a where inc ? a.stat and (cur->>a.stat)::int >= a.need
+      on conflict do nothing returning key)
+  select a.k into got from n join _hub_ach_list() a on a.k = n.key order by a.tier desc limit 1;
+  if got is not null then
+    update hub_stats set title = got where user_id = u and title is null and not title_set; -- 第一个成就自动戴上
+  end if;
+end $$;
+create or replace function public._hub_title(u uuid) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object('n', a.name, 't', a.tier) from hub_stats h join _hub_ach_list() a on a.k = h.title where h.user_id = u
+$$;
 
 -- ========== 工具函数 ==========
 create or replace function public.ddz_card_rank(c int) returns int
@@ -507,7 +591,7 @@ end $$;
 create or replace function public._ddz_deal(rid uuid) returns void
 language plpgsql security definer set search_path = public as $$
 declare
-  r ddz_rooms; n int; deck int[]; bcount int; per int; total int; pl record; d int; m text;
+  r ddz_rooms; n int; deck int[]; bcount int; per int; total int; pl record; d int; m text; sk jsonb;
 begin
   select * into r from ddz_rooms where id = rid;
   select count(*) into n from ddz_players where room_id = rid;
@@ -515,8 +599,8 @@ begin
   d := case when r.decks <> 14 then r.decks when n = 3 then 1 else 2 end;  -- 用几副牌的张数
   total := 54 * d;
   if r.decks = 14 then
-    select x into m from unnest(array['six7', 'big', 'boom', 'open', 'reverse', 'swap', 'flash', 'draw']) x
-      where x is distinct from r.fun order by random() limit 1;
+    select x into m from unnest(array['six7', 'big', 'boom', 'open', 'reverse', 'swap', 'flash', 'draw', 'mole', 'skill', 'wild']) x
+      where x is distinct from r.fun and (x <> 'mole' or n >= 4) order by random() limit 1;
   end if;
   if m = 'six7' then
     -- 6 和 7 各一半（每副牌里 12-15 是 6，16-19 是 7）
@@ -548,13 +632,18 @@ begin
   for pl in select user_id, seat from ddz_players where room_id = rid order by seat loop
     insert into ddz_hands(room_id, user_id, cards) values (rid, pl.user_id, deck[pl.seat * per + 1 : (pl.seat + 1) * per]);
   end loop;
-  insert into ddz_room_secrets(room_id, bottom, pile)
-  values (rid, deck[n * per + 1 : n * per + bcount], case when m = 'draw' then deck[n * per + bcount + 1 : total] end)
-    on conflict (room_id) do update set bottom = excluded.bottom, pile = excluded.pile;
+  if m = 'skill' then
+    select jsonb_object_agg(seat::text, jsonb_build_object('k', (array['peek', 'skip', 'swap', 'dump', 'lead'])[1 + floor(random() * 5)::int], 'used', false))
+      into sk from ddz_players where room_id = rid;
+  end if;
+  insert into ddz_room_secrets(room_id, bottom, pile, skills)
+  values (rid, deck[n * per + 1 : n * per + bcount], case when m = 'draw' then deck[n * per + bcount + 1 : total] end, sk)
+    on conflict (room_id) do update set bottom = excluded.bottom, pile = excluded.pile, skills = excluded.skills, mole = null, skip = null;
   update ddz_players set card_count = per, plays = 0, last_action = null where room_id = rid;
   update ddz_rooms set status = 'bidding', round = round + 1, turn_seat = floor(random() * n)::int,
     bid = 0, bid_seat = null, bid_count = 0, landlord_seat = null, bottom = null, last_play = null,
-    multiplier = 1, result = null, message = null, fun = m, ver = ver + 1, updated_at = now()
+    multiplier = 1, result = null, message = null, fun = m, fx = null,
+    wild = case when m = 'wild' then 3 + floor(random() * 13)::int end, ver = ver + 1, updated_at = now()
   where id = rid;
 end $$;
 
@@ -593,28 +682,26 @@ create or replace function public._ddz_finish(rid uuid, winner int) returns void
 language plpgsql security definer set search_path = public as $$
 declare
   r ddz_rooms; n int; lwin boolean; spring boolean; mult int; unit int; deltas jsonb; reveal jsonb;
-  pl record; d int; oldb int; newb int; bd jsonb := '{}'::jsonb;
+  pl record; d int; oldb int; newb int; bd jsonb := '{}'::jsonb; ml int; won boolean; st jsonb;
 begin
   select * into r from ddz_rooms where id = rid;
   select count(*) into n from ddz_players where room_id = rid;
-  lwin := winner = r.landlord_seat;
+  if r.fun = 'mole' then select mole into ml from ddz_room_secrets where room_id = rid; end if;
+  lwin := winner = r.landlord_seat or winner is not distinct from ml; -- 暗地主先出完也算地主赢
   if lwin then
-    spring := not exists (select 1 from ddz_players where room_id = rid and seat <> r.landlord_seat and plays > 0);
+    spring := not exists (select 1 from ddz_players where room_id = rid and seat <> r.landlord_seat and seat is distinct from ml and plays > 0);
   else
     spring := (select plays from ddz_players where room_id = rid and seat = r.landlord_seat) = 1;
   end if;
   mult := least(64, r.multiplier * case when spring and r.decks <> 14 then 2 else 1 end);  -- 最高 64 倍
   unit := greatest(r.bid, 1) * mult;
 
-  update ddz_players set score = score + case
-      when seat = r.landlord_seat then (case when lwin then unit * (n - 1) else -unit * (n - 1) end)
-      else (case when lwin then -unit else unit end) end
-  where room_id = rid;
-
-  select jsonb_object_agg(seat::text, case
-      when seat = r.landlord_seat then (case when lwin then unit * (n - 1) else -unit * (n - 1) end)
-      else (case when lwin then -unit else unit end) end)
+  -- 每个农民输赢一份；暗地主也是一份，剩下的归地主，加起来是 0
+  select jsonb_object_agg(seat::text, case when lwin then 1 else -1 end * unit * case
+      when seat = r.landlord_seat then case when ml is null then n - 1 else n - 3 end
+      when seat = ml then 1 else -1 end)
     into deltas from ddz_players where room_id = rid;
+  update ddz_players set score = score + (deltas->>(seat::text))::int where room_id = rid;
   select jsonb_object_agg(p.seat::text, to_jsonb(h.cards)) into reveal
     from ddz_players p join ddz_hands h on h.room_id = p.room_id and h.user_id = p.user_id
     where p.room_id = rid;
@@ -627,13 +714,25 @@ begin
     newb := greatest(0, oldb + d);
     update hub_wallets set beans = newb, updated_at = now() where user_id = pl.user_id;
     bd := bd || jsonb_build_object(pl.seat::text, newb - oldb);
+    -- 成就
+    won := lwin = (pl.seat = r.landlord_seat or pl.seat is not distinct from ml);
+    st := case when won then '{"win": 1, "streak": 1}'::jsonb else '{"lstreak": 1}'::jsonb end;
+    if pl.seat = r.landlord_seat then st := st || jsonb_build_object(case when won then 'lord_win' else 'lord_lose' end, 1); end if;
+    if r.decks = 14 then st := st || '{"fun": 1}';
+    elsif spring then st := st || jsonb_build_object(case when won then 'spring' else 'sprung' end, 1); end if;
+    if won and pl.seat = ml then st := st || '{"mole_win": 1}'; end if;
+    if won and mult >= 64 then st := st || '{"cap64": 1}'; end if;
+    if newb >= 1000000 then st := st || '{"rich": 1}'; end if;
+    if newb >= 10000000 then st := st || '{"rich10": 1}'; end if;
+    if newb = 0 and oldb > 0 then st := st || '{"broke": 1}'; end if;
+    perform _hub_stat(pl.user_id, st, array[case when won then 'lstreak' else 'streak' end]);
   end loop;
 
   delete from ddz_hands where room_id = rid;
   update ddz_rooms set status = 'finished', turn_seat = null, multiplier = mult,
     result = jsonb_build_object('winner', case when lwin then 'landlord' else 'farmers' end,
       'winner_seat', winner, 'spring', spring, 'multiplier', mult, 'unit', unit, 'bean_rate', r.bean_rate,
-      'delta', deltas, 'beans', bd, 'hands', coalesce(reveal, '{}'::jsonb)),
+      'delta', deltas, 'beans', bd, 'mole', ml, 'hands', coalesce(reveal, '{}'::jsonb)),
     ver = ver + 1, updated_at = now()
   where id = rid;
 end $$;
@@ -792,6 +891,10 @@ begin
       return;
     end if;
     select bottom into b from ddz_room_secrets where room_id = p_room;
+    if r.fun = 'mole' then
+      update ddz_room_secrets set mole = (select seat from ddz_players where room_id = p_room and seat <> r.bid_seat order by random() limit 1)
+        where room_id = p_room;
+    end if;
     select user_id into lid from ddz_players where room_id = p_room and seat = r.bid_seat;
     update ddz_hands set cards = cards || b where room_id = p_room and user_id = lid;
     update ddz_players set card_count = card_count + coalesce(array_length(b, 1), 0) where room_id = p_room and user_id = lid;
@@ -821,9 +924,21 @@ begin
      and (a->>'len')::int = (b->>'len')::int and (a->>'r')::numeric < (b->>'r')::numeric;
 end $$;
 
+-- 轮到谁：正常是下一个座位；下一个人被「定身术」定住就跳过他（只跳一次）
+create or replace function public._ddz_next(p_room uuid, me int, n int) returns int
+language plpgsql security definer set search_path = public as $$
+declare nxt int := (me + 1) % n;
+begin
+  update ddz_room_secrets set skip = null where room_id = p_room and skip = nxt;
+  if not found then return nxt; end if;
+  update ddz_players set last_action = '{"skip": true}'::jsonb where room_id = p_room and seat = nxt;
+  return (nxt + 1) % n;
+end $$;
+
 create or replace function public.ddz_play_cards(p_room uuid, p_cards int[], p_claim jsonb) returns void
 language plpgsql security definer set search_path = public as $$
 declare uid uuid := _hub_uid(); r ddz_rooms; me int; n int; hand int[]; newhand int[]; p jsonb; nxt int; mult int;
+  virt int[] := p_cards; k int := 0; x int; six boolean;
 begin
   select * into r from ddz_rooms where id = p_room for update;
   if not found or r.status <> 'playing' then raise exception '现在不能出牌'; end if;
@@ -835,10 +950,21 @@ begin
   if hand is null or not (p_cards <@ hand) then raise exception '你没有这些牌'; end if;
 
   select count(*) into n from ddz_players where room_id = p_room;
-  p := _ddz_norm_play(p_cards, p_claim, case when r.decks <> 14 then r.decks
+  -- 万能牌：claim.as 按顺序写明每张万能牌当几点（3 到 2，不能当王），换成那个点数再按普通规则检查
+  if r.fun = 'wild' then
+    for i in 1..array_length(p_cards, 1) loop
+      if ddz_card_rank(p_cards[i]) = r.wild then
+        x := coalesce((p_claim->'as'->>k)::int, r.wild);
+        if x < 3 or x > 15 then raise exception '牌型不合法'; end if;
+        virt[i] := (x - 3) * 4;
+        k := k + 1;
+      end if;
+    end loop;
+  end if;
+  p := _ddz_norm_play(virt, p_claim, case when r.decks <> 14 then r.decks
     when coalesce(r.fun, 'six7') in ('six7', 'big') then 14 when n = 3 then 1 else 2 end);
   if p is null then raise exception '牌型不合法'; end if;
-  if r.fun = 'reverse' and _ddz_is_special(p) then raise exception '倒反天罡没有特殊牌'; end if;
+  if r.fun in ('reverse', 'wild') and _ddz_is_special(p) then raise exception '这个玩法没有特殊牌'; end if;
   if not r.allow_special and _ddz_is_special(p) then raise exception '这个房间没有开启特殊牌'; end if;
   if r.last_play is not null and (r.last_play->>'seat')::int <> me
      and not (case when r.fun = 'reverse' then _ddz_beats_rev(p, r.last_play) else _ddz_beats(p, r.last_play) end) then
@@ -848,6 +974,7 @@ begin
   newhand := coalesce(array(select c from unnest(hand) c where c <> all (p_cards)), '{}');
   update ddz_hands set cards = newhand where room_id = p_room and user_id = uid;
   p := p || jsonb_build_object('seat', me, 'cards', to_jsonb(p_cards));
+  if k > 0 then p := p || jsonb_build_object('v', (select jsonb_agg(ddz_card_rank(c) order by o) from unnest(virt) with ordinality u(c, o))); end if;
   -- 炸弹、王炸、676767 翻倍，67676767 翻 4 倍；AK47、6767 不翻倍
   mult := least(64, r.multiplier * case
     when r.decks = 14 then 1 -- 娱乐模式不翻倍
@@ -856,10 +983,19 @@ begin
     when p->>'t' = 'b67' and p->>'r' = '4' then 4
     else 1 end);  -- 最高 64 倍
   update ddz_players set card_count = coalesce(array_length(newhand, 1), 0), plays = plays + 1,
-    last_action = jsonb_build_object('cards', to_jsonb(p_cards), 't', p->>'t')
+    last_action = jsonb_strip_nulls(jsonb_build_object('cards', to_jsonb(p_cards), 't', p->>'t', 'v', p->'v'))
   where room_id = p_room and user_id = uid;
+  -- 成就（只算普通模式）
+  if r.decks <> 14 then
+    six := p->>'t' = 'b67' or (p->>'t' = 'pair' and p->>'r' = '6.5');
+    p_claim := jsonb_strip_nulls(jsonb_build_object(
+      'bomb', case when _ddz_power(p) > 0 then 1 end, 'rocket', case when p->>'t' = 'rocket' then 1 end,
+      'six7', case when six then 1 end, 'six7max', case when p->>'t' = 'b67' and p->>'r' = '4' then 1 end,
+      'se78', case when p->>'t' = 'pair' and p->>'r' = '7.5' then 1 end, 'ak', case when p->>'t' = 'ak47' then 1 end));
+    if p_claim <> '{}'::jsonb then perform _hub_stat(uid, p_claim); end if;
+  end if;
 
-  nxt := (me + 1) % n;
+  nxt := case when coalesce(array_length(newhand, 1), 0) = 0 then (me + 1) % n else _ddz_next(p_room, me, n) end;
   update ddz_rooms set last_play = p, multiplier = mult, turn_seat = nxt, message = null,
     ver = ver + 1, updated_at = now() where id = p_room;
 
@@ -888,7 +1024,7 @@ begin
   select count(*) into n from ddz_players where room_id = p_room;
   p := jsonb_build_object('t', 'custom', 'name', nm, 'labels', to_jsonb(labels), 'seat', me,
                           'r', 999, 'n', 1, 'len', array_length(labels, 1));
-  nxt := (me + 1) % n;
+  nxt := _ddz_next(p_room, me, n);
   update ddz_players set last_action = jsonb_build_object('custom', to_jsonb(labels), 'name', nm)
     where room_id = p_room and user_id = uid;
   update ddz_players set last_action = null where room_id = p_room and seat = nxt;
@@ -905,8 +1041,10 @@ begin
   if me is null or me <> r.turn_seat then raise exception '还没轮到你'; end if;
   if r.last_play is null or (r.last_play->>'seat')::int = me then raise exception '你需要出牌'; end if;
   select count(*) into n from ddz_players where room_id = p_room;
-  nxt := (me + 1) % n;
-  lp := case when nxt = (r.last_play->>'seat')::int then null else r.last_play end;
+  nxt := _ddz_next(p_room, me, n);
+  -- 转了一圈没人管（出牌的人自己被跳过也算），下一个人自由出牌
+  lp := case when (r.last_play->>'seat')::int in (nxt, (me + 1) % n) then null else r.last_play end;
+  if r.decks <> 14 then perform _hub_stat(uid, '{"pass": 1}'); end if;
   update ddz_players set last_action = '{"pass": true}'::jsonb where room_id = p_room and user_id = uid;
   if r.fun = 'draw' then
     -- 不要就摸一张，牌堆摸完为止
@@ -933,6 +1071,54 @@ begin
 end $$;
 
 -- 一次性取得房间、玩家和自己的手牌
+-- 娱乐模式「技能牌」：每人一局一次，轮到自己出牌时用，用完照样要出牌或不要
+create or replace function public.ddz_use_skill(p_room uuid, p_target int default null, p_card int default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := _hub_uid(); r ddz_rooms; me int; n int; k text; sk jsonb; mine int[]; theirs int[]; tid uuid; c int; res jsonb := '{}';
+begin
+  select * into r from ddz_rooms where id = p_room for update;
+  if not found or r.status <> 'playing' or r.fun is distinct from 'skill' then raise exception '现在不能用技能'; end if;
+  select seat into me from ddz_players where room_id = p_room and user_id = uid;
+  if me is null or me <> r.turn_seat then raise exception '轮到你出牌时才能用技能'; end if;
+  select skills->(me::text) into sk from ddz_room_secrets where room_id = p_room;
+  if sk is null or (sk->>'used')::boolean then raise exception '你的技能已经用过了'; end if;
+  k := sk->>'k';
+  select count(*) into n from ddz_players where room_id = p_room;
+  if k = 'skip' then p_target := (me + 1) % n; end if;
+  if k = 'lead' then
+    p_target := null;
+    if r.last_play is null then raise exception '现在本来就由你先出'; end if;
+  else
+    select user_id into tid from ddz_players where room_id = p_room and seat = p_target and seat <> me;
+    if tid is null then raise exception '请选一个人'; end if;
+  end if;
+  select cards into mine from ddz_hands where room_id = p_room and user_id = uid;
+  select cards into theirs from ddz_hands where room_id = p_room and user_id = tid;
+  if k in ('swap', 'dump') and (p_card is null or not (p_card = any (mine))) then raise exception '请先选一张自己的牌'; end if;
+
+  if k = 'peek' then
+    res := jsonb_build_object('cards', to_jsonb(theirs));
+  elsif k = 'skip' then
+    update ddz_room_secrets set skip = p_target where room_id = p_room;
+  elsif k = 'swap' then
+    c := theirs[1 + floor(random() * array_length(theirs, 1))::int];
+    update ddz_hands set cards = array_remove(cards, p_card) || c where room_id = p_room and user_id = uid;
+    update ddz_hands set cards = array_remove(cards, c) || p_card where room_id = p_room and user_id = tid;
+  elsif k = 'dump' then
+    if array_length(mine, 1) < 2 then raise exception '只剩一张牌了，不能塞给别人'; end if;
+    update ddz_hands set cards = array_remove(cards, p_card) where room_id = p_room and user_id = uid;
+    update ddz_hands set cards = cards || p_card where room_id = p_room and user_id = tid;
+    update ddz_players set card_count = card_count + case when user_id = uid then -1 else 1 end where room_id = p_room and user_id in (uid, tid);
+  elsif k = 'lead' then
+    r.last_play := null;
+  end if;
+  update ddz_room_secrets set skills = jsonb_set(skills, array[me::text, 'used'], 'true') where room_id = p_room;
+  update ddz_rooms set last_play = r.last_play, fx = jsonb_build_object('id', r.ver + 1, 'k', k, 'by', me, 'to', p_target),
+    ver = ver + 1, updated_at = now() where id = p_room;
+  perform _hub_stat(uid, '{"skill": 1}');
+  return res;
+end $$;
+
 create or replace function public.ddz_get_state(p_room uuid) returns jsonb
 language plpgsql security definer set search_path = public stable as $$
 declare uid uuid := _hub_uid();
@@ -945,10 +1131,16 @@ begin
       coalesce((select jsonb_object_agg(p.seat::text, to_jsonb(h.cards))
                 from ddz_players p join ddz_hands h on h.room_id = p.room_id and h.user_id = p.user_id
                 where p.room_id = p_room), '{}'::jsonb) end,
-    'players', coalesce((select jsonb_agg(to_jsonb(p) || jsonb_build_object('beans', coalesce(w.beans, 10000),
+    'players', coalesce((select jsonb_agg(to_jsonb(p) || jsonb_build_object('beans', coalesce(w.beans, 10000), 'title', _hub_title(p.user_id),
                            'is_admin', exists (select 1 from hub_admins ad where ad.user_id = p.user_id)) order by p.seat)
                          from ddz_players p left join hub_wallets w on w.user_id = p.user_id where p.room_id = p_room), '[]'::jsonb),
     'hand', (select to_jsonb(h.cards) from ddz_hands h where h.room_id = p_room and h.user_id = uid),
+    -- 暗地主是谁：只告诉地主、暗地主自己（和观战的管理员）
+    'mole', (select x.mole from ddz_room_secrets x join ddz_rooms r on r.id = x.room_id
+             where x.room_id = p_room and r.status = 'playing' and (see_all or exists (select 1 from ddz_players p
+               where p.room_id = p_room and p.user_id = uid and p.seat in (x.mole, r.landlord_seat)))),
+    'skill', (select x.skills->(p.seat::text) from ddz_room_secrets x join ddz_players p on p.room_id = x.room_id and p.user_id = uid
+              where x.room_id = p_room),
     'spectators', coalesce((select jsonb_agg(jsonb_build_object('user_id', sp.user_id, 'name', sp.name) order by sp.last_seen)
                             from ddz_spectators sp where sp.room_id = p_room and sp.last_seen > now() - interval '60 seconds'), '[]'::jsonb)
   );
@@ -1063,11 +1255,45 @@ begin
   return jsonb_build_object('beans', b, 'added', 500);
 end $$;
 
+-- 我的成就：全部列出来，带进度
+create or replace function public.hub_my_achievements() returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := _hub_uid();
+begin
+  update hub_achievements set seen = true where user_id = uid and not seen;
+  return jsonb_build_object('title', (select title from hub_stats where user_id = uid),
+    'list', (select jsonb_agg(jsonb_build_object('k', a.k, 'name', a.name, 'descr', a.descr, 'tier', a.tier, 'need', a.need,
+        'have', least(a.need, coalesce((h.s->>a.stat)::int, 0)), 'got', g.key is not null, 'owners', (select count(*) from hub_achievements o join hub_wallets w on w.user_id = o.user_id where o.key = a.k)) order by a.ord)
+      from _hub_ach_list() a left join hub_stats h on h.user_id = uid
+      left join hub_achievements g on g.user_id = uid and g.key = a.k));
+end $$;
+-- 刚拿到、还没提示过的成就
+create or replace function public.hub_new_achievements() returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := _hub_uid(); res jsonb;
+begin
+  with u as (update hub_achievements set seen = true where user_id = uid and not seen returning key)
+  select jsonb_agg(jsonb_build_object('name', a.name, 'descr', a.descr, 'tier', a.tier) order by a.tier) into res
+    from u join _hub_ach_list() a on a.k = u.key;
+  return coalesce(res, '[]'::jsonb);
+end $$;
+-- 选称号；传 null 就是不戴
+create or replace function public.hub_set_title(p_key text) returns void
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := _hub_uid();
+begin
+  if p_key is not null and not exists (select 1 from hub_achievements where user_id = uid and key = p_key) then raise exception '还没拿到这个成就'; end if;
+  insert into hub_stats(user_id, title, title_set) values (uid, p_key, true)
+    on conflict (user_id) do update set title = excluded.title, title_set = true;
+  update ddz_rooms set ver = ver + 1 where id in (select room_id from ddz_players where user_id = uid);
+  update lls_rooms set ver = ver + 1 where id in (select room_id from lls_players where user_id = uid);
+end $$;
+
 create or replace function public.hub_bean_rank() returns jsonb
 language plpgsql security definer set search_path = public stable as $$
 begin
   perform _hub_uid();
-  return coalesce((select jsonb_agg(jsonb_build_object('name', coalesce(name, '玩家'), 'beans', beans, 'me', user_id = public._hub_me(),
+  return coalesce((select jsonb_agg(jsonb_build_object('name', coalesce(name, '玩家'), 'beans', beans, 'me', user_id = public._hub_me(), 'title', _hub_title(user_id),
                                        'admin', exists (select 1 from hub_admins ad where ad.user_id = w.user_id),
                                        'banned', not exists (select 1 from hub_admins ad where ad.user_id = w.user_id) and exists (
                                          select 1 from hub_bans b left join hub_allowed_users au on au.user_id = w.user_id
@@ -1863,6 +2089,8 @@ begin
     select beans into nb from hub_wallets where user_id = pl.user_id for update;
     d := case when win then r.bean_rate else -least(r.bean_rate, coalesce(nb, 0)) end;
     update hub_wallets set beans = beans + d, updated_at = now() where user_id = pl.user_id;
+    perform _hub_stat(pl.user_id, jsonb_build_object('lls_play', 1) || case when not win then '{}'::jsonb
+      else jsonb_build_object(case when pl.role = 'wolf' then 'lls_wolf' else 'lls_good' end, 1) end);
     v_roles := v_roles || jsonb_build_object(pl.seat::text, pl.role);
     deltas := deltas || jsonb_build_object(pl.seat::text, d);
   end loop;
@@ -2347,7 +2575,7 @@ begin
     'now', now(),
     'players', coalesce((select jsonb_agg(jsonb_build_object(
         'user_id', p.user_id, 'seat', p.seat, 'name', p.name, 'alive', p.alive,
-        'beans', coalesce(w.beans, 10000), 'is_admin', exists (select 1 from hub_admins a where a.user_id = p.user_id),
+        'beans', coalesce(w.beans, 10000), 'title', _hub_title(p.user_id), 'is_admin', exists (select 1 from hub_admins a where a.user_id = p.user_id),
         'role', case when see_all or p.user_id = uid
                        or (role = 'wolf' and r.status = 'playing' and _lls_role(p_room, p.user_id) = 'wolf')
                      then _lls_role(p_room, p.user_id) end,
@@ -2386,7 +2614,7 @@ end $$;
 
 -- 前端可调用的函数；内部函数不允许前端直接调用
 grant execute on all functions in schema public to anon, authenticated;
-revoke execute on function public._ddz_deal(uuid), public._ddz_abort(uuid, text), public._ddz_leave(uuid, uuid),
+revoke execute on function public._hub_stat(uuid, jsonb, text[]), public._ddz_next(uuid, int, int), public._ddz_deal(uuid), public._ddz_abort(uuid, text), public._ddz_leave(uuid, uuid),
   public._ddz_leave_all(uuid), public._ddz_finish(uuid, int), public._ddz_touch(uuid),
   public._hub_hash(text), public.hub_set_access_key(text), public.hub_add_admin(uuid), public._hub_wallet(uuid, text), public._hub_req_ip(),
   public._lls_touch(uuid), public._lls_log(uuid, jsonb), public._lls_set_phase(uuid, text, int), public._lls_night(uuid),

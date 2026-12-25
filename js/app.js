@@ -2,6 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from '../config.js';
 import * as R from './rules.js';
 import * as LLS from './lls.js';
+import * as X from './extras.js';
 
 const $app = document.getElementById('app');
 const S = {
@@ -220,6 +221,7 @@ function openAccount() {
       <p class="muted">生成一个同步码，在另一台设备上输入，两边就是同一个账号，欢乐豆和名字都一样。</p>
       <button class="btn primary" data-x="make">生成同步码</button>
     </div>
+    <button class="btn acc-ach" data-x="ach">成就和称号</button>
     <div class="acc-links">
       <button class="link-btn" data-x="enter">输入别的设备的同步码</button>
       <span id="accMore"></span>
@@ -271,6 +273,7 @@ function openAccount() {
       const x = e.target.closest('[data-x]')?.dataset.x;
       if (x === 'make') make();
       else if (x === 'rename') { close(); changeName(); }
+      else if (x === 'ach') { close(); X.openAchievements(); }
       else if (x === 'enter') { close(); enterSyncCode(); }
       else if (x === 'kick') {
         if (!await confirmBox('让其他设备退出？', '它们会马上失去这个账号，想再用要重新输入同步码。', '全部退出', true)) return;
@@ -386,7 +389,9 @@ async function main() {
 }
 
 function cleanup() {
-  document.querySelectorAll('.fun-fx, .draw-fly').forEach((e) => e.remove());
+  document.querySelectorAll('.fun-fx, .draw-fly, .skill-fx, .modes-pop, .sk-modal').forEach((e) => e.remove());
+  X.clearThrows();
+  S.fxKey = S.moleRound = undefined;
   S.lastHand = S.drawn = null;
   S.incoming.clear();
   S.fresh.clear();
@@ -638,6 +643,7 @@ function showHub() {
           </div>
           <div class="wallet-actions">
             <button class="btn primary sm" id="claim" ${S.wallet && !S.wallet.can_claim ? 'disabled' : ''}>${S.wallet && !S.wallet.can_claim ? '今日已领取' : '每日领取 +500'}</button>
+            <button class="btn sm" id="achBtn">成就</button>
           </div>
         </section>
       </div>
@@ -676,6 +682,8 @@ function showHub() {
   </div>`;
   document.getElementById('rename').onclick = openAccount;
   document.getElementById('claim').onclick = claimBeans;
+  document.getElementById('achBtn').onclick = X.openAchievements;
+  X.checkAchievements();
   document.getElementById('myUid').onclick = async () => {
     try { await navigator.clipboard.writeText(S.uid); toast('UID 已复制'); } catch { prompt('你的 UID：', S.uid); }
   };
@@ -758,7 +766,7 @@ function showLobby() {
           <button class="mode-tile wide" data-mode="fun">
             ${fan([12, 17, 53, 1])}
             <div class="tile-body">
-              <div class="tile-title">娱乐模式</div>
+              <div class="tile-title">娱乐模式${X.modesHelp()}</div>
               <div class="tile-desc">3-6 人 · 每局随机一种玩法 · 算不算欢乐豆由房主定</div>
             </div>
             <span class="tile-go">创建 ${ICON.arrow}</span>
@@ -855,7 +863,7 @@ async function loadRank() {
       ${r.banned
         ? `<span class="ava-ban" title="封禁中"><span class="avatar xs">${initial(r.name)}</span>${ICON.banMark}</span>`
         : `<span class="avatar xs${r.admin ? ' is-admin' : ''}">${initial(r.name)}</span>`}
-      <span class="rank-name">${nameHtml(r.name, r.admin)}${r.admin ? adminTag(true) : ''}${r.me ? ' <span class="chip">我</span>' : ''}</span>
+      <span class="rank-name"><span class="rn">${nameHtml(r.name, r.admin, 'nmt')}${r.admin ? adminTag(true) : ''}${r.me ? '<span class="chip">我</span>' : ''}</span>${r.banned ? '' : X.titleTag(r.title)}</span>
       ${beans(r.beans)}
     </div>`).join('');
 }
@@ -1019,6 +1027,7 @@ async function enterRoom(id, watch = false) {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'ddz_rooms', filter: `id=eq.${id}` }, () => loadRoom())
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'ddz_messages', filter: `room_id=eq.${id}` },
       (payload) => (payload && payload.new ? addMsgs([payload.new], true) : syncChat()))
+    .on('broadcast', { event: 'throw' }, ({ payload }) => X.onThrow(payload))
     .subscribe((status) => { if (status === 'SUBSCRIBED') { loadRoom(); syncChat(); } });
   S.poll = setInterval(() => { loadRoom(); syncChat(); }, 8000);
   loadChat();
@@ -1208,8 +1217,9 @@ function renderWaiting() {
       <div class="seat${mine ? ' mine' : ''}" style="--i:${s}">
         ${bubbleFor(p.user_id)}
         ${host ? `<span class="crown" title="房主">${ICON.crown}</span>` : ''}
-        <div class="avatar lg${p.is_admin ? ' is-admin' : ''}">${initial(p.name)}</div>
+        <div class="avatar lg${p.is_admin ? ' is-admin' : ''}" data-head="${p.user_id}">${initial(p.name)}</div>
         <div class="seat-name">${nameHtml(p.name, p.is_admin)}</div>
+        ${X.titleTag(p.title)}
         <div class="seat-tags">${p.is_admin ? adminTag() : ''}${host ? '<span class="chip accent">房主</span>' : ''}${mine ? '<span class="chip">我</span>' : ''}${p.score ? `<span class="chip">${p.score} 分</span>` : ''}</div>
         <div class="seat-beans">${beans(p.beans)}</div>
         ${isHost() && !mine ? `<button class="seat-kick" data-kick="${p.user_id}" title="移出房间">×</button>` : ''}
@@ -1226,7 +1236,7 @@ function renderWaiting() {
           <h1 class="serif">等待玩家</h1>
           <p class="muted">${n} / ${room.max_players} 人 · 需要 ${need}</p>
         </div>
-        ${isFun(room) ? `<div class="rate-card"><p>每局随机抽一种玩法，开局揭晓</p>
+        ${isFun(room) ? `<div class="rate-card"><p>每局随机抽一种玩法，开局揭晓${X.modesHelp()}</p>
           <div class="sp-line">${beansControl(room)}</div>
           <p class="muted small">${noBeans(room) ? '输赢只记房间里的分，豆不够也能玩' : `不翻倍，每局结算时 1 分 = ${fmt(room.bean_rate)} 个欢乐豆 · 入场至少要有 ${fmt(room.bean_rate * 3)} 豆`}</p></div>` : `<div class="rate-card">
           ${rateControl(room.bean_rate)}
@@ -1559,8 +1569,9 @@ const handText = (cards) => R.sortCards(cards).map((c) => {
   const label = r >= 16 ? R.rankLabel(r) : R.rankLabel(r) + R.SUITS[R.suit(c)];
   return `<span class="hc${R.isRed(c) ? ' red' : ''}">${label}</span>`;
 }).join('');
+const wildCls = (c) => (S.st?.room.wild && R.rank(c) === S.st.room.wild ? ' wild' : ''); // 「万能牌」这局的万能牌
 const miniCards = (cards, anim = false, ordered = null) =>
-  `<div class="mini-cards${anim ? ' pop' : ''}">${(ordered || R.sortCards(cards)).map((c, i) => cardHtml(c, 'mini', `--i:${i}`)).join('')}</div>`;
+  `<div class="mini-cards${anim ? ' pop' : ''}">${(ordered || R.sortCards(cards)).map((c, i) => cardHtml(c, 'mini' + wildCls(c), `--i:${i}`)).join('')}</div>`;
 
 // 特殊牌按读法排：AK47 → A K 4 7，6767 → 6 7 6 7，67 / 78 → 小的在前
 function playOrder(a) {
@@ -1577,11 +1588,22 @@ function playOrder(a) {
   return null;
 }
 
+// 打出来的牌：万能牌显示成它当的那张
+function playedCards(a, anim = false) {
+  if (!a.v) return miniCards(a.cards, anim, playOrder(a));
+  const wild = S.st.room.wild;
+  const list = a.cards.map((c, i) => ({ c, v: a.v[i] })).sort((x, y) => y.v - x.v || (R.rank(x.c) === wild) - (R.rank(y.c) === wild));
+  return `<div class="mini-cards${anim ? ' pop' : ''}">${list.map(({ c, v }, i) => (R.rank(c) === wild
+    ? `<div class="card mini wild" style="--i:${i}" title="万能牌 ${R.rankLabel(wild)} 当 ${R.rankLabel(v)}"><span class="cr">${R.rankLabel(v)}<br>★</span></div>`
+    : cardHtml(c, 'mini', `--i:${i}`))).join('')}</div>`;
+}
+
 function actionHtml(p, anim, got = null) {
   const a = p.last_action;
   if (!a) return '';
   if (a.pass && a.draw && got) return `<div class="say${anim ? ' pop' : ''}">不要</div><div class="drew${anim ? ' late' : ''}">摸到 ${got.map((c) => cardHtml(c, 'mini')).join('')}</div>`;
   if (a.pass) return `<div class="say${anim ? ' pop' : ''}">不要${a.draw ? '<small>摸了 1 张</small>' : ''}</div>`;
+  if (a.skip) return `<div class="say skip${anim ? ' pop' : ''}">被定住了</div>`;
   if (a.bid !== undefined) return `<div class="say${anim ? ' pop' : ''}${a.bid ? ' bid' : ''}">${a.bid ? a.bid + ' 分' : '不叫'}</div>`;
   if (a.custom) {
     return `<div class="mini-cards custom-cards${anim ? ' pop' : ''}">${a.custom.map((t, i) => `<div class="card mini custom" style="--i:${i}"><span>${esc(t)}</span></div>`).join('')}</div>` +
@@ -1589,7 +1611,7 @@ function actionHtml(p, anim, got = null) {
   }
   if (a.cards) {
     const bomb = ['bomb', 'rocket', 'b67', 'ak47'].includes(a.t);
-    return miniCards(a.cards, anim, playOrder(a)) + (a.t ? `<div class="ptype${bomb ? ' boom' : ''}${anim && bomb ? ' pop' : ''}">${R.playName(a)}</div>` : '');
+    return playedCards(a, anim) + (a.t ? `<div class="ptype${bomb ? ' boom' : ''}${anim && bomb ? ' pop' : ''}">${R.playName(a)}</div>` : '');
   }
   return '';
 }
@@ -1597,13 +1619,14 @@ function actionHtml(p, anim, got = null) {
 function roleTag(p) {
   const r = S.st.room;
   if (r.landlord_seat === null || r.landlord_seat === undefined) return '';
+  if (p.seat === (r.result?.mole ?? S.st.mole)) return '<span class="role mole">暗地主</span>'; // 对局中只有他自己和地主知道
   return p.seat === r.landlord_seat ? '<span class="role lord">地主</span>' : '<span class="role farmer">农民</span>';
 }
 
 // ---------- 67 / 78 搞笑特效 ----------
 // 判断刚出的牌是不是自定义的 67 或 78 对子
 function specialPair(a) {
-  if (!a || !a.cards) return null;
+  if (!a || !a.cards || a.v) return null;
   if (a.t === 'ak47') return 'ak47';
   if (a.t === 'b67') return '67x' + (a.cards.length / 2);
   if (a.t !== 'pair' || a.cards.length !== 2) return null;
@@ -1705,10 +1728,15 @@ const FUN_ART = {
   swap: { c: '#3F70AE', art: `<rect x="24" y="34" width="34" height="50" rx="6" transform="rotate(-8 41 59)"/><rect class="o" x="62" y="36" width="34" height="50" rx="6" transform="rotate(8 79 61)"/><path class="l" d="M26 22C44 6 76 6 93 20M94 98c-18 16-50 16-67 2"/><path d="m101 28-17-2 12-13ZM19 92l17 2-12 13Z"/>` },
   flash: { c: '#C2486F', art: `<path d="M70 4 24 68h28l-10 48 54-68H66Z"/>` },
   draw: { c: '#4C7F57', art: `<rect class="o" x="42" y="32" width="54" height="76" rx="8" transform="rotate(14 69 70)"/><rect class="o" x="34" y="28" width="54" height="76" rx="8" transform="rotate(4 61 66)"/><rect x="24" y="20" width="54" height="76" rx="8" transform="rotate(-8 51 58)"/><path class="lc" d="M51 43v30M36 58h30"/>` },
+  mole: { c: '#4B3D63', art: `<path d="M30 46c2-22 8-34 16-34 6 0 8 5 14 5s8-5 14-5c8 0 14 12 16 34Z"/><rect x="10" y="46" width="100" height="11" rx="5.5"/><path d="M22 66h76c2 12-6 25-19 25-9 0-13-8-19-8s-10 8-19 8C28 91 20 78 22 66Z"/><path class="c" d="M33 74c8-3 16-1 20 5-7 5-17 3-20-5ZM87 74c-8-3-16-1-20 5 7 5 17 3 20-5Z"/><path class="lc" d="M31 38h58"/>` },
+  skill: { c: '#2B7299', art: `<path d="M60 8 73 41l35 3-27 23 9 34-30-19-30 19 9-34L12 44l35-3Z" opacity=".35"/><rect x="33" y="24" width="54" height="76" rx="8"/><path class="c" d="M60 38l6 16 17 1-13 11 4 16-14-9-14 9 4-16-13-11 17-1Z"/>` },
+  wild: { c: '#A83A7E', art: `<rect class="o" x="20" y="30" width="48" height="68" rx="8" transform="rotate(-14 44 64)"/><rect class="o" x="54" y="30" width="48" height="68" rx="8" transform="rotate(14 78 64)"/><rect class="o" x="34" y="20" width="54" height="78" rx="8"/><path class="c" d="M61 34l7 17 18 1-14 12 5 18-16-10-16 10 5-18-14-12 18-1Z"/>` },
 };
-function funCard(key) {
+const phrases = (s) => s.match(/[^，；]+[，；]?/g).map((t) => `<span class="ph">${t}</span>`).join(''); // 换行只断在标点后面
+function funCard(key, wild = null) {
   const m = R.FUN_MODES[key], a = FUN_ART[key];
-  return `<div class="fd-face fd-front" style="--fc:${a.c}"><svg viewBox="0 0 120 120" aria-hidden="true">${a.art}</svg><b>${m.name}</b><p>${m.desc}</p></div>`;
+  const desc = wild ? `这局 ${R.rankLabel(wild)} 是万能牌，能当 3 到 2 的任何牌` : m.desc;
+  return `<div class="fd-face fd-front" style="--fc:${a.c}"><svg viewBox="0 0 120 120" aria-hidden="true">${a.art}</svg><b>${m.name}</b><p>${desc}</p></div>`;
 }
 function funStage(cls, html) {
   document.querySelector('.fun-fx')?.remove();
@@ -1719,11 +1747,11 @@ function funStage(cls, html) {
   return el;
 }
 // 开局揭晓：展开 8 张牌背，挑来挑去抽出一张，翻开就是这一局的玩法，最后收进桌上的玩法标签（不挡点击）
-function funIntro(key) {
-  const n = Object.keys(R.FUN_MODES).length, pick = 2 + Math.floor(Math.random() * (n - 4));
+function funIntro(key, wild) {
+  const n = 8, pick = 2 + Math.floor(Math.random() * (n - 4));
   const el = funStage('intro', Array.from({ length: n }, (_, i) => {
     const x = i - (n - 1) / 2;
-    return `<div class="fd${i === pick ? ' pick' : ''}" style="--x:${x};--y:${(x * x).toFixed(2)};--i:${i}"><div class="fd-in"><div class="fd-face fd-back"></div>${i === pick ? funCard(key) : ''}</div></div>`;
+    return `<div class="fd${i === pick ? ' pick' : ''}" style="--x:${x};--y:${(x * x).toFixed(2)};--i:${i}"><div class="fd-in"><div class="fd-face fd-back"></div>${i === pick ? funCard(key, wild) : ''}</div></div>`;
   }).join(''));
   const cards = [...el.querySelectorAll('.fd')];
   const at = (ms, f) => setTimeout(() => { if (el.isConnected) f(); }, ms);
@@ -1756,7 +1784,7 @@ function swapFx(count) {
 function trackDraw(room, hand) {
   const key = `${room.id}:${room.round}:${S.watching}`;
   const prev = S.lastHand;
-  S.lastHand = room.fun === 'draw' && room.status === 'playing' && hand ? { key, cards: hand } : null;
+  S.lastHand = ['draw', 'skill'].includes(room.fun) && room.status === 'playing' && hand ? { key, cards: hand } : null;
   if (!S.lastHand) { S.drawn = null; return []; }
   if (prev?.key !== key) { S.drawn = null; return []; }
   const got = hand.filter((c) => !prev.cards.includes(c));
@@ -1785,14 +1813,14 @@ function flyer(html, w) {
 // 把宽 w 的牌放到某个元素中间 / 正好盖住某个元素
 const at = (x, y, k = 1) => `translate(${x}px, ${y}px) scale(${k})`;
 const over = (r, w, k) => at(r.left + r.width / 2 - (w * k) / 2, r.top + r.height / 2 - (w * 1.4 * k) / 2, k);
-function drawFx(cards) {
-  const pile = document.querySelector('.bottom-cards')?.getBoundingClientRect();
+function drawFx(cards, tip = '摸到', from = null, drop = 0) {
+  const pile = (from || document.querySelector('.bottom-cards'))?.getBoundingClientRect();
   const board = document.querySelector('.board')?.getBoundingClientRect();
   if (!pile || !board) { cards.forEach(markFresh); return; }
   const w = Math.min(104, board.width * .24);
   cards.forEach((c, i) => {
-    const el = flyer(`<div class="df-in"><div class="card back"></div>${cardHtml(c)}</div><div class="df-tip">摸到</div>`, w);
-    const mid = over({ left: board.left + (i - (cards.length - 1) / 2) * w * 1.15, top: board.top, width: board.width, height: board.height }, w, 1);
+    const el = flyer(`<div class="df-in"><div class="card back"></div>${cardHtml(c)}</div><div class="df-tip">${tip}</div>`, w);
+    const mid = over({ left: board.left + (i - (cards.length - 1) / 2) * w * 1.15, top: board.top + w * drop, width: board.width, height: board.height }, w, 1);
     const ease = 'cubic-bezier(.2, .8, .3, 1)';
     el.animate([{ transform: over(pile, w, .35), opacity: 0 }, { opacity: 1, offset: .25 }, { transform: mid }], { duration: 480, easing: ease, fill: 'both' });
     setTimeout(() => el.classList.add('open'), 380);
@@ -1834,13 +1862,15 @@ function scoreDelta(result, seat) {
   const d = result.delta?.[seat] ?? 0;
   return `<span class="beans ${d >= 0 ? 'plus' : 'minus'}">${d > 0 ? '+' : ''}${d} 分</span>`;
 }
+// 暗地主：打完才公布是谁
+const moleLine = (result) => ((result.mole ?? null) === null ? '' : `<div class="mole-line">暗地主是 <b>${bySeat(result.mole)?.user_id === S.uid ? '你' : esc(bySeat(result.mole)?.name || '')}</b></div>`);
 // 结算时显示赢家最后打出的那一手（管理员直接判负的局没有最后一手）
 function lastHand(room, result) {
   const lp = room.last_play;
   if (!lp?.cards || lp.seat !== result.winner_seat || result.hands?.[lp.seat]?.length) return '';
   const p = bySeat(lp.seat);
   const mine = p && p.user_id === S.uid;
-  return `<div class="last-hand"><span class="lh-label">${mine ? '你' : `<b>${esc(p?.name || '赢家')}</b> `}最后出的是<b>${R.playName(lp)}</b></span>${miniCards(lp.cards, false, playOrder(lp))}</div>`;
+  return `<div class="last-hand"><span class="lh-label">${mine ? '你' : `<b>${esc(p?.name || '赢家')}</b> `}最后出的是<b>${R.playName(lp)}</b></span>${playedCards(lp)}</div>`;
 }
 
 function renderTable() {
@@ -1894,9 +1924,10 @@ function renderTable() {
         <div class="pod-side">
         <div class="pod-info">
           ${bubbleFor(p.user_id)}
-          <div class="pod-avatar"><div class="avatar${p.is_admin ? ' is-admin' : ''}">${initial(p.name)}</div><span class="pod-cnt${warn ? ' warn' : ''}" title="剩余手牌">${p.card_count}</span></div>
+          <div class="pod-avatar" data-head="${p.user_id}"><div class="avatar${p.is_admin ? ' is-admin' : ''}">${initial(p.name)}</div><span class="pod-cnt${warn ? ' warn' : ''}" title="剩余手牌">${p.card_count}</span></div>
           <div class="pod-text">
             <div class="pod-name">${nameHtml(p.name, p.is_admin, 'nmt')}${p.is_admin ? adminTag(true) : ''}${roleTag(p)}</div>
+            ${X.titleTag(p.title)}
             <div class="pod-sub">${beans(p.beans, 12)}${pos ? `<span class="pos">${pos}</span>` : ''}</div>
           </div>
         </div>
@@ -1915,7 +1946,7 @@ function renderTable() {
   let flip = false;
   if (room.bottom && S.bottomRound !== room.round) { S.bottomRound = room.round; flip = room.status === 'playing'; }
   const bottom = room.bottom
-    ? R.sortCards(room.bottom).map((c, i) => cardHtml(c, 'mini' + (flip ? ' flip' : ''), `--i:${i}`)).join('')
+    ? R.sortCards(room.bottom).map((c, i) => cardHtml(c, 'mini' + (flip ? ' flip' : '') + wildCls(c), `--i:${i}`)).join('')
     : Array.from({ length: bcount }, (_, i) => `<div class="card mini back" style="--i:${i}"></div>`).join('');
 
   // 状态
@@ -1936,16 +1967,17 @@ function renderTable() {
         <div class="result-emoji">🏆</div>
         <div class="result-title serif">${result.winner === 'landlord' ? '地主' : '农民'}获胜</div>
         <div class="result-sub">${result.spring ? '<b>春天</b> · ' : ''}${resultInfo}</div>
-        ${lastHand(room, result)}
+        ${moleLine(result)}${lastHand(room, result)}
         <div class="waiting-pill">${ICON.eye}观战中 · 等待下一局</div>
       </div>`;
   } else if (result) {
-    const iAmLord = my.seat === room.landlord_seat;
+    const iAmLord = my.seat === room.landlord_seat || my.seat === (result.mole ?? null); // 暗地主和地主一伙
     const win = (result.winner === 'landlord') === iAmLord;
     const d = result.beans?.[my.seat] ?? (result.delta?.[my.seat] ?? 0) * (room.bean_rate ?? 100);
     if (S.resultRound !== room.round) {
       S.resultRound = room.round;
       if (win) setTimeout(confetti, 150);
+      setTimeout(X.checkAchievements, 1200);
     }
     resultHtml = `
       <div class="result ${win ? 'win' : 'lose'}">
@@ -1953,7 +1985,7 @@ function renderTable() {
         <div class="result-title serif">${win ? '你赢了' : '你输了'}</div>
         <div class="result-sub">${result.winner === 'landlord' ? '地主' : '农民'}获胜${result.spring ? ' · <b>春天</b>' : ''} · ${resultInfo}</div>
         <div class="result-delta">${freeGame ? scoreDelta(result, my.seat) : beanDelta(d, 26)}</div>
-        ${lastHand(room, result)}
+        ${moleLine(result)}${lastHand(room, result)}
         ${isFun(room) ? `<div class="result-rate fun">${beansControl(room, true)}</div>` : `<div class="result-rate">${rateControl(room.bean_rate, true)}</div>
         <div class="result-rate">${specialControl(room.allow_special, true)}</div>`}
         ${isHost()
@@ -1973,6 +2005,7 @@ function renderTable() {
       <button class="btn primary" id="play">出牌</button>
       ${my.is_admin ? '<button class="btn admin-play" id="customPlay"><span>✦ 自定义<span class="cp-long">出牌</span></span></button>' : ''}`;
   }
+  controls += X.skillButton(myTurn);
   if (S.watching) {
     controls = `<div class="watch-bar">${ICON.eye}<span>观战中 · <b>${esc(my.name)}</b> 的视角</span>${allHands && !openHands ? '<span class="chip accent">管理员：可看所有手牌</span>' : ''}
       ${canJoinNow() ? '<button class="btn sm primary" id="joinWatch">加入游戏</button>' : ''}</div>`;
@@ -1993,7 +2026,7 @@ function renderTable() {
       <div class="board n${k}">
         <div class="b-top">
           <div class="bottom-cards"><span class="lbl">底牌</span><div class="bc-row">${bottom}</div></div>
-          ${funMode(room) ? `<div class="fun-line"><b style="background:${FUN_ART[room.fun || 'six7'].c}">${funMode(room).name}</b>${funMode(room).desc}</div>` : ''}
+          ${funMode(room) ? `<div class="fun-line"><b style="background:${FUN_ART[room.fun || 'six7'].c}">${funMode(room).name}</b>${phrases(room.wild ? `这局的万能牌是 <strong>${R.rankLabel(room.wild)}</strong>，可以当 3 到 2 的任何牌` : funMode(room).desc)}${X.modesHelp()}</div>` : ''}
           ${topPods ? `<div class="top-pods">${topPods}</div>` : ''}
         </div>
         <div class="b-left">${leftPod}</div>
@@ -2009,11 +2042,11 @@ function renderTable() {
         <div class="mybar">
           ${bubbleFor(my.user_id)}
           ${S.watching ? `<span class="chip">${ICON.eye}视角</span>` : ''}
-          <span class="avatar xs${S.watching ? '' : ' js-myinitial'}${my.is_admin ? ' is-admin' : ''}">${initial(my.name)}</span>
-          <b class="${S.watching ? '' : 'js-myname'}${my.is_admin ? ' admin-name' : ''}">${esc(my.name)}</b>${my.is_admin ? adminTag(true) : ''}${roleTag(my)}
-          <span class="mb-sep"></span><span>${my.card_count} 张</span>
+          <span class="mb-g"><span class="avatar xs${S.watching ? '' : ' js-myinitial'}${my.is_admin ? ' is-admin' : ''}" data-head="${my.user_id}">${initial(my.name)}</span>
+          <b class="${S.watching ? '' : 'js-myname'}${my.is_admin ? ' admin-name' : ''}">${esc(my.name)}</b>${my.is_admin ? adminTag(true) : ''}${X.titleTag(my.title)}${roleTag(my)}</span>
+          <span class="mb-g"><span>${my.card_count} 张</span>
           <span class="mb-sep"></span>${beans(my.beans)}
-          <span class="mb-sep"></span><span>${my.score} 分</span>
+          <span class="mb-sep"></span><span>${my.score} 分</span></span>
         </div>
       </div>
     </div>`;
@@ -2031,28 +2064,42 @@ function renderTable() {
   if (play) play.onclick = () => doPlay(last);
   const cp = document.getElementById('customPlay');
   if (cp) cp.onclick = customPlayDialog;
+  const us = document.getElementById('useSkill');
+  if (us) us.onclick = X.skillDialog;
   const jw = document.getElementById('joinWatch');
   if (jw) jw.onclick = () => { location.hash = `#/ddz/room/${room.id}`; };
 
   renderHand();
-  if (drewNow.length) drawFx(drewNow);
+  if (drewNow.length && room.fun === 'skill') {
+    const other = room.fx?.by === my.seat ? room.fx?.to : room.fx?.by;
+    drawFx(drewNow, room.fx?.k === 'dump' ? '收到' : '换到', document.querySelector(`.pod[data-seat="${other}"] .pod-avatar`), .8); // 放低一点，上面要放技能横幅
+  } else if (drewNow.length) drawFx(drewNow);
   else if (myChanged && my.last_action?.draw) drawSeats.push(my.seat);
   drawSeats.forEach(drawFxOther);
   if (fxQueue.length) funnyFx(fxQueue[fxQueue.length - 1]);
   if (funMode(room) && room.status === 'bidding' && S.funRound !== `${room.id}:${room.round}`) {
     S.funRound = `${room.id}:${room.round}`;
-    funIntro(room.fun || 'six7');
+    funIntro(room.fun || 'six7', room.wild);
   }
   if (room.fun === 'swap' && room.message?.startsWith('乾坤大挪移') && S.swapVer !== `${room.id}:${room.ver}`) {
     S.swapVer = `${room.id}:${room.ver}`;
     swapFx(S.st.players.length);
   }
+  if (room.fun === 'mole' && room.status === 'playing' && S.moleRound !== room.round) {
+    // 只在刚定下地主时弹；中途刷新进来不重复弹
+    if (S.moleRound !== undefined && !S.watching) X.moleIntro();
+    S.moleRound = room.round;
+  } else if (S.moleRound === undefined) S.moleRound = 0;
+  const fxKey = room.fx ? `${room.round}:${room.fx.id}` : null;
+  if (fxKey && S.fxKey !== undefined && S.fxKey !== fxKey) X.skillFx(room.fx);
+  S.fxKey = fxKey;
   autoPass(room, my, myTurn, last);
 }
 
 // 要不起时自动不要（管理员除外：他们还可以用自定义出牌）
 function autoPass(room, my, myTurn, last) {
   if (room.status !== 'playing' || !myTurn || !last || my.is_admin) return;
+  if (S.st.skill && !S.st.skill.used) return; // 还有技能没用，可能想用技能
   const key = `${room.id}:${room.round}:${JSON.stringify(room.last_play)}`;
   const showIt = () => {
     const st = document.querySelector('.table-status');
@@ -2086,7 +2133,7 @@ function selInfo() {
   const cards = [...S.selected];
   if (!cards.length) { el.textContent = ''; el.className = 'sel-info'; play.disabled = true; return; }
   const ok = R.choosePlay(cards, last, ...rules());
-  if (ok) { el.textContent = R.playName(ok); el.className = 'sel-info ok'; play.disabled = false; }
+  if (ok) { el.textContent = R.playName(ok) + (ok.as?.some((r) => r !== room.wild) ? `（万能牌当 ${[...new Set(ok.as)].map(R.rankLabel).join('、')}）` : ''); el.className = 'sel-info ok'; play.disabled = false; }
   else { el.textContent = R.classify(cards, ...rules()).length ? '管不上' : '不是有效牌型'; el.className = 'sel-info bad'; play.disabled = true; }
 }
 
@@ -2147,14 +2194,18 @@ async function doPlay(last) {
 }
 
 // ---------- 手牌（支持点击和滑动多选） ----------
+function sortHand(cards) {
+  const w = S.st.room.wild, cs = R.sortCards(cards);
+  return w ? [...cs.filter((c) => R.rank(c) === w), ...cs.filter((c) => R.rank(c) !== w)] : cs;
+}
 function renderHand() {
   const box = document.getElementById('hand');
   if (!box) return;
   const watchCount = S.watching ? (viewer()?.card_count || 0) : 0;
   const seenHand = S.watching && S.st.all_hands ? S.st.all_hands[viewer()?.seat] : null;
   const cards = S.watching
-    ? (seenHand ? R.sortCards(seenHand) : Array.from({ length: watchCount }, (_, i) => -1 - i))
-    : R.sortCards(S.st.hand || []);
+    ? (seenHand ? sortHand(seenHand) : Array.from({ length: watchCount }, (_, i) => -1 - i))
+    : sortHand(S.st.hand || []);
   const n = cards.length;
   const cw = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--cw')) || 60;
   const W = Math.min(box.clientWidth || window.innerWidth, 1100) - 4;
@@ -2169,7 +2220,7 @@ function renderHand() {
       .map((c, i) => {
         const style = `--i:${r * per + i};${i ? `margin-left:${(step - cw).toFixed(1)}px` : ''}`;
         if (c < 0) return `<div class="card back" style="${style}"></div>`;
-        return cardHtml(c, `${S.selected.has(c) ? 'sel' : ''}${S.incoming.has(c) ? ' incoming' : ''}${S.fresh.has(c) ? ' fresh' : ''}`, style);
+        return cardHtml(c, `${S.selected.has(c) ? 'sel' : ''}${S.incoming.has(c) ? ' incoming' : ''}${S.fresh.has(c) ? ' fresh' : ''}${wildCls(c)}`, style);
       })
       .join('') + '</div>';
   }
@@ -2999,4 +3050,5 @@ main().catch((e) => {
 export {
   S, $app, esc, initial, enterCls, ICON, fmt, bean, beans, adminTag, nameHtml, countUp, toast, rpc, modal, confirmBox,
   userChip, themeBtn, openAccount, loadWallet, isBanErr, showBanned, cleanup, ago, RATES, askRate,
+  cardHtml, miniCards, bySeat, me, loadRoom, FUN_ART, funStage,
 };

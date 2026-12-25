@@ -4,6 +4,7 @@ import {
   userChip, openAccount, loadWallet, isBanErr, showBanned, ago, RATES, askRate,
 } from './app.js';
 import { createVoice } from './voice.js';
+import { titleTag, checkAchievements } from './extras.js';
 
 export const ROLES = {
   wolf: { name: '狼人', icon: '🐺', team: 'wolf', desc: '每晚和狼队友一起刀一个人。白天藏好身份，别被投出去。' },
@@ -243,7 +244,7 @@ async function loadState() {
     L.revealRound = data.room.round;
     roleReveal(data.me.role);
   }
-  if (data.room.status === 'finished' && prev && prev.room.status === 'playing') loadWallet();
+  if (data.room.status === 'finished' && prev && prev.room.status === 'playing') { loadWallet(); setTimeout(checkAchievements, 2500); }
 }
 
 const remaining = () => {
@@ -346,6 +347,7 @@ function renderWaiting() {
         ${host ? `<span class="crown" title="房主">${ICON.crown}</span>` : ''}
         <div class="avatar lg${p.is_admin ? ' is-admin' : ''}">${initial(p.name)}</div>
         <div class="ls-name">${nameHtml(p.name, p.is_admin)}${p.is_admin ? adminTag(true) : ''}</div>
+        ${titleTag(p.title)}
         <div class="ls-beans">${beans(p.beans)}</div>
         ${isHost() && p.user_id !== S.uid ? `<button class="seat-kick" data-kick="${p.user_id}" title="移出房间">×</button>` : ''}
       </div>`);
@@ -550,6 +552,7 @@ function renderGame() {
         ${checks[p.seat] !== undefined ? `<span class="lc-check ${checks[p.seat] ? 'bad' : 'good'}">${checks[p.seat] ? '查杀' : '金水'}</span>` : ''}
         <span class="avatar lg${p.is_admin ? ' is-admin' : ''}">${initial(p.name)}</span>
         <span class="lc-name">${esc(p.name)}</span>
+        ${titleTag(p.title)}
         ${role ? `<span class="lc-role ${role}">${ROLES[role].icon} ${ROLES[role].name}</span>` : '<span class="lc-role hidden">？</span>'}
         ${p.alive ? '' : '<span class="lc-dead">出局</span>'}
         ${delta !== null && delta !== undefined ? `<span class="lc-delta ${delta >= 0 ? 'up' : 'down'}">${delta >= 0 ? '+' : ''}${fmt(delta)}</span>` : ''}

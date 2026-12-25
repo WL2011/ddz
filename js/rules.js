@@ -10,14 +10,25 @@ export const FUN_MODES = {
   swap: { name: '乾坤大挪移', desc: '一轮打完，可能全员把手牌传给下家' },
   flash: { name: '闪电战', desc: '每人只有 7 张牌' },
   draw: { name: '不要就摸牌', desc: '每次不要，都要摸一张牌' },
+  mole: { name: '暗地主', desc: '有个农民其实是地主的人，只有他和地主知道', note: '4-6 人' },
+  skill: { name: '技能牌', desc: '每人随机一个技能，一局只能用一次' },
+  wild: { name: '万能牌', desc: '随机一个点数，可以当 3 到 2 的任何牌；没有特殊牌' },
 };
-// 这一局的规则：[按几副牌算, 能不能出特殊牌, 是不是反过来比大小]。14 表示炸弹固定 4 张
+// 技能牌。target：要选一个人；card：要先选一张自己的牌
+export const SKILLS = {
+  peek: { name: '透视眼', desc: '偷看一个人的全部手牌', target: true },
+  skip: { name: '定身术', desc: '让下家跳过一轮' },
+  swap: { name: '偷梁换柱', desc: '用你选的一张牌，换走别人随机一张', target: true, card: true },
+  dump: { name: '甩锅', desc: '把你选的一张牌塞给别人', target: true, card: true },
+  lead: { name: '掀桌子', desc: '不管上一手是什么，这一轮改成由你先出' },
+};
+// 这一局的规则：[按几副牌算, 能不能出特殊牌, 是不是反过来比大小, 哪个点数是万能牌]。14 表示炸弹固定 4 张
 export function ruleArgs(room, players) {
   const special = room.allow_special !== false;
-  if (room.decks !== FUN) return [room.decks, special, false];
+  if (room.decks !== FUN) return [room.decks, special, false, null];
   const m = room.fun || 'six7';
   const decks = m === 'six7' || m === 'big' ? FUN : players === 3 ? 1 : 2;
-  return [decks, special && m !== 'reverse', m === 'reverse'];
+  return [decks, special && m !== 'reverse' && m !== 'wild', m === 'reverse', m === 'wild' ? room.wild : null];
 }
 // 点数：3..15 对应 3..2，16 小王，17 大王
 export const rank = (c) => {
@@ -79,7 +90,8 @@ export function counts(cards) {
 }
 
 // 返回这组牌所有可能的牌型解释 [{t,r,n,len}]
-export function classify(cards, decks, special = true) {
+export function classify(cards, decks, special = true, rev = false, wild = null) {
+  if (wild && cards.some((x) => rank(x) === wild)) return classifyWild(cards, decks, wild);
   const L = cards.length;
   const c = counts(cards);
   const out = [];
@@ -147,6 +159,101 @@ export function classify(cards, decks, special = true) {
   return out;
 }
 
+// ---------- 万能牌 ----------
+const WIDTH = { single: 1, pair: 2, triple: 3, triple1: 3, triple2: 3, straight: 1, pairs: 2, plane: 3, plane1: 3, plane2: 3, four2: 4, four22: 4 };
+// 普通牌各点数 c 张、万能牌 W 张，能不能凑成 (t, r, n)。能就返回每张万能牌当几点
+function fitWild(c, W, t, r, n, w) {
+  const lo = r - n + 1, as = [];
+  for (let i = lo; i <= r; i++) {
+    if (c[i] > w) return null;
+    for (let k = c[i]; k < w; k++) as.push(i);
+  }
+  if (as.length > W || as.some((x) => x > 15)) return null; // 万能牌不能当王
+  const free = [15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3].find((x) => x < lo || x > r);
+  const out = [];
+  for (let i = 3; i <= 17; i++) if ((i < lo || i > r) && c[i]) out.push(i);
+  if (['triple2', 'plane2', 'four22'].includes(t)) {
+    for (const i of out) if (c[i] % 2) as.push(i); // 单着的牌配一张万能牌凑成对
+    if (as.length > W || (W - as.length) % 2 || as.some((x) => x > 15)) return null;
+  } else if (!['triple1', 'plane1', 'four2'].includes(t) && (out.length || as.length < W)) return null;
+  while (as.length < W) as.push(free);
+  return as;
+}
+function classifyWild(cards, decks, wild) {
+  const L = cards.length, c = counts(cards), W = c[wild];
+  c[wild] = 0;
+  const out = [];
+  const add = (t, n, w = WIDTH[t]) => {
+    const top = n > 1 ? 14 : t === 'single' || t === 'pair' || t === 'triple' ? 17 : 15;
+    for (let r = top; r - n + 1 >= 3; r--) {
+      const as = fitWild(c, W, t, r, n, w);
+      if (as) out.push({ t, r, n, len: L, as });
+    }
+  };
+  if (L >= 4) add('bomb', 1, L);
+  if (L % 3 === 0 && L >= 6) add('plane', L / 3);
+  if (L % 4 === 0 && L >= 8) add('plane1', L / 4);
+  if (L % 5 === 0 && L >= 10) add('plane2', L / 5);
+  if (L % 2 === 0 && L >= 6) add('pairs', L / 2);
+  if (L >= 5 && L <= 12) add('straight', L);
+  if (decks === 1 && L === 8) add('four22', 1);
+  if (decks === 1 && L === 6) add('four2', 1);
+  if (L === 5) add('triple2', 1);
+  if (L === 4) add('triple1', 1);
+  if (L <= 3) add(['single', 'pair', 'triple'][L - 1], 1);
+  return out;
+}
+function hintsWild(hand, last, decks, wild) {
+  const by = {};
+  for (const x of sortCards(hand).reverse()) (by[rank(x)] ||= []).push(x);
+  const wilds = by[wild] || [];
+  delete by[wild];
+  const W = wilds.length, cnt = (r) => (by[r] ? by[r].length : 0);
+  const asc = Object.keys(by).map(Number).sort((a, b) => a - b);
+  if (!last) return asc.length ? asc.map((r) => (r <= 15 && cnt(r) >= 4 ? by[r] : by[r].slice(0, 3))) : [wilds.slice(0, W >= 4 ? W : 3)];
+  const res = [];
+  const add = (cards, used, cost) => { if (used <= W) res.push({ cards: [...cards, ...wilds.slice(0, used)], cost: used * 100 + cost }); };
+  const { t, n } = last, w = WIDTH[t];
+  if (w && last.r < 17) {
+    const top = n > 1 ? 14 : t === 'single' || t === 'pair' ? 17 : 15;
+    for (let r = Math.max(last.r + 1, n + 2); r <= top; r++) {
+      const body = [], lo = r - n + 1;
+      let used = 0, split = 0;
+      for (let i = lo; i <= r; i++) {
+        const k = Math.min(cnt(i), w);
+        body.push(...(by[i] || []).slice(0, k));
+        used += w - k;
+        if (cnt(i) > w) split++;
+      }
+      if (r > 15 && used) continue;
+      const others = asc.filter((x) => x < lo || x > r);
+      let need = { triple1: 1, plane1: n, four2: 2 }[t] || 0;
+      const singles = others.flatMap((x) => by[x].map((c) => [c, cnt(x)])).sort((a, b) => a[1] - b[1] || rank(a[0]) - rank(b[0]));
+      for (const [c] of singles) { if (!need) break; body.push(c); need--; }
+      used += need;
+      need = { triple2: 1, plane2: n, four22: 2 }[t] || 0;
+      for (const x of [...others].sort((a, b) => cnt(a) - cnt(b))) for (let k = 0; k + 1 < cnt(x) && need; k += 2) { body.push(...by[x].slice(k, k + 2)); need--; }
+      for (const x of others) if (need && cnt(x) % 2 && x <= 15) { body.push(by[x][cnt(x) - 1]); used++; need--; }
+      used += need * 2;
+      add(body, used, split * 30 + r);
+    }
+  }
+  for (let r = 3; r <= 15; r++) {
+    const size = last.t === 'bomb' ? (r > last.r ? last.len : last.len + 1) : 4;
+    const k = Math.min(cnt(r), size);
+    if (k || W >= size) add((by[r] || []).slice(0, k), size - k, 2000 + size * 20 + r);
+  }
+  if (cnt(16) && cnt(17)) add([by[16][0], by[17][0]], 0, 5000);
+  if (decks === 2 && cnt(16) === 2 && cnt(17) === 2) add([...by[16], ...by[17]], 0, 5001);
+  const seen = new Set();
+  return res.sort((a, b) => a.cost - b.cost).map((x) => x.cards).filter((h) => {
+    const key = [...h].sort().join();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return choosePlay(h, last, decks, false, false, wild);
+  });
+}
+
 // 倒反天罡：点数小的压点数大的；炸弹、王炸的等级不变
 function beatsRev(a, b) {
   if (b.t === 'custom') return false;
@@ -176,14 +283,15 @@ export function beats(a, b, rev = false) {
 }
 
 // 选出一个合法且能压过 last 的牌型解释；last 为 null 表示自由出牌
-export function choosePlay(cards, last, decks, special = true, rev = false) {
-  const cands = classify(cards, decks, special);
+export function choosePlay(cards, last, decks, special = true, rev = false, wild = null) {
+  const cands = classify(cards, decks, special, rev, wild);
   if (!last) return cands[0] || null;
   return cands.find((x) => beats(x, last, rev)) || null;
 }
 
 // 提示：返回若干组可出的牌
-export function hints(hand, last, decks, special = true, rev = false) {
+export function hints(hand, last, decks, special = true, rev = false, wild = null) {
+  if (wild) return hintsWild(hand, last, decks, wild);
   if (rev) {
     // 先按「压最小的」找出所有同类型的牌，再留下反过来能压的；大的点数更弱，所以先出大的
     const all = hints(hand, last && { ...last, r: 2 }, decks, false);

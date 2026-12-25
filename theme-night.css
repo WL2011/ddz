@@ -122,6 +122,7 @@ html[data-theme="night"] .seat.empty { border-color: var(--border-2); }
 /* 扑克牌：牌面保持白底黑/红字 */
 html[data-theme="night"] .card { color: #141413; border-color: #D8DCE4; box-shadow: -1px 1px 4px rgba(0, 0, 0, .45), 0 1px 0 rgba(255, 255, 255, .9) inset; }
 html[data-theme="night"] .card.red { color: var(--card-red); }
+html[data-theme="night"] .card.wild { color: #A83A7E; border-color: #DA93C1; }
 html[data-theme="night"] .card.back {
   background:
     radial-gradient(circle at 50% 50%, rgba(255, 255, 255, .18) 0 16%, transparent 17%),
@@ -160,3 +161,9 @@ html[data-theme="night"] table.grid td.editable:not(.editing):hover { box-shadow
 html.theme-anim, html.theme-anim *, html.theme-anim *::before, html.theme-anim *::after {
   transition: background-color .45s ease, color .45s ease, border-color .45s ease, box-shadow .45s ease, background .45s ease !important;
 }
+
+/* 称号、玩法介绍、技能牌 */
+html[data-theme="night"] .title-tag.t1 { background: rgba(214, 148, 98, .2); color: #EDBB93; }
+html[data-theme="night"] .title-tag.t2 { background: rgba(168, 186, 208, .2); color: #CBD8E8; }
+html[data-theme="night"] .say.skip { color: #7CC4EA; }
+html[data-theme="night"] .role.mole, html[data-theme="night"] .mole-line b { background: #6C58A0; }

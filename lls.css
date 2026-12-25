@@ -130,7 +130,7 @@ html[data-game="lls"] body { background: var(--bg); }
 .lseat.vacant { border-style: dashed; background: transparent; }
 .ls-no { position: absolute; left: 10px; top: 8px; font-size: 12px; font-weight: 800; color: var(--accent); }
 .ls-name { font-size: 14px; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; align-items: center; gap: 3px; }
-.lseat .crown { position: absolute; right: 10px; top: 8px; color: var(--accent); }
+.lseat .crown { position: absolute; left: auto; right: 10px; top: 8px; color: var(--accent); }
 
 /* ---------- 对局 ---------- */
 .lls-main { max-width: 1080px; margin: 0 auto; padding: 16px 16px 120px; display: grid; grid-template-columns: 1fr 300px; gap: 16px; align-items: start; }
