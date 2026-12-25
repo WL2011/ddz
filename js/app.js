@@ -560,6 +560,8 @@ const STATUS = {
   waiting: ['等待中', 'ok'], bidding: ['叫分中', 'live'], playing: ['游戏中', 'live'], finished: ['等待下一局', 'idle'],
 };
 const modeText = (decks) => (decks === R.FUN ? '娱乐模式' : decks === 2 ? '4-6 人 · 2 副牌' : '3 人 · 1 副牌');
+const MAX_MULT = 64; // 倍数上限，数据库里也是这个数
+const multText = (m) => `${m} 倍${m >= MAX_MULT ? '（封顶）' : ''}`;
 const isFun = (r) => r.decks === R.FUN; // 每局随机玩法，不翻倍
 const noBeans = (r) => isFun(r) && !r.bean_rate; // 娱乐模式默认不算欢乐豆，房主可以打开
 const funMode = (r) => (isFun(r) && r.status !== 'waiting' ? R.FUN_MODES[r.fun || 'six7'] : null);
@@ -1829,7 +1831,7 @@ function renderTable() {
   }
 
   let resultHtml = '';
-  const resultInfo = result && `底分 ${room.bid} × ${result.multiplier} 倍 · ${rateText({ ...room, bean_rate: result.bean_rate ?? room.bean_rate })}`;
+  const resultInfo = result && `底分 ${room.bid} × ${multText(result.multiplier)} · ${rateText({ ...room, bean_rate: result.bean_rate ?? room.bean_rate })}`;
   if (result && S.watching) {
     resultHtml = `
       <div class="result win">
@@ -1887,7 +1889,7 @@ function renderTable() {
 
   $app.innerHTML = `
     <div class="page game ${room.status}${enterCls('table:' + room.id)}">
-      ${roomNav(`<span class="mult-chip">底分 <b>${room.bid || '-'}</b><i></i><b>${room.multiplier}</b> 倍${noBeans(room) ? '' : `<i class="mc-rate"></i><span class="mc-rate"><b>${fmt(room.bean_rate ?? 100)}</b> 豆/分</span>`}</span>`)}
+      ${roomNav(`<span class="mult-chip">底分 <b>${room.bid || '-'}</b><i></i><b>${room.multiplier}</b> 倍${room.multiplier >= MAX_MULT ? '（封顶）' : ''}${noBeans(room) ? '' : `<i class="mc-rate"></i><span class="mc-rate"><b>${fmt(room.bean_rate ?? 100)}</b> 豆/分</span>`}</span>`)}
       ${room.message ? `<div class="notice">${esc(room.message)}</div>` : ''}
       <div class="board n${k}">
         <div class="b-top">

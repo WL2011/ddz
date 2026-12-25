@@ -603,7 +603,7 @@ begin
   else
     spring := (select plays from ddz_players where room_id = rid and seat = r.landlord_seat) = 1;
   end if;
-  mult := r.multiplier * case when spring and r.decks <> 14 then 2 else 1 end;
+  mult := least(64, r.multiplier * case when spring and r.decks <> 14 then 2 else 1 end);  -- 最高 64 倍
   unit := greatest(r.bid, 1) * mult;
 
   update ddz_players set score = score + case
@@ -849,12 +849,12 @@ begin
   update ddz_hands set cards = newhand where room_id = p_room and user_id = uid;
   p := p || jsonb_build_object('seat', me, 'cards', to_jsonb(p_cards));
   -- 炸弹、王炸、676767 翻倍，67676767 翻 4 倍；AK47、6767 不翻倍
-  mult := r.multiplier * case
+  mult := least(64, r.multiplier * case
     when r.decks = 14 then 1 -- 娱乐模式不翻倍
     when p->>'t' in ('bomb', 'rocket') then 2
     when p->>'t' = 'b67' and p->>'r' = '3' then 2
     when p->>'t' = 'b67' and p->>'r' = '4' then 4
-    else 1 end;
+    else 1 end);  -- 最高 64 倍
   update ddz_players set card_count = coalesce(array_length(newhand, 1), 0), plays = plays + 1,
     last_action = jsonb_build_object('cards', to_jsonb(p_cards), 't', p->>'t')
   where room_id = p_room and user_id = uid;
