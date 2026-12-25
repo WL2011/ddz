@@ -32,7 +32,7 @@ const ava = (p, cls = '', attrs = '', mine = false) => {
 const myAva = (cls) => ava({ name: S.name, look: S.wallet?.look }, `${cls} js-myava`, ` data-cls="${cls}"`, true);
 // 加在外层：里面的牌用这个人的牌面。--t 让会动的牌面接着原来的节奏走，牌桌重画时不会从头开始
 const skinAttr = (p) => (p?.look?.s ? ` data-skin="${esc(p.look.s)}" style="--t:-${(performance.now() / 1000).toFixed(2)}s"` : '');
-const myNameHtml = () => nameFx(S.name, S.wallet?.look?.n) || esc(S.name);
+const myNameHtml = () => nameFx(S.name, S.wallet?.look?.n, S.isAdmin) || esc(S.name);
 // 页面上自己的名字：带 data-fx 的地方显示名字效果，其他地方（比如首页问候语）只写字
 const paintMyName = () => document.querySelectorAll('.js-myname').forEach((el) => { if ('fx' in el.dataset) el.innerHTML = myNameHtml(); else el.textContent = S.name; });
 const refreshMe = () => { document.querySelectorAll('.js-myava').forEach((el) => { el.outerHTML = myAva(el.dataset.cls); }); paintMyName(); };
@@ -81,9 +81,9 @@ const beanDelta = (d, size = 14) => `<span class="beans ${d >= 0 ? 'plus' : 'min
 
 // 管理员：名字流光 + 头像光环 + 「管理员」标签
 const adminTag = (compact = false) => `<span class="admin-tag${compact ? ' compact' : ''}" title="管理员">${ICON.shield}${compact ? '' : '<b>管理员</b>'}</span>`;
-// fx 是商店买的名字效果（look.n），用了就代替管理员的彩色名字
+// fx 是商店买的名字效果（look.n），管理员的彩色名字会和它叠在一起
 const nameHtml = (name, isAdmin, cls = '', fx = '') => {
-  const h = nameFx(name, fx);
+  const h = nameFx(name, fx, isAdmin);
   return `<span class="${cls}${isAdmin && !h ? ' admin-name' : ''}">${h || esc(name)}</span>`;
 };
 const adminIds = new Set();
@@ -488,6 +488,7 @@ async function route() {
     S.access = true;
     const { data: adm } = await S.sb.rpc('hub_am_admin');
     S.isAdmin = !!adm;
+    if (S.isAdmin) paintMyName();
     if (seq !== routeSeq) return;
   }
   if (!S.name) {
@@ -880,7 +881,7 @@ async function loadRoomLock() {
 
 async function refreshAdmin() {
   const { data } = await S.sb.rpc('hub_am_admin');
-  S.isAdmin = !!data;
+  if (S.isAdmin !== !!data) { S.isAdmin = !!data; paintMyName(); }
   const slot = document.getElementById('adminSlot');
   if (slot) slot.innerHTML = S.isAdmin ? `<a class="btn sm admin-btn" href="#/admin">${ICON.shield}<span>管理员模式</span></a>` : '';
 }
@@ -2001,8 +2002,8 @@ function renderTable() {
           ${bubbleFor(p.user_id)}
           <div class="pod-avatar" data-head="${p.user_id}"${X.throwTip(p)}>${ava(p)}<span class="pod-cnt${warn ? ' warn' : ''}" title="剩余手牌">${p.card_count}</span></div>
           <div class="pod-text">
-            <div class="pod-name">${nameHtml(p.name, p.is_admin, 'nmt', p.look?.n)}${p.is_admin ? adminTag(true) : ''}${roleTag(p)}</div>
-            <div class="pod-sub">${beans(p.beans, 12)}${X.titleTag(p.title) || (pos ? `<span class="pos">${pos}</span>` : '')}</div>
+            <div class="pod-name">${nameHtml(p.name, p.is_admin, 'nmt', p.look?.n)}${p.is_admin ? adminTag(true) : ''}${X.titleTag(p.title)}${roleTag(p)}</div>
+            <div class="pod-sub">${beans(p.beans, 12)}${pos ? `<span class="pos">${pos}</span>` : ''}</div>
           </div>
         </div>
         ${seen ? `<div class="pod-hand">${handText(seen)}</div>` : ''}
@@ -2117,7 +2118,7 @@ function renderTable() {
           ${bubbleFor(my.user_id)}
           ${S.watching ? `<span class="chip">${ICON.eye}视角</span>` : ''}
           <span class="mb-g">${ava(my, 'xs', ` data-head="${my.user_id}"`, !S.watching)}
-          <b class="${S.watching ? '' : 'js-myname'}${my.is_admin && !my.look?.n ? ' admin-name' : ''}" data-fx>${nameFx(my.name, my.look?.n) || esc(my.name)}</b>${my.is_admin ? adminTag(true) : ''}${X.titleTag(my.title)}${roleTag(my)}</span>
+          <b class="${S.watching ? '' : 'js-myname'}${my.is_admin && !my.look?.n ? ' admin-name' : ''}" data-fx>${nameFx(my.name, my.look?.n, my.is_admin) || esc(my.name)}</b>${my.is_admin ? adminTag(true) : ''}${X.titleTag(my.title)}${roleTag(my)}</span>
           <span class="mb-g"><span>${my.card_count} 张</span>
           <span class="mb-sep"></span>${beans(my.beans)}
           <span class="mb-sep"></span><span>${my.score} 分</span></span>

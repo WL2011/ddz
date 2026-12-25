@@ -551,7 +551,7 @@ function renderGame() {
         ${pickCount[p.seat] ? `<span class="lc-picks" title="狼队友选了他">🐺×${pickCount[p.seat]}</span>` : ''}
         ${checks[p.seat] !== undefined ? `<span class="lc-check ${checks[p.seat] ? 'bad' : 'good'}">${checks[p.seat] ? '查杀' : '金水'}</span>` : ''}
         ${ava(p, 'lg')}
-        ${nameHtml(p.name, false, 'lc-name', p.look?.n)}
+        ${nameHtml(p.name, p.is_admin && !!p.look?.n, 'lc-name', p.look?.n)}
         ${titleTag(p.title)}
         ${role ? `<span class="lc-role ${role}">${ROLES[role].icon} ${ROLES[role].name}</span>` : '<span class="lc-role hidden">？</span>'}
         ${p.alive ? '' : '<span class="lc-dead">出局</span>'}

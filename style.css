@@ -561,8 +561,9 @@ button.gate-foot { border: 0; background: none; font-family: inherit; cursor: po
 .pod-sub { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); white-space: nowrap; margin-top: 1px; }
 .pod-right .pod-sub { flex-direction: row-reverse; }
 .pod-sub .beans { font-weight: 500; color: inherit; }
-.pod-info:has(.title-tag) { max-width: 250px; }
-.pod-sub .title-tag { height: 16px; padding: 0 6px; font-size: 10.5px; } /* 称号和欢乐豆同一行，框不会变高 */
+/* 称号跟在名字后面，框不会变高；名字太长就省略 */
+.pod-info:has(.title-tag) { max-width: 320px; }
+.pod-name .title-tag { height: 17px; padding: 0 6px; font-size: 10.5px; }
 .nmt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .pos { color: var(--faint); }
 .pod-play { min-width: 0; min-height: calc(var(--mw) * 1.4 + 6px); display: flex; flex-direction: column; align-items: center; justify-content: center; }
@@ -1353,11 +1354,9 @@ textarea#annText { height: 84px; padding: 10px 12px; resize: vertical; line-heig
   .board.n3 .pod-top .pod-sub, .board.n4 .pod-top .pod-sub, .board.n5 .pod-top .pod-sub { display: none; }
   .board.n4 .pod-top .role.farmer, .board.n5 .pod-top .role.farmer { display: none; }
   .pod .title-tag, .lcard .title-tag { height: 16px; padding: 0 5px; font-size: 10px; }
-  /* 手机上一行放不下：两侧的称号贴在框的下边，上方的人只显示称号 */
-  .pod-left .pod-info:has(.title-tag), .pod-right .pod-info:has(.title-tag) { margin-bottom: 7px; }
-  .pod-left .title-tag, .pod-right .title-tag { position: absolute; bottom: -10px; left: 50%; transform: translateX(-50%); z-index: 1; }
-  .board .pod-top .pod-sub:has(.title-tag) { display: flex; justify-content: center; }
-  .pod-top .pod-sub:has(.title-tag) .beans { display: none; }
+  /* 手机上名字那行放不下，称号贴在框的下边 */
+  .pod-info:has(.title-tag) { max-width: 100%; margin-bottom: 7px; }
+  .pod .title-tag { position: absolute; bottom: -10px; left: 50%; transform: translateX(-50%); z-index: 1; }
   .ach-pop { flex-wrap: wrap; justify-content: center; gap: 5px 8px; width: max-content; max-width: calc(100vw - 24px); padding: 10px 16px; border-radius: 18px; white-space: normal; }
   .ach-pop small { flex-basis: 100%; text-align: center; }
   .help-btn { position: relative; }

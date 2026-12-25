@@ -65,7 +65,7 @@ function fit() {
   const names = ['frame', 'name', 'skin', 'boom'].filter((k) => trying[k]).map((k) => OF[k](trying[k])?.name).filter(Boolean);
   document.getElementById('fit').innerHTML = `
     <div class="fit-top"><span class="fit-ava" data-head="shop-me">${ava(me(), 'xl')}</span>
-      <div class="fit-name nbig"><b>${nameFx(S.name, trying.name) || esc(S.name)}</b>${titleTag(S.wallet?.title_tag)}</div></div>
+      <div class="fit-name nbig"><b>${nameFx(S.name, trying.name, S.isAdmin) || esc(S.name)}</b>${titleTag(S.wallet?.title_tag)}</div></div>
     <div class="fit-hand"${trying.skin ? ` data-skin="${trying.skin}"` : ''}>${HAND.map((c, i) => cardHtml(c, '', `--i:${i}`)).join('')}<div class="card back" style="--i:5"></div></div>
     <p class="fit-now">${names.length ? `正在试：${names.join('、')}` : '点右边的东西，先试再买'}</p>
     <button class="btn sm" data-boom ${trying.boom ? '' : 'disabled'}>${trying.boom ? `放一个「${esc(BOOMS[trying.boom]?.name || '')}」` : '还没选炸弹特效'}</button>`;
@@ -78,7 +78,7 @@ function boom() {
 // ---------- 货架 ----------
 const stage = (it) => {
   if (it.kind === 'frame') return `<span class="avatar st-ava framed"><span class="ini">${esc(S.name.slice(0, 1))}</span>${frameHtml(it.k)}</span>`;
-  if (it.kind === 'name') return `<span class="st-name"><span class="nbig">${nameFx(S.name, it.k)}</span><small><span class="avatar xs">${esc(S.name.slice(0, 1))}</span>${nameFx(S.name, it.k)}</small></span>`;
+  if (it.kind === 'name') return `<span class="st-name"><span class="nbig">${nameFx(S.name, it.k, S.isAdmin)}</span><small><span class="avatar xs">${esc(S.name.slice(0, 1))}</span>${nameFx(S.name, it.k, S.isAdmin)}</small></span>`;
   if (it.kind === 'skin') return `<div class="st-cards" data-skin="${it.k}">${cardHtml(45, '', '--i:0')}${cardHtml(30, '', '--i:1')}<div class="card back" style="--i:2"></div></div>`;
   if (it.kind === 'boom') return `<div class="st-boom" data-poster="${it.k}"></div>`;
   return `<span class="st-toss">${THROW[it.k].fly}</span>`;
