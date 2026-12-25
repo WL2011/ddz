@@ -2002,8 +2002,7 @@ function renderTable() {
           <div class="pod-avatar" data-head="${p.user_id}"${X.throwTip(p)}>${ava(p)}<span class="pod-cnt${warn ? ' warn' : ''}" title="剩余手牌">${p.card_count}</span></div>
           <div class="pod-text">
             <div class="pod-name">${nameHtml(p.name, p.is_admin, 'nmt', p.look?.n)}${p.is_admin ? adminTag(true) : ''}${roleTag(p)}</div>
-            ${X.titleTag(p.title)}
-            <div class="pod-sub">${beans(p.beans, 12)}${pos ? `<span class="pos">${pos}</span>` : ''}</div>
+            <div class="pod-sub">${beans(p.beans, 12)}${X.titleTag(p.title) || (pos ? `<span class="pos">${pos}</span>` : '')}</div>
           </div>
         </div>
         ${seen ? `<div class="pod-hand">${handText(seen)}</div>` : ''}

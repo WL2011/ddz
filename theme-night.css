@@ -165,5 +165,7 @@ html.theme-anim, html.theme-anim *, html.theme-anim *::before, html.theme-anim *
 /* 称号、玩法介绍、技能牌 */
 html[data-theme="night"] .title-tag.t1 { background: rgba(214, 148, 98, .2); color: #EDBB93; }
 html[data-theme="night"] .title-tag.t2 { background: rgba(168, 186, 208, .2); color: #CBD8E8; }
+html[data-theme="night"] .pod .title-tag.t1 { background: #4A3C39; }
+html[data-theme="night"] .pod .title-tag.t2 { background: #36455A; }
 html[data-theme="night"] .say.skip { color: #7CC4EA; }
 html[data-theme="night"] .role.mole, html[data-theme="night"] .mole-line b { background: #6C58A0; }
