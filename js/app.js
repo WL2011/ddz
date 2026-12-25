@@ -16,7 +16,7 @@ const S = {
   view: null, rendered: null, roomId: null, st: null, selected: new Set(),
   hints: null, hintIdx: 0, channel: null, poll: null, loadSeq: 0, busy: false, lobbyTimer: null,
   lobby: null, filter: 'all', lobbyAnimated: false,
-  prevActs: {}, lastHand: null, drawn: null, incoming: new Set(), fresh: new Set(), dealRound: null, dealAnim: false, bottomRound: null, resultRound: null,
+  prevActs: {}, lastHand: null, drawn: null, incoming: new Set(), fresh: new Set(), dealRound: null, dealAnim: false, bottomKey: null, bottomPhase: null, bottomEnd: 0, bidKey: null, resultRound: null,
   adminTab: 'overview', wallet: null, data: { table: 'hub_wallets', q: '', offset: 0 },
   chat: null, bubbles: {}, watching: false, ping: null,
 };
@@ -426,6 +426,7 @@ function cleanup() {
   S.lastHand = S.drawn = null;
   S.incoming.clear();
   S.fresh.clear();
+  S.bottomPhase = null;
   if (S.onCleanup) { const f = S.onCleanup; S.onCleanup = null; f(); }
   document.documentElement.removeAttribute('data-game');
   if (S.watching && S.roomId) S.sb.rpc('ddz_leave_spectate', { p_room: S.roomId });
@@ -1166,6 +1167,7 @@ function driveBot() {
   const people = [...players].filter((p) => !p.bot).sort((a, b) => a.seat - b.seat).map((p) => p.user_id);
   const at = S.watching ? people.length + Math.max(0, (spectators || []).findIndex((x) => x.user_id === S.uid)) : people.indexOf(S.uid);
   const first = room.status === 'bidding' && !room.bid_count; // 等发牌、揭晓玩法的动画放完
+  const dealing = room.status !== 'playing' ? 0 : S.bidKey === roundKey(room) && S.bottomKey !== S.bidKey ? BOTTOM_MS : Math.max(0, S.bottomEnd - Date.now()); // 等底牌的动画放完
   const step = async () => {
     if (S.view !== 'room' || S.roomId !== room.id) return;
     await S.sb.rpc('ddz_bot_step', { p_room: room.id, p_ver: room.ver });
@@ -1173,7 +1175,7 @@ function driveBot() {
     await loadRoom();
     if (S.st?.room.id === room.id && S.st.room.ver === room.ver) S.botTimer = setTimeout(step, 3000); // 没走成（断网之类），过会儿再叫
   };
-  S.botTimer = setTimeout(step, (first ? (isFun(room) ? 5200 : 1800) : 1000 + Math.random() * 900) + at * 2500);
+  S.botTimer = setTimeout(step, (first ? (isFun(room) ? 5200 : 1800) : Math.max(dealing + 300, 1000 + Math.random() * 900)) + at * 2500);
 }
 
 function renderRoom() {
@@ -1950,6 +1952,64 @@ function drawFx(cards, tip = '摸到', from = null, drop = 0) {
     setTimeout(() => { el.remove(); markFresh(c); }, 2020);
   });
 }
+// 定下地主：底牌飞到桌子中间翻开给大家看，再插进地主的手牌（别人看到的是飞到地主头像上）
+const roundKey = (room) => `${room.id}:${room.round}`;
+const BOTTOM_MS = 2700;
+function bottomHtml(room, count, flip) {
+  const back = (i) => `<div class="card mini back" style="--i:${i}"></div>`;
+  if (!room.bottom) return Array.from({ length: count }, (_, i) => back(i)).join('');
+  const cls = S.bottomPhase === 'away' ? ' away' : flip ? ' flip' : ''; // away：牌正在桌子中间，原位先空着
+  return R.sortCards(room.bottom).map((c, i) => cardHtml(c, `mini${cls}${wildCls(c)}`, `--i:${i}`)).join('');
+}
+// 返回 true 表示这次要放动画；中途刷新进来的、玩法还没揭晓完的，只在原位翻开
+function startBottom(room) {
+  if (!room.bottom || room.status !== 'playing' || S.bottomKey === roundKey(room)) return false;
+  S.bottomKey = roundKey(room);
+  S.bottomPhase = null;
+  if (S.bidKey !== S.bottomKey || reduceMotion() || document.querySelector('.fun-fx')) return false;
+  S.bottomPhase = 'away';
+  S.bottomEnd = Date.now() + BOTTOM_MS;
+  if (bySeat(room.landlord_seat)?.user_id === viewer().user_id) room.bottom.forEach((c) => S.incoming.add(c));
+  return true;
+}
+function bottomFx(room) {
+  const cards = R.sortCards(room.bottom), n = cards.length, key = S.bottomKey;
+  const lord = bySeat(room.landlord_seat), mine = lord.user_id === viewer().user_id;
+  const slots = [...document.querySelectorAll('.bc-row .card')].map((e) => e.getBoundingClientRect());
+  const board = document.querySelector('.board').getBoundingClientRect();
+  const rows = n > 4 && board.width / n < 66 ? 2 : 1, per = Math.ceil(n / rows); // 手机上 6、8 张排两行
+  const w = Math.min(n > 4 ? 84 : 104, board.width * (n > 4 ? .9 / per / 1.1 : .24));
+  const gap = w * (n > 4 ? 1.08 : 1.15), high = w * 1.4 + 8;
+  const top = board.top + board.height / 2 - (rows * high - 8) / 2;
+  const live = (f) => () => { if (S.bottomPhase === 'away' && S.bottomKey === key) f(); };
+  const tip = flyer(`<div class="df-tip">${mine && !S.watching ? '你的底牌' : `${esc(lord.name)} 的底牌`}</div>`, w, lord);
+  tip.style.transform = at(board.left + board.width / 2 - w / 2, top);
+  setTimeout(() => tip.classList.add('open'), 420);
+  setTimeout(() => tip.classList.add('going'), 1950);
+  setTimeout(() => tip.remove(), 2300);
+  cards.forEach((c, i) => {
+    const row = Math.floor(i / per), inRow = Math.min(per, n - row * per), col = i % per;
+    const el = flyer(`<div class="df-in"><div class="card back"></div>${cardHtml(c, wildCls(c))}</div>`, w, lord);
+    const mid = at(board.left + board.width / 2 + (col - (inRow - 1) / 2) * gap - w / 2, top + row * high);
+    const lag = i * (n > 4 ? 45 : 90);
+    el.animate([{ transform: over(slots[i], w, slots[i].width / w) }, { transform: mid }], { duration: 480, delay: lag, easing: 'cubic-bezier(.2, .8, .3, 1)', fill: 'both' });
+    setTimeout(() => el.classList.add('open'), 420 + lag);
+    setTimeout(() => {
+      if (!el.isConnected) return;
+      const to = mine ? handCard(c)?.getBoundingClientRect() : document.querySelector(`.pod[data-seat="${lord.seat}"] .pod-avatar`)?.getBoundingClientRect();
+      const o = { duration: 380, easing: 'cubic-bezier(.5, 0, .3, 1)', fill: 'both' };
+      if (mine && to) el.animate([{ transform: mid }, { transform: at(to.left, to.top, to.width / w) }], o);
+      else if (to) el.animate([{ transform: mid, opacity: 1 }, { opacity: 1, offset: .75 }, { transform: over(to, w, .3), opacity: 0 }], o);
+      else el.animate([{ opacity: 1 }, { opacity: 0 }], o);
+    }, 1950 + lag * .6);
+    setTimeout(() => { el.remove(); if (mine) live(() => markFresh(c))(); }, 2330 + lag * .6);
+  });
+  setTimeout(live(() => { // 原位补上，之后一直能看到底牌是什么
+    S.bottomPhase = null;
+    const box = document.querySelector('.bc-row');
+    if (box && S.st?.room.bottom) box.innerHTML = bottomHtml(S.st.room, n, true);
+  }), BOTTOM_MS);
+}
 // 别人摸牌：只看到一张牌背飞过去
 function drawFxOther(seat) {
   if (reduceMotion()) return;
@@ -2064,11 +2124,10 @@ function renderTable() {
 
   // 底牌
   const bcount = n === 3 || ['flash', 'draw'].includes(room.fun) ? 3 : n === 6 ? 6 : 8;
-  let flip = false;
-  if (room.bottom && S.bottomRound !== room.round) { S.bottomRound = room.round; flip = room.status === 'playing'; }
-  const bottom = room.bottom
-    ? R.sortCards(room.bottom).map((c, i) => cardHtml(c, 'mini' + (flip ? ' flip' : '') + wildCls(c), `--i:${i}`)).join('')
-    : Array.from({ length: bcount }, (_, i) => `<div class="card mini back" style="--i:${i}"></div>`).join('');
+  if (room.status === 'bidding') S.bidKey = roundKey(room);
+  const opened = room.status === 'playing' && room.bottom && S.bottomKey !== roundKey(room);
+  const flyBottom = startBottom(room);
+  const bottom = bottomHtml(room, bcount, opened);
 
   // 状态
   let status = '';
@@ -2194,6 +2253,7 @@ function renderTable() {
   if (jw) jw.onclick = () => { location.hash = `#/ddz/room/${room.id}`; };
 
   renderHand();
+  if (flyBottom) bottomFx(room);
   if (drewNow.length && room.fun !== 'draw') {
     const other = room.fx?.by === my.seat ? room.fx?.to : room.fx?.by;
     drawFx(drewNow, room.fx?.k === 'swap' ? '换到' : '收到', document.querySelector(`.pod[data-seat="${other}"] .pod-avatar`), .8); // 放低一点，上面要放技能横幅
@@ -2212,7 +2272,7 @@ function renderTable() {
   }
   if (room.fun === 'mole' && room.status === 'playing' && S.moleRound !== room.round) {
     // 只在刚定下地主时弹；中途刷新进来不重复弹
-    if (S.moleRound !== undefined && !S.watching) X.moleIntro();
+    if (S.moleRound !== undefined && !S.watching) setTimeout(() => { if (S.st?.room.id === room.id && S.st.room.status === 'playing') X.moleIntro(); }, flyBottom ? BOTTOM_MS : 0);
     S.moleRound = room.round;
   } else if (S.moleRound === undefined) S.moleRound = 0;
   const fxKey = room.fx ? `${room.round}:${room.fx.id}` : null;

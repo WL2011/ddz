@@ -1166,7 +1166,9 @@ textarea#annText { height: 84px; padding: 10px 12px; resize: vertical; line-heig
 .df-tip { position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translate(-50%, 6px); padding: 4px 12px; border-radius: 99px; background: var(--accent); color: var(--on-accent); font: 600 14px/1.4 var(--sans); white-space: nowrap; opacity: 0; transition: opacity .2s, transform .3s var(--ease); }
 .draw-fly.open .df-tip { opacity: 1; transform: translate(-50%, 0); }
 .draw-fly.going .df-tip { opacity: 0; }
-.hand .card.incoming { opacity: 0; }
+.hand .card.incoming, .bc-row .card.away { opacity: 0; }
+.board .table-status { transition: opacity .25s; }
+.board:has(.bc-row .away) .table-status { opacity: 0; }
 .hand .card.fresh { transform: translateY(-14px); box-shadow: 0 0 0 2px var(--accent), 0 8px 18px rgba(var(--accent-rgb), .3); }
 .drew { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 6px; font-size: 13px; color: var(--on-felt-muted); }
 .drew.late { animation: ffBg .3s 1.7s both; }
