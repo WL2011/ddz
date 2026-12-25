@@ -10,7 +10,7 @@ const S = {
   view: null, rendered: null, roomId: null, st: null, selected: new Set(),
   hints: null, hintIdx: 0, channel: null, poll: null, loadSeq: 0, busy: false, lobbyTimer: null,
   lobby: null, filter: 'all', lobbyAnimated: false,
-  prevActs: {}, dealRound: null, dealAnim: false, bottomRound: null, resultRound: null,
+  prevActs: {}, lastHand: null, drawn: null, incoming: new Set(), fresh: new Set(), dealRound: null, dealAnim: false, bottomRound: null, resultRound: null,
   adminTab: 'overview', wallet: null, data: { table: 'hub_wallets', q: '', offset: 0 },
   chat: null, bubbles: {}, watching: false, ping: null,
 };
@@ -164,8 +164,11 @@ function askName(initialName = '') {
     <div class="modal-row">
       ${initialName ? '<button class="btn ghost" data-x="cancel">取消</button>' : ''}
       <button class="btn primary" data-x="ok">确定</button>
-    </div>`, (w, done) => {
+    </div>
+    ${initialName ? '' : '<button class="gate-foot center" data-x="sync" type="button">已有账号？用同步码登录</button>'}`, (w, done) => {
     const input = w.querySelector('input');
+    const sync = w.querySelector('[data-x=sync]');
+    if (sync) sync.onclick = () => enterSyncCode(true);
     setTimeout(() => { input.focus(); input.select(); }, 50);
     const ok = () => {
       const v = input.value.trim().slice(0, 12);
@@ -285,6 +288,17 @@ function reboot() {
   location.hash = '#/';
   location.reload();
 }
+// 用掉一个同步码。成功返回 null（页面会自动刷新），失败返回原因
+async function useSyncCode(code) {
+  const { data, error } = await S.sb.rpc('hub_use_sync_code', { p_code: code });
+  if (data?.banned) { document.querySelectorAll('.modal').forEach((m) => m.remove()); showBanned(data.msg); return null; }
+  if (error || !data?.ok) return error?.message || data.msg;
+  toast(`已登录「${data.name || '玩家'}」`);
+  setTimeout(reboot, 700);
+  return null;
+}
+const looksLikeSync = (v) => /^[A-HJKMNP-Z2-9]{4}[-\s]?[A-HJKMNP-Z2-9]{4}$/i.test(v);
+
 function enterSyncCode(fromGate = false) {
   return modal(`
     <h3 class="serif">输入同步码</h3>
@@ -307,12 +321,9 @@ function enterSyncCode(fromGate = false) {
       const bad = (m) => { err.textContent = m; input.classList.remove('shake'); void input.offsetWidth; input.classList.add('shake'); input.select(); };
       if (input.value.length < 9) { bad('同步码是 8 位字母和数字'); return; }
       btn.disabled = true;
-      const { data, error } = await S.sb.rpc('hub_use_sync_code', { p_code: input.value });
+      const msg = await useSyncCode(input.value);
       btn.disabled = false;
-      if (data?.banned) { done(null); showBanned(data.msg); return; }
-      if (error || !data?.ok) { bad(error?.message || data.msg); return; }
-      toast(`已登录「${data.name || '玩家'}」`);
-      setTimeout(reboot, 700);
+      if (msg) bad(msg);
     };
     btn.onclick = ok;
     w.querySelector('[data-x=no]').onclick = () => done(null);
@@ -375,7 +386,10 @@ async function main() {
 }
 
 function cleanup() {
-  document.querySelector('.fun-fx')?.remove();
+  document.querySelectorAll('.fun-fx, .draw-fly').forEach((e) => e.remove());
+  S.lastHand = S.drawn = null;
+  S.incoming.clear();
+  S.fresh.clear();
   if (S.onCleanup) { const f = S.onCleanup; S.onCleanup = null; f(); }
   document.documentElement.removeAttribute('data-game');
   if (S.watching && S.roomId) S.sb.rpc('ddz_leave_spectate', { p_room: S.roomId });
@@ -422,9 +436,10 @@ async function loadAnnouncement() {
 
 // 浏览器标签页的标题跟着当前页面走
 function setTitle(h = '') {
+  const watch = /\/watch\//.test(h) ? '-观战' : '';
   document.title = h.startsWith('#/admin') && S.isAdmin ? '小游戏-管理员后台'
-    : h.startsWith('#/lls') ? '狼人杀'
-      : /^#\/(ddz|room|watch)/.test(h) ? '斗地主' : '小游戏';
+    : h.startsWith('#/lls') ? '狼人杀' + watch
+      : /^#\/(ddz|room|watch)/.test(h) ? '斗地主' + watch : '小游戏';
 }
 
 async function route() {
@@ -549,15 +564,20 @@ function showGate() {
   setTitle();
   keyPage({
     title: '小游戏',
-    subtitle: '这是一个私人牌局，请输入访问密钥',
-    placeholder: '访问密钥',
+    subtitle: '输入访问密钥，或者账号的同步码',
+    placeholder: '密钥或同步码',
     button: '进入',
-    footer: '<button class="gate-foot" id="gateSync" type="button">已经有账号？用同步码登录</button>',
+    footer: '<button class="btn gate-sync" id="gateSync" type="button">已有账号，用同步码登录</button>',
     onSubmit: async (k) => {
+      let syncMsg = null;
+      if (looksLikeSync(k)) { syncMsg = await useSyncCode(k); if (!syncMsg) return null; }
       const { data, error } = await S.sb.rpc('hub_verify_access', { p_key: k });
       if (error) return error.message;
       if (data?.banned) { setTimeout(() => showBanned(data.msg), 50); return null; }
-      if (!data?.ok) return data?.msg || '密钥错误';
+      if (!data?.ok) {
+        if (data?.msg === '暂时不开放新账号') return '暂时不开放新账号，已有账号请用同步码登录';
+        return syncMsg || data?.msg || '密钥错误';
+      }
       setTimeout(route, 260); // 重新读一次账号信息
       return null;
     },
@@ -1557,9 +1577,10 @@ function playOrder(a) {
   return null;
 }
 
-function actionHtml(p, anim) {
+function actionHtml(p, anim, got = null) {
   const a = p.last_action;
   if (!a) return '';
+  if (a.pass && a.draw && got) return `<div class="say${anim ? ' pop' : ''}">不要</div><div class="drew${anim ? ' late' : ''}">摸到 ${got.map((c) => cardHtml(c, 'mini')).join('')}</div>`;
   if (a.pass) return `<div class="say${anim ? ' pop' : ''}">不要${a.draw ? '<small>摸了 1 张</small>' : ''}</div>`;
   if (a.bid !== undefined) return `<div class="say${anim ? ' pop' : ''}${a.bid ? ' bid' : ''}">${a.bid ? a.bid + ' 分' : '不叫'}</div>`;
   if (a.custom) {
@@ -1730,6 +1751,71 @@ function swapFx(count) {
   setTimeout(() => el.remove(), 2500);
 }
 
+// ---------- 「不要就摸牌」：摸到的牌飞出来翻开，再插进手牌 ----------
+// 和上一次的手牌比，多出来的就是刚摸到的
+function trackDraw(room, hand) {
+  const key = `${room.id}:${room.round}:${S.watching}`;
+  const prev = S.lastHand;
+  S.lastHand = room.fun === 'draw' && room.status === 'playing' && hand ? { key, cards: hand } : null;
+  if (!S.lastHand) { S.drawn = null; return []; }
+  if (prev?.key !== key) { S.drawn = null; return []; }
+  const got = hand.filter((c) => !prev.cards.includes(c));
+  if (got.length) S.drawn = got;
+  if (reduceMotion()) { got.forEach(markFresh); return []; }
+  got.forEach((c) => S.incoming.add(c));
+  return got;
+}
+const reduceMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const handCard = (c) => document.querySelector(`#hand .card[data-c="${c}"]`);
+function markFresh(c) {
+  S.incoming.delete(c);
+  S.fresh.add(c);
+  const el = handCard(c);
+  if (el) { el.classList.remove('incoming'); el.classList.add('fresh'); }
+  setTimeout(() => { S.fresh.delete(c); handCard(c)?.classList.remove('fresh'); }, 1800);
+}
+function flyer(html, w) {
+  const el = document.createElement('div');
+  el.className = 'draw-fly';
+  el.style.cssText = `--cw:${w}px;width:${w}px;height:${w * 1.4}px`;
+  el.innerHTML = html;
+  document.body.appendChild(el);
+  return el;
+}
+// 把宽 w 的牌放到某个元素中间 / 正好盖住某个元素
+const at = (x, y, k = 1) => `translate(${x}px, ${y}px) scale(${k})`;
+const over = (r, w, k) => at(r.left + r.width / 2 - (w * k) / 2, r.top + r.height / 2 - (w * 1.4 * k) / 2, k);
+function drawFx(cards) {
+  const pile = document.querySelector('.bottom-cards')?.getBoundingClientRect();
+  const board = document.querySelector('.board')?.getBoundingClientRect();
+  if (!pile || !board) { cards.forEach(markFresh); return; }
+  const w = Math.min(104, board.width * .24);
+  cards.forEach((c, i) => {
+    const el = flyer(`<div class="df-in"><div class="card back"></div>${cardHtml(c)}</div><div class="df-tip">摸到</div>`, w);
+    const mid = over({ left: board.left + (i - (cards.length - 1) / 2) * w * 1.15, top: board.top, width: board.width, height: board.height }, w, 1);
+    const ease = 'cubic-bezier(.2, .8, .3, 1)';
+    el.animate([{ transform: over(pile, w, .35), opacity: 0 }, { opacity: 1, offset: .25 }, { transform: mid }], { duration: 480, easing: ease, fill: 'both' });
+    setTimeout(() => el.classList.add('open'), 380);
+    setTimeout(() => {
+      const t = el.isConnected && handCard(c)?.getBoundingClientRect();
+      el.classList.add('going');
+      if (t) el.animate([{ transform: mid }, { transform: at(t.left, t.top, t.width / w) }], { duration: 380, easing: 'cubic-bezier(.5, 0, .3, 1)', fill: 'both' });
+      else el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: 'both' });
+    }, 1650);
+    setTimeout(() => { el.remove(); markFresh(c); }, 2020);
+  });
+}
+// 别人摸牌：只看到一张牌背飞过去
+function drawFxOther(seat) {
+  if (reduceMotion()) return;
+  const pile = document.querySelector('.bottom-cards')?.getBoundingClientRect();
+  const to = (document.querySelector(`.pod[data-seat="${seat}"] .pod-avatar`) || document.getElementById('hand'))?.getBoundingClientRect();
+  if (!pile || !to) return;
+  const el = flyer('<div class="card back"></div>', 44);
+  el.animate([{ transform: over(pile, 44, .8), opacity: 0 }, { opacity: 1, offset: .2 }, { opacity: 1, offset: .8 }, { transform: over(to, 44, .6), opacity: 0 }], { duration: 750, easing: 'cubic-bezier(.4, 0, .2, 1)', fill: 'both' });
+  setTimeout(() => el.remove(), 760);
+}
+
 function confetti() {
   const box = document.createElement('div');
   box.className = 'confetti';
@@ -1776,6 +1862,7 @@ function renderTable() {
     S.prevActs = {};
   }
   const fxQueue = [];
+  const drawSeats = []; // 刚摸了牌的对手
   const actChanged = (p) => {
     const k = JSON.stringify(p.last_action || null);
     const changed = S.prevActs[p.seat] !== undefined && S.prevActs[p.seat] !== k;
@@ -1792,6 +1879,7 @@ function renderTable() {
   const podHtml = (p, slot, idx) => {
     const turn = room.turn_seat === p.seat && !result;
     const changed = actChanged(p);
+    if (changed && p.last_action?.draw) drawSeats.push(p.seat);
     let play = actionHtml(p, changed);
     if (result) {
       const left = result.hands?.[p.seat] || [];
@@ -1802,7 +1890,7 @@ function renderTable() {
     const pos = idx === 0 ? '上家' : idx === k - 1 ? '下家' : '';
     const seen = allHands && !result ? allHands[p.seat] : null;
     return `
-      <div class="pod pod-${slot}${turn ? ' turn' : ''}">
+      <div class="pod pod-${slot}${turn ? ' turn' : ''}" data-seat="${p.seat}">
         <div class="pod-side">
         <div class="pod-info">
           ${bubbleFor(p.user_id)}
@@ -1890,7 +1978,8 @@ function renderTable() {
       ${canJoinNow() ? '<button class="btn sm primary" id="joinWatch">加入游戏</button>' : ''}</div>`;
   }
   const myChanged = actChanged(my);
-  let myAct = myTurn && !result ? '' : actionHtml(my, myChanged);
+  const drewNow = trackDraw(room, S.watching ? allHands?.[my.seat] : S.st.hand);
+  let myAct = myTurn && !result ? '' : actionHtml(my, myChanged, S.drawn);
   if (S.watching && viewTurn && !result) myAct = '<div class="thinking"><i></i><i></i><i></i></div>';
   if (result) {
     const left = result.hands?.[my.seat] || [];
@@ -1946,6 +2035,9 @@ function renderTable() {
   if (jw) jw.onclick = () => { location.hash = `#/ddz/room/${room.id}`; };
 
   renderHand();
+  if (drewNow.length) drawFx(drewNow);
+  else if (myChanged && my.last_action?.draw) drawSeats.push(my.seat);
+  drawSeats.forEach(drawFxOther);
   if (fxQueue.length) funnyFx(fxQueue[fxQueue.length - 1]);
   if (funMode(room) && room.status === 'bidding' && S.funRound !== `${room.id}:${room.round}`) {
     S.funRound = `${room.id}:${room.round}`;
@@ -2077,7 +2169,7 @@ function renderHand() {
       .map((c, i) => {
         const style = `--i:${r * per + i};${i ? `margin-left:${(step - cw).toFixed(1)}px` : ''}`;
         if (c < 0) return `<div class="card back" style="${style}"></div>`;
-        return cardHtml(c, S.selected.has(c) ? 'sel' : '', style);
+        return cardHtml(c, `${S.selected.has(c) ? 'sel' : ''}${S.incoming.has(c) ? ' incoming' : ''}${S.fresh.has(c) ? ' fresh' : ''}`, style);
       })
       .join('') + '</div>';
   }

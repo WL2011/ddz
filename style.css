@@ -223,6 +223,8 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .link-btn:hover { color: var(--text); }
 input.sync-input { text-align: center; font: 600 24px/1.2 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .1em; }
 button.gate-foot { border: 0; background: none; font-family: inherit; cursor: pointer; }
+.gate-foot.center { display: block; margin: 12px auto 0; }
+.gate-sync { position: relative; margin-top: 18px; }
 .modal.closing .modal-box { animation: scaleIn .18s reverse forwards; }
 
 .user-chip {
@@ -1132,6 +1134,20 @@ textarea#annText { height: 84px; padding: 10px 12px; resize: vertical; line-heig
 .fun-fx.out::before { animation: ffOut .4s ease both; }
 .fun-fx.out .fd.pick { opacity: 0; transform: translate(var(--tx, 0), var(--ty, -30vh)) scale(.1); transition: transform .42s cubic-bezier(.6, 0, .8, .4), opacity .15s .28s; }
 
+/* 不要就摸牌：摸到的牌 */
+.draw-fly { position: fixed; left: 0; top: 0; z-index: 60; pointer-events: none; transform-origin: 0 0; perspective: 700px; will-change: transform; }
+.draw-fly .card { box-shadow: 0 12px 30px rgba(20, 20, 19, .24); }
+.df-in { width: 100%; height: 100%; transform-style: preserve-3d; transition: transform .45s var(--ease); }
+.df-in .card { position: absolute; inset: 0; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.df-in .card:not(.back) { transform: rotateY(180deg); }
+.draw-fly.open .df-in { transform: rotateY(-180deg); }
+.df-tip { position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translate(-50%, 6px); padding: 4px 12px; border-radius: 99px; background: var(--accent); color: var(--on-accent); font: 600 14px/1.4 var(--sans); white-space: nowrap; opacity: 0; transition: opacity .2s, transform .3s var(--ease); }
+.draw-fly.open .df-tip { opacity: 1; transform: translate(-50%, 0); }
+.draw-fly.going .df-tip { opacity: 0; }
+.hand .card.incoming { opacity: 0; }
+.hand .card.fresh { transform: translateY(-14px); box-shadow: 0 0 0 2px var(--accent), 0 8px 18px rgba(var(--accent-rgb), .3); }
+.drew { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 6px; font-size: 13px; color: var(--on-felt-muted); }
+.drew.late { animation: ffBg .3s 1.7s both; }
 .sw-ring { position: absolute; left: 50%; top: 45%; --rr: min(210px, 38vw, 22vh); animation: swTurn 1.5s .25s cubic-bezier(.7, 0, .2, 1) both; }
 .sw-ring i { position: absolute; transform: rotate(var(--a)) translateY(calc(var(--rr) * -1)); }
 .sw-ring span { position: absolute; width: 50px; height: 70px; margin: -35px 0 0 -25px; border-width: 3px; border-radius: 7px; box-shadow: 0 6px 14px rgba(20, 20, 19, .16); }
