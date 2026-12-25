@@ -166,7 +166,7 @@ create table if not exists public.ddz_rooms (
   id uuid primary key default gen_random_uuid(),
   name text not null,
   host uuid not null,
-  decks int not null default 1,             -- 1 / 2 副牌；14 = 娱乐模式（每局随机玩法，不算欢乐豆、不翻倍）
+  decks int not null default 1,             -- 1 / 2 副牌；14 = 娱乐模式（每局随机玩法，不翻倍，房主决定算不算欢乐豆）
   min_players int not null,
   max_players int not null,
   status text not null default 'waiting',   -- waiting / bidding / playing / finished
@@ -180,7 +180,7 @@ create table if not exists public.ddz_rooms (
   bottom int[],
   last_play jsonb,
   multiplier int not null default 1,
-  bean_rate int not null default 100,         -- 每分多少欢乐豆
+  bean_rate int not null default 100,         -- 每分多少欢乐豆；娱乐模式里 0 = 这个房间不算豆
   allow_special boolean not null default true, -- 是否允许 67、78、6767、AK47 等特殊牌
   result jsonb,
   message text,
@@ -596,9 +596,9 @@ begin
     from ddz_players p join ddz_hands h on h.room_id = p.room_id and h.user_id = p.user_id
     where p.room_id = rid;
 
-  -- 欢乐豆：每分 bean_rate 豆（房主设置），最多输光；娱乐模式不算豆
+  -- 欢乐豆：每分 bean_rate 豆（房主设置），最多输光；娱乐模式不算豆时 bean_rate 是 0
   for pl in select user_id, seat, name from ddz_players where room_id = rid loop
-    d := case when r.decks = 14 then 0 else coalesce((deltas->>(pl.seat::text))::int, 0) * r.bean_rate end;
+    d := coalesce((deltas->>(pl.seat::text))::int, 0) * r.bean_rate;
     perform _hub_wallet(pl.user_id, pl.name);
     select beans into oldb from hub_wallets where user_id = pl.user_id for update;
     newb := greatest(0, oldb + d);
@@ -717,8 +717,8 @@ begin
   if not found then raise exception '房间不存在'; end if;
   if r.host <> _hub_uid() then raise exception '只有房主可以设置'; end if;
   if r.status in ('bidding', 'playing') then raise exception '对局进行中，不能修改'; end if;
-  if r.decks = 14 then raise exception '娱乐模式不算欢乐豆'; end if;
-  if p_rate is null or p_rate < 1 or p_rate > 10000 then raise exception '每分欢乐豆需要在 1 到 10000 之间'; end if;
+  -- 娱乐模式可以设成 0：不算欢乐豆
+  if p_rate is null or p_rate < (case when r.decks = 14 then 0 else 1 end) or p_rate > 10000 then raise exception '每分欢乐豆需要在 1 到 10000 之间'; end if;
   update ddz_rooms set bean_rate = p_rate, ver = ver + 1, updated_at = now() where id = p_room;
 end $$;
 

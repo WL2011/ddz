@@ -432,9 +432,10 @@ const STATUS = {
   waiting: ['等待中', 'ok'], bidding: ['叫分中', 'live'], playing: ['游戏中', 'live'], finished: ['等待下一局', 'idle'],
 };
 const modeText = (decks) => (decks === R.FUN ? '娱乐模式' : decks === 2 ? '4-6 人 · 2 副牌' : '3 人 · 1 副牌');
-const isFun = (r) => r.decks === R.FUN; // 每局随机玩法，不算欢乐豆、不翻倍
+const isFun = (r) => r.decks === R.FUN; // 每局随机玩法，不翻倍
+const noBeans = (r) => isFun(r) && !r.bean_rate; // 娱乐模式默认不算欢乐豆，房主可以打开
 const funMode = (r) => (isFun(r) && r.status !== 'waiting' ? R.FUN_MODES[r.fun || 'six7'] : null);
-const rateText = (r) => (isFun(r) ? '不算欢乐豆' : `每分 ${fmt(r.bean_rate ?? 100)} 豆`);
+const rateText = (r) => (noBeans(r) ? '不算欢乐豆' : `每分 ${fmt(r.bean_rate ?? 100)} 豆`);
 function greet() {
   const h = new Date().getHours();
   if (h < 5) return '夜深了';
@@ -598,7 +599,7 @@ function showLobby() {
             ${fan([12, 17, 53, 1])}
             <div class="tile-body">
               <div class="tile-title">娱乐模式</div>
-              <div class="tile-desc">3-6 人 · 每局随机一种玩法 · 不算欢乐豆，不翻倍</div>
+              <div class="tile-desc">3-6 人 · 每局随机一种玩法 · 算不算欢乐豆由房主定</div>
             </div>
             <span class="tile-go">创建 ${ICON.arrow}</span>
           </button>
@@ -982,6 +983,19 @@ function specialControl(on, compact = false) {
       </div>
     </div>`;
 }
+// 娱乐模式：房主选算不算欢乐豆，算的话再选每分多少豆
+function beansControl(room, compact = false) {
+  const off = noBeans(room);
+  if (!isHost()) return off ? '<span class="chip">不算欢乐豆</span>' : rateControl(room.bean_rate, compact);
+  return `
+    <div class="rate${compact ? ' compact' : ''}">
+      <span class="rate-label">${bean(16)}欢乐豆</span>
+      <div class="rate-opts">
+        <button class="${off ? 'on' : ''}" data-beans="0">不算</button>
+        <button class="${off ? '' : 'on'}" data-beans="1">算</button>
+      </div>
+    </div>${off ? '' : rateControl(room.bean_rate, compact)}`;
+}
 function askRate(cur) {
   return modal(`
     <h3 class="serif">自定义每分欢乐豆</h3>
@@ -1013,6 +1027,13 @@ function bindRate() {
       }
       if (+v === S.st.room.bean_rate) return;
       if (await act('ddz_set_bean_rate', { p_rate: +v })) toast(`已设置为每分 ${fmt(v)} 豆`);
+    };
+  });
+  $app.querySelectorAll('[data-beans]').forEach((b) => {
+    b.onclick = async () => {
+      const on = b.dataset.beans === '1';
+      if (on === !noBeans(S.st.room)) return;
+      if (await act('ddz_set_bean_rate', { p_rate: on ? 100 : 0 })) toast(on ? '下一局开始算欢乐豆，每分 100 豆' : '已改成不算欢乐豆');
     };
   });
   $app.querySelectorAll('[data-special]').forEach((b) => {
@@ -1058,7 +1079,9 @@ function renderWaiting() {
           <h1 class="serif">等待玩家</h1>
           <p class="muted">${n} / ${room.max_players} 人 · 需要 ${need}</p>
         </div>
-        ${isFun(room) ? '<div class="rate-card"><p>每局随机抽一种玩法，开局揭晓</p><p class="muted small">不算欢乐豆，不翻倍，豆不够也能玩</p></div>' : `<div class="rate-card">
+        ${isFun(room) ? `<div class="rate-card"><p>每局随机抽一种玩法，开局揭晓</p>
+          <div class="sp-line">${beansControl(room)}</div>
+          <p class="muted small">${noBeans(room) ? '输赢只记房间里的分，豆不够也能玩' : `不翻倍，每局结算时 1 分 = ${fmt(room.bean_rate)} 个欢乐豆 · 入场至少要有 ${fmt(room.bean_rate * 3)} 豆`}</p></div>` : `<div class="rate-card">
           ${rateControl(room.bean_rate)}
           <p class="muted small">${isHost() ? '房主可以修改，' : ''}每局结算时 1 分 = ${fmt(room.bean_rate ?? 100)} 个欢乐豆 · 入场至少要有 ${fmt((room.bean_rate ?? 100) * 3)} 豆</p>
           <div class="sp-line">${specialControl(room.allow_special)}</div>
@@ -1613,6 +1636,7 @@ function renderTable() {
   const my = viewer();
   const myTurn = !S.watching && room.turn_seat === my.seat;
   const viewTurn = room.turn_seat === my.seat;
+  const freeGame = room.result && noBeans({ ...room, bean_rate: room.result.bean_rate }); // 刚结束的这局没算豆（房主可能已经改了下一局的）
   const openHands = room.fun === 'open'; // 娱乐模式「全员透视」：大家都看得到
   const allHands = S.watching || openHands ? S.st.all_hands : null;
   const last = room.last_play && room.last_play.seat !== my.seat ? room.last_play : null;
@@ -1645,7 +1669,7 @@ function renderTable() {
     if (result) {
       const left = result.hands?.[p.seat] || [];
       const d = result.beans?.[p.seat] ?? (result.delta?.[p.seat] ?? 0) * (room.bean_rate ?? 100);
-      play = `<div class="delta">${isFun(room) ? scoreDelta(result, p.seat) : beanDelta(d, 16)}</div>` + (left.length ? miniCards(left) : '<div class="say">出完了</div>');
+      play = `<div class="delta">${freeGame ? scoreDelta(result, p.seat) : beanDelta(d, 16)}</div>` + (left.length ? miniCards(left) : '<div class="say">出完了</div>');
     }
     const warn = p.card_count > 0 && p.card_count <= 2 && room.status === 'playing';
     const pos = idx === 0 ? '上家' : idx === k - 1 ? '下家' : '';
@@ -1713,9 +1737,9 @@ function renderTable() {
         <div class="result-emoji">${win ? '🎉' : '🍂'}</div>
         <div class="result-title serif">${win ? '你赢了' : '你输了'}</div>
         <div class="result-sub">${result.winner === 'landlord' ? '地主' : '农民'}获胜${result.spring ? ' · <b>春天</b>' : ''} · ${resultInfo}</div>
-        <div class="result-delta">${isFun(room) ? scoreDelta(result, my.seat) : beanDelta(d, 26)}</div>
+        <div class="result-delta">${freeGame ? scoreDelta(result, my.seat) : beanDelta(d, 26)}</div>
         ${lastHand(room, result)}
-        ${isFun(room) ? '' : `<div class="result-rate">${rateControl(room.bean_rate, true)}</div>
+        ${isFun(room) ? `<div class="result-rate fun">${beansControl(room, true)}</div>` : `<div class="result-rate">${rateControl(room.bean_rate, true)}</div>
         <div class="result-rate">${specialControl(room.allow_special, true)}</div>`}
         ${isHost()
           ? `<button class="btn primary" id="again" ${n >= room.min_players ? '' : 'disabled'}>再来一局</button>${n < room.min_players ? `<p class="muted small">人数不足 ${room.min_players} 人</p>` : ''}`
@@ -1748,7 +1772,7 @@ function renderTable() {
 
   $app.innerHTML = `
     <div class="page game ${room.status}${enterCls('table:' + room.id)}">
-      ${roomNav(`<span class="mult-chip">底分 <b>${room.bid || '-'}</b><i></i><b>${room.multiplier}</b> 倍${isFun(room) ? '' : `<i class="mc-rate"></i><span class="mc-rate"><b>${fmt(room.bean_rate ?? 100)}</b> 豆/分</span>`}</span>`)}
+      ${roomNav(`<span class="mult-chip">底分 <b>${room.bid || '-'}</b><i></i><b>${room.multiplier}</b> 倍${noBeans(room) ? '' : `<i class="mc-rate"></i><span class="mc-rate"><b>${fmt(room.bean_rate ?? 100)}</b> 豆/分</span>`}</span>`)}
       ${room.message ? `<div class="notice">${esc(room.message)}</div>` : ''}
       <div class="board n${k}">
         <div class="b-top">

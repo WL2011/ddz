@@ -457,6 +457,7 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .rate.compact .rate-label { font-size: 13px; }
 .rate.compact .rate-opts button { height: 24px; min-width: 36px; padding: 0 7px; font-size: 12px; }
 .result-rate { margin: 2px 0 6px; }
+.result-rate.fun { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 
 /* ========== 牌 ========== */
 .card {
