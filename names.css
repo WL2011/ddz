@@ -1,0 +1,56 @@
+/* ========== 名字效果 ==========
+   js/names.js 给出 .nfx。平时名字都很小，按小字画；.nbig 里面是大字（商店、账号窗口） */
+:root { --n-ink: #37342E; --n-hot: #C6613F; --n-dim: #A39D8E; --n-mark: #F2CDBB; --n-oa: #E58D6E; --n-ob: #8FB0D6; }
+html[data-theme="night"], html[data-game="lls"] { --n-ink: #F3EDDF; --n-hot: #F0A184; --n-dim: #8189A0; --n-mark: #8A4A35; --n-oa: #C4603F; --n-ob: #4F78AE; }
+.nfx { position: relative; white-space: nowrap; font-weight: 700; color: var(--n-ink); -webkit-text-fill-color: currentColor; }
+/* 名字太长就省略，后面的管理员标记留着 */
+.ls-name > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* 鹅站在字上面，不能被省略号那一层裁掉 */
+.nmt:has(.n-goose), .rn:has(.n-goose), .seat-name:has(.n-goose), .ls-name:has(.n-goose), .ls-name > span:has(.n-goose), .lc-name:has(.n-goose), .uc-name:has(.n-goose) { overflow-x: clip; overflow-y: visible; }
+
+.t-coral { --c1: #D8432F; --c2: #F3A93C; } .t-sea { --c1: #2463C4; --c2: #17A3B8; } .t-pine { --c1: #1E8455; --c2: #86A81E; }
+.t-berry { --c1: #CF2F6E; --c2: #F0795B; } .t-grape { --c1: #6A3FC0; --c2: #CF4FA6; } .t-ink { --c1: #37342E; --c2: #A29A88; }
+html:is([data-theme="night"], [data-game="lls"]) .t-coral { --c1: #FF9480; --c2: #FFD08A; } html:is([data-theme="night"], [data-game="lls"]) .t-sea { --c1: #86B6FF; --c2: #7FE3EE; }
+html:is([data-theme="night"], [data-game="lls"]) .t-pine { --c1: #7FD9A6; --c2: #D3EE86; } html:is([data-theme="night"], [data-game="lls"]) .t-berry { --c1: #FF93B9; --c2: #FFBE9E; }
+html:is([data-theme="night"], [data-game="lls"]) .t-grape { --c1: #BFA0FF; --c2: #FFA6E0; } html:is([data-theme="night"], [data-game="lls"]) .t-ink { --c1: #F3EDDF; --c2: #98A2BD; }
+.n-tone { color: var(--c1); }
+.n-tone span { color: color-mix(in srgb, var(--c1) calc(100% - var(--i) / max(var(--c) - 1, 1) * 62%), var(--c2)); }
+
+.n-wave { padding-bottom: .16em; }
+.n-wave::after { content: ""; position: absolute; left: 0; right: 0; bottom: -.04em; height: .26em; background: var(--n-hot); -webkit-mask: var(--w) 0 0 / .8em 100% repeat-x; mask: var(--w) 0 0 / .8em 100% repeat-x; animation: nWave 1.6s linear infinite; animation-delay: var(--t);
+  --w: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 12' preserveAspectRatio='none'%3E%3Cpath d='M-10 6Q0 -3 10 6T30 6T50 6' fill='none' stroke='%23000' stroke-width='4'/%3E%3C/svg%3E"); }
+@keyframes nWave { to { -webkit-mask-position: .8em 0; mask-position: .8em 0; } }
+
+.n-off { animation: nOff 5s steps(1) infinite; animation-delay: var(--t); }
+@keyframes nOff { 0%, 100% { text-shadow: 1px 1px 0 var(--n-oa), -1px 0 0 var(--n-ob); } 30% { text-shadow: -1px 1px 0 var(--n-oa), 1px 0 0 var(--n-ob); } 60% { text-shadow: 1px -1px 0 var(--n-oa), -1px 1px 0 var(--n-ob); } }
+.nbig .n-off { animation-name: nOffBig; }
+@keyframes nOffBig { 0%, 100% { text-shadow: .08em .06em 0 var(--n-oa), -.06em -.03em 0 var(--n-ob); } 30% { text-shadow: -.06em .06em 0 var(--n-oa), .08em -.02em 0 var(--n-ob); } 60% { text-shadow: .02em -.07em 0 var(--n-oa), -.08em .05em 0 var(--n-ob); } }
+
+.n-hollow { color: var(--n-dim); }
+.n-hollow span { animation: nFill 4.8s infinite; animation-delay: calc(var(--t) + var(--i) * .16s); }
+@keyframes nFill { 0%, 58%, 100% { color: var(--n-dim); } 64%, 84% { color: var(--n-hot); } }
+.nbig .n-hollow { -webkit-text-stroke: .045em var(--n-ink); -webkit-text-fill-color: unset; color: transparent; }
+.nbig .n-hollow span { animation-name: nFillBig; }
+@keyframes nFillBig { 0%, 58%, 100% { color: transparent; } 64%, 84% { color: var(--n-hot); } }
+
+/* 小字把颜色画在自己身上，名字太长时省略号才不会被盖住；大字用手画的那一笔 */
+.n-mark { position: static; padding: 0 .28em; border-radius: .5em .2em .4em .2em; background: linear-gradient(var(--n-mark), var(--n-mark)) 0 90% / 100% 68% no-repeat; animation: nMarkS 6s infinite; animation-delay: var(--t); }
+@keyframes nMarkS { 0% { background-size: 0 68%; } 10%, 100% { background-size: 100% 68%; } }
+.nbig .n-mark { position: relative; z-index: 0; padding: 0; margin: 0 .24em; background: none; animation: none; }
+.nbig .n-mark::before { content: ""; position: absolute; z-index: -1; left: -.24em; right: -.24em; top: .32em; bottom: -.02em; background: var(--n-mark); border-radius: .5em .16em .42em .2em / .3em .5em .2em .4em; transform: rotate(-1.2deg); transform-origin: 0 50%; animation: nMark 6s infinite; animation-delay: var(--t); }
+@keyframes nMark { 0% { clip-path: inset(0 100% 0 0); } 10%, 100% { clip-path: inset(0); } }
+
+.n-goose span { display: inline-block; white-space: pre; transform-origin: 50% 100%; animation: nSquash 7s infinite; animation-delay: calc(var(--t) + var(--i) / var(--c) * 2.9s); }
+@keyframes nSquash { 0%, 9%, 100% { transform: none; } 4% { transform: scale(1.07, .8); } }
+.n-goose svg { position: absolute; left: 0; bottom: calc(100% - .42em); width: 1.15em; height: 1.15em; overflow: visible; pointer-events: none; animation: nWalk 7s linear infinite; animation-delay: var(--t); }
+.nbig .n-goose svg { width: .86em; height: .86em; bottom: calc(100% - .3em); }
+@keyframes nWalk { 0% { left: -.2em; transform: none; } 44% { left: calc(100% - .8em); transform: none; } 48% { left: calc(100% - .8em); transform: scaleX(-1); } 94% { left: -.2em; transform: scaleX(-1); } 98%, 100% { left: -.2em; transform: none; } }
+.n-goose g { transform-origin: 50% 100%; animation: nWaddle .36s infinite alternate ease-in-out; }
+@keyframes nWaddle { from { transform: rotate(-6deg); } to { transform: rotate(6deg) translateY(-1px); } }
+
+/* 商店里：上面大字，下面是平时看到的大小 */
+.st-name { display: flex; flex-direction: column; align-items: center; gap: 13px; max-width: 100%; }
+.st-name .nbig { font-size: 25px; line-height: 1.3; }
+.st-name small { display: flex; align-items: center; gap: 7px; font-size: 14px; line-height: 1.4; }
+@media (max-width: 860px) { .st-name .nbig { font-size: 21px; } }
+@media (prefers-reduced-motion: reduce) { .nfx, .nfx *, .nfx::before, .nfx::after { animation: none !important; } }

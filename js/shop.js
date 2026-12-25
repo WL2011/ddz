@@ -1,14 +1,15 @@
 // 欢乐豆商店：左边试穿，右边挑东西
 import { S, $app, esc, ICON, fmt, bean, enterCls, toast, rpc, modal, cardHtml, countUp, userChip, themeBtn, openAccount, ava, refreshMe, isBanErr, showBanned } from './app.js';
 import { FRAMES, SERIES, frameHtml } from './frames.js';
+import { NAMES, nameFx } from './names.js';
 import { SKINS } from './skins.js';
 import { BOOMS, playBoom, posterBoom } from './booms.js';
 import { THROW, throwAt, titleTag } from './extras.js';
 
-const KINDS = { frame: '头像框', skin: '牌面', boom: '炸弹特效', toss: '扔的东西' };
-const NOTE = { frame: '戴在头像上，两边游戏和排行榜都看得到', skin: '你的手牌、出的牌和牌背都会换，别人也看得到', boom: '你打出炸弹、王炸时，全桌都看得到', toss: '在斗地主里点别人头像就扔，从打开的里面随机挑' };
-const OF = { frame: (k) => FRAMES[k], skin: (k) => SKINS[k], boom: (k) => BOOMS[k], toss: (k) => THROW[k] };
-const LOOK = { frame: 'f', skin: 's', boom: 'b' };
+const KINDS = { frame: '头像框', name: '名字', skin: '牌面', boom: '炸弹特效', toss: '扔的东西' };
+const NOTE = { frame: '戴在头像上，两边游戏和排行榜都看得到', name: '两边游戏和排行榜上，你的名字都会变', skin: '你的手牌、出的牌和牌背都会换，别人也看得到', boom: '你打出炸弹、王炸时，全桌都看得到', toss: '在斗地主里点别人头像就扔，从打开的里面随机挑' };
+const OF = { frame: (k) => FRAMES[k], name: (k) => NAMES[k], skin: (k) => SKINS[k], boom: (k) => BOOMS[k], toss: (k) => THROW[k] };
+const LOOK = { frame: 'f', name: 'n', skin: 's', boom: 'b' };
 const HAND = [53, 45, 38, 31, 18];
 let data = null, tab = 'frame', trying = {};
 
@@ -54,17 +55,17 @@ async function load() {
     return;
   }
   data = d;
-  trying = { frame: d.look.f, skin: d.look.s, boom: d.look.b };
+  trying = { frame: d.look.f, name: d.look.n, skin: d.look.s, boom: d.look.b };
   document.querySelectorAll('.js-beans').forEach((el) => countUp(el, d.beans));
   fit(); list();
 }
 
 // ---------- 试穿 ----------
 function fit() {
-  const names = ['frame', 'skin', 'boom'].filter((k) => trying[k]).map((k) => OF[k](trying[k])?.name).filter(Boolean);
+  const names = ['frame', 'name', 'skin', 'boom'].filter((k) => trying[k]).map((k) => OF[k](trying[k])?.name).filter(Boolean);
   document.getElementById('fit').innerHTML = `
     <div class="fit-top"><span class="fit-ava" data-head="shop-me">${ava(me(), 'xl')}</span>
-      <div class="fit-name"><b>${esc(S.name)}</b>${titleTag(S.wallet?.title_tag)}</div></div>
+      <div class="fit-name nbig"><b>${nameFx(S.name, trying.name) || esc(S.name)}</b>${titleTag(S.wallet?.title_tag)}</div></div>
     <div class="fit-hand"${trying.skin ? ` data-skin="${trying.skin}"` : ''}>${HAND.map((c, i) => cardHtml(c, '', `--i:${i}`)).join('')}<div class="card back" style="--i:5"></div></div>
     <p class="fit-now">${names.length ? `正在试：${names.join('、')}` : '点右边的东西，先试再买'}</p>
     <button class="btn sm" data-boom ${trying.boom ? '' : 'disabled'}>${trying.boom ? `放一个「${esc(BOOMS[trying.boom]?.name || '')}」` : '还没选炸弹特效'}</button>`;
@@ -77,6 +78,7 @@ function boom() {
 // ---------- 货架 ----------
 const stage = (it) => {
   if (it.kind === 'frame') return `<span class="avatar st-ava framed"><span class="ini">${esc(S.name.slice(0, 1))}</span>${frameHtml(it.k)}</span>`;
+  if (it.kind === 'name') return `<span class="st-name"><span class="nbig">${nameFx(S.name, it.k)}</span><small><span class="avatar xs">${esc(S.name.slice(0, 1))}</span>${nameFx(S.name, it.k)}</small></span>`;
   if (it.kind === 'skin') return `<div class="st-cards" data-skin="${it.k}">${cardHtml(45, '', '--i:0')}${cardHtml(30, '', '--i:1')}<div class="card back" style="--i:2"></div></div>`;
   if (it.kind === 'boom') return `<div class="st-boom" data-poster="${it.k}"></div>`;
   return `<span class="st-toss">${THROW[it.k].fly}</span>`;

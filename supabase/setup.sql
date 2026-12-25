@@ -410,7 +410,7 @@ $$;
 
 
 -- ========== 欢乐豆商店 ==========
--- 四类：frame 头像框、skin 牌面、boom 炸弹特效、toss 扔的东西。名字和画面在前端，这里只管价格和谁买了什么
+-- 五类：frame 头像框、name 名字效果、skin 牌面、boom 炸弹特效、toss 扔的东西。名字和画面在前端，这里只管价格和谁买了什么
 create table if not exists public.hub_owned (
   user_id uuid not null,
   item text not null,                       -- 「类:名」，比如 frame:pixel
@@ -423,6 +423,7 @@ create table if not exists public.hub_looks (  -- 现在戴着什么
   frame text, skin text, boom text,
   toss_off text[] not null default '{}'     -- 有、但是不想扔的东西
 );
+alter table public.hub_looks add column if not exists nick text; -- 名字效果
 alter table public.hub_owned enable row level security;
 alter table public.hub_looks enable row level security;
 revoke all on public.hub_owned, public.hub_looks from anon, authenticated;
@@ -439,7 +440,10 @@ language sql immutable as $$
     ('boom', 'confetti', 10000, 21), ('boom', 'blocks', 25000, 22), ('boom', 'scribble', 40000, 23), ('boom', 'ripple', 70000, 24),
     ('boom', 'paw', 400000, 25), ('boom', 'geese', 1000000, 26), ('boom', 'dino', 2500000, 27),
     ('toss', 'slipper', 3000, 28), ('toss', 'duck', 6000, 29), ('toss', 'fish', 8000, 30), ('toss', 'poop', 12000, 31),
-    ('toss', 'balloon', 20000, 32), ('toss', 'cake', 30000, 33), ('toss', 'cactus', 50000, 34), ('toss', 'goose', 500000, 35)
+    ('toss', 'balloon', 20000, 32), ('toss', 'cake', 30000, 33), ('toss', 'cactus', 50000, 34), ('toss', 'goose', 500000, 35),
+    ('name', 'tone-coral', 10000, 36), ('name', 'tone-sea', 10000, 37), ('name', 'tone-pine', 10000, 38), ('name', 'tone-berry', 10000, 39),
+    ('name', 'tone-grape', 10000, 40), ('name', 'tone-ink', 10000, 41), ('name', 'wave', 30000, 42), ('name', 'off', 50000, 43),
+    ('name', 'hollow', 80000, 44), ('name', 'mark', 150000, 45), ('name', 'goose', 1500000, 46)
   ) x(kind, k, price, ord)
 $$;
 create or replace function public._hub_owns(u uuid, p_kind text, p_k text) returns boolean
@@ -450,7 +454,8 @@ $$;
 create or replace function public._hub_look(u uuid) returns jsonb
 language sql stable security definer set search_path = public as $$
   select jsonb_strip_nulls(jsonb_build_object('f', case when _hub_owns(u, 'frame', frame) then frame end,
-    's', case when _hub_owns(u, 'skin', skin) then skin end, 'b', case when _hub_owns(u, 'boom', boom) then boom end))
+    's', case when _hub_owns(u, 'skin', skin) then skin end, 'b', case when _hub_owns(u, 'boom', boom) then boom end,
+    'n', case when _hub_owns(u, 'name', nick) then nick end))
   from hub_looks where user_id = u
 $$;
 -- 现在会扔哪些东西：鸡蛋、番茄人人都有
@@ -1427,11 +1432,11 @@ create or replace function public.hub_wear(p_kind text, p_k text) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare uid uuid := _hub_uid();
 begin
-  if p_kind is null or p_kind not in ('frame', 'skin', 'boom') then raise exception '这个不能戴'; end if;
+  if p_kind is null or p_kind not in ('frame', 'skin', 'boom', 'name') then raise exception '这个不能戴'; end if;
   if p_k is not null and not _hub_owns(uid, p_kind, p_k) then raise exception '你还没有这件东西'; end if;
   insert into hub_looks(user_id) values (uid) on conflict do nothing;
   update hub_looks set frame = case when p_kind = 'frame' then p_k else frame end, skin = case when p_kind = 'skin' then p_k else skin end,
-    boom = case when p_kind = 'boom' then p_k else boom end where user_id = uid;
+    boom = case when p_kind = 'boom' then p_k else boom end, nick = case when p_kind = 'name' then p_k else nick end where user_id = uid;
   perform _hub_bump(uid);
   return coalesce(_hub_look(uid), '{}'::jsonb);
 end $$;

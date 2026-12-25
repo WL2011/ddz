@@ -346,7 +346,7 @@ function renderWaiting() {
         <div class="ls-no">${s + 1}</div>
         ${host ? `<span class="crown" title="房主">${ICON.crown}</span>` : ''}
         ${ava(p, 'lg')}
-        <div class="ls-name">${nameHtml(p.name, p.is_admin)}${p.is_admin ? adminTag(true) : ''}</div>
+        <div class="ls-name">${nameHtml(p.name, p.is_admin, '', p.look?.n)}${p.is_admin ? adminTag(true) : ''}</div>
         ${titleTag(p.title)}
         <div class="ls-beans">${beans(p.beans)}</div>
         ${isHost() && p.user_id !== S.uid ? `<button class="seat-kick" data-kick="${p.user_id}" title="移出房间">×</button>` : ''}
@@ -551,7 +551,7 @@ function renderGame() {
         ${pickCount[p.seat] ? `<span class="lc-picks" title="狼队友选了他">🐺×${pickCount[p.seat]}</span>` : ''}
         ${checks[p.seat] !== undefined ? `<span class="lc-check ${checks[p.seat] ? 'bad' : 'good'}">${checks[p.seat] ? '查杀' : '金水'}</span>` : ''}
         ${ava(p, 'lg')}
-        <span class="lc-name">${esc(p.name)}</span>
+        ${nameHtml(p.name, false, 'lc-name', p.look?.n)}
         ${titleTag(p.title)}
         ${role ? `<span class="lc-role ${role}">${ROLES[role].icon} ${ROLES[role].name}</span>` : '<span class="lc-role hidden">？</span>'}
         ${p.alive ? '' : '<span class="lc-dead">出局</span>'}

@@ -3,6 +3,7 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY } from '../config.js';
 import * as R from './rules.js';
 import * as LLS from './lls.js';
 import { frameHtml } from './frames.js';
+import { nameFx } from './names.js';
 import { showShop } from './shop.js';
 import * as X from './extras.js';
 import './skins.js';
@@ -31,7 +32,10 @@ const ava = (p, cls = '', attrs = '', mine = false) => {
 const myAva = (cls) => ava({ name: S.name, look: S.wallet?.look }, `${cls} js-myava`, ` data-cls="${cls}"`, true);
 // 加在外层：里面的牌用这个人的牌面。--t 让会动的牌面接着原来的节奏走，牌桌重画时不会从头开始
 const skinAttr = (p) => (p?.look?.s ? ` data-skin="${esc(p.look.s)}" style="--t:-${(performance.now() / 1000).toFixed(2)}s"` : '');
-const refreshMe = () => document.querySelectorAll('.js-myava').forEach((el) => { el.outerHTML = myAva(el.dataset.cls); });
+const myNameHtml = () => nameFx(S.name, S.wallet?.look?.n) || esc(S.name);
+// 页面上自己的名字：带 data-fx 的地方显示名字效果，其他地方（比如首页问候语）只写字
+const paintMyName = () => document.querySelectorAll('.js-myname').forEach((el) => { if ('fx' in el.dataset) el.innerHTML = myNameHtml(); else el.textContent = S.name; });
+const refreshMe = () => { document.querySelectorAll('.js-myava').forEach((el) => { el.outerHTML = myAva(el.dataset.cls); }); paintMyName(); };
 // 只在第一次渲染某个视图时播放入场动画
 function enterCls(key) {
   const first = S.rendered !== key;
@@ -77,7 +81,11 @@ const beanDelta = (d, size = 14) => `<span class="beans ${d >= 0 ? 'plus' : 'min
 
 // 管理员：名字流光 + 头像光环 + 「管理员」标签
 const adminTag = (compact = false) => `<span class="admin-tag${compact ? ' compact' : ''}" title="管理员">${ICON.shield}${compact ? '' : '<b>管理员</b>'}</span>`;
-const nameHtml = (name, isAdmin, cls = '') => `<span class="${cls}${isAdmin ? ' admin-name' : ''}">${esc(name)}</span>`;
+// fx 是商店买的名字效果（look.n），用了就代替管理员的彩色名字
+const nameHtml = (name, isAdmin, cls = '', fx = '') => {
+  const h = nameFx(name, fx);
+  return `<span class="${cls}${isAdmin && !h ? ' admin-name' : ''}">${h || esc(name)}</span>`;
+};
 const adminIds = new Set();
 const isAdminUid = (uid) => adminIds.has(uid);
 
@@ -207,7 +215,8 @@ async function changeName() {
   if (!n) return;
   try { await rpc('hub_set_name', { p_name: n }); } catch { return; }
   toast('名字已修改');
-  document.querySelectorAll('.js-myname').forEach((el) => { el.textContent = n; });
+  S.name = n;
+  paintMyName();
   document.querySelectorAll('.js-myinitial').forEach((el) => { el.textContent = n.slice(0, 1); });
   if (S.view === 'room') loadRoom();
 }
@@ -216,7 +225,7 @@ async function changeName() {
 function setMyName(n) {
   S.name = n;
   localStorage.setItem('ddz_name', n);
-  document.querySelectorAll('.js-myname').forEach((el) => { el.textContent = n; });
+  paintMyName();
   document.querySelectorAll('.js-myinitial').forEach((el) => { el.textContent = initial(n); });
 }
 
@@ -226,7 +235,7 @@ function openAccount() {
   return modal(`
     <div class="acc-head">
       ${myAva('lg')}
-      <div><h3 class="serif js-myname">${esc(S.name)}</h3><div class="acc-sub">${bean(15)}<span>${fmt(S.wallet?.beans)}</span></div></div>
+      <div><h3 class="serif js-myname nbig" data-fx>${myNameHtml()}</h3><div class="acc-sub">${bean(15)}<span>${fmt(S.wallet?.beans)}</span></div></div>
       <button class="btn sm" data-x="rename">${ICON.pencil}改名</button>
     </div>
     <div class="acc-box" id="accSync">
@@ -350,7 +359,7 @@ function enterSyncCode(fromGate = false) {
 const userChip = () => `
   <button class="user-chip" id="rename" title="我的账号">
     ${myAva('xs')}
-    <span class="uc-name js-myname">${esc(S.name)}</span>
+    <span class="uc-name js-myname" data-fx>${myNameHtml()}</span>
     <span class="uc-icon">${ICON.pencil}</span>
   </button>`;
 
@@ -900,7 +909,7 @@ async function loadRank() {
       ${r.banned
         ? `<span class="ava-ban" title="封禁中"><span class="avatar xs">${initial(r.name)}</span>${ICON.banMark}</span>`
         : ava(r, 'xs')}
-      <span class="rank-name"><span class="rn">${nameHtml(r.name, r.admin, 'nmt')}${r.admin ? adminTag(true) : ''}${r.me ? '<span class="chip">我</span>' : ''}</span>${r.banned ? '' : X.titleTag(r.title)}</span>
+      <span class="rank-name"><span class="rn">${nameHtml(r.name, r.admin, 'nmt', r.look?.n)}${r.admin ? adminTag(true) : ''}${r.me ? '<span class="chip">我</span>' : ''}</span>${r.banned ? '' : X.titleTag(r.title)}</span>
       ${beans(r.beans)}
     </div>`).join('');
 }
@@ -1263,7 +1272,7 @@ function renderWaiting() {
         ${bubbleFor(p.user_id)}
         ${host ? `<span class="crown" title="房主">${ICON.crown}</span>` : ''}
         ${ava(p, 'lg', ` data-head="${p.user_id}"${X.throwTip(p)}`)}
-        <div class="seat-name">${nameHtml(p.name, p.is_admin)}</div>
+        <div class="seat-name">${nameHtml(p.name, p.is_admin, '', p.look?.n)}</div>
         ${X.titleTag(p.title)}
         <div class="seat-tags">${p.is_admin ? adminTag() : ''}${host ? '<span class="chip accent">房主</span>' : ''}${mine ? '<span class="chip">我</span>' : ''}${p.score ? `<span class="chip">${p.score} 分</span>` : ''}</div>
         <div class="seat-beans">${beans(p.beans)}</div>
@@ -1992,7 +2001,7 @@ function renderTable() {
           ${bubbleFor(p.user_id)}
           <div class="pod-avatar" data-head="${p.user_id}"${X.throwTip(p)}>${ava(p)}<span class="pod-cnt${warn ? ' warn' : ''}" title="剩余手牌">${p.card_count}</span></div>
           <div class="pod-text">
-            <div class="pod-name">${nameHtml(p.name, p.is_admin, 'nmt')}${p.is_admin ? adminTag(true) : ''}${roleTag(p)}</div>
+            <div class="pod-name">${nameHtml(p.name, p.is_admin, 'nmt', p.look?.n)}${p.is_admin ? adminTag(true) : ''}${roleTag(p)}</div>
             ${X.titleTag(p.title)}
             <div class="pod-sub">${beans(p.beans, 12)}${pos ? `<span class="pos">${pos}</span>` : ''}</div>
           </div>
@@ -2109,7 +2118,7 @@ function renderTable() {
           ${bubbleFor(my.user_id)}
           ${S.watching ? `<span class="chip">${ICON.eye}视角</span>` : ''}
           <span class="mb-g">${ava(my, 'xs', ` data-head="${my.user_id}"`, !S.watching)}
-          <b class="${S.watching ? '' : 'js-myname'}${my.is_admin ? ' admin-name' : ''}">${esc(my.name)}</b>${my.is_admin ? adminTag(true) : ''}${X.titleTag(my.title)}${roleTag(my)}</span>
+          <b class="${S.watching ? '' : 'js-myname'}${my.is_admin && !my.look?.n ? ' admin-name' : ''}" data-fx>${nameFx(my.name, my.look?.n) || esc(my.name)}</b>${my.is_admin ? adminTag(true) : ''}${X.titleTag(my.title)}${roleTag(my)}</span>
           <span class="mb-g"><span>${my.card_count} 张</span>
           <span class="mb-sep"></span>${beans(my.beans)}
           <span class="mb-sep"></span><span>${my.score} 分</span></span>
