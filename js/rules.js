@@ -1,6 +1,24 @@
 // 牌：整数 id，0..53 为一副牌，两副牌为 0..107
-// 67 娱乐模式：decks = 14，只有 6 和 7，炸弹固定 4 张
+// 娱乐模式：房间 decks = 14，每局随机一种玩法（room.fun）
 export const FUN = 14;
+export const FUN_MODES = {
+  six7: { name: '67 狂欢', desc: '整副牌只有 6 和 7' },
+  big: { name: '神仙打架', desc: '最小的牌是 10' },
+  boom: { name: '忘了洗牌', desc: '牌没洗开，炸弹满天飞' },
+  open: { name: '全员透视', desc: '所有人的手牌都亮着' },
+  reverse: { name: '倒反天罡', desc: '3 最大，王最小；没有特殊牌，王炸和炸弹照旧' },
+  swap: { name: '乾坤大挪移', desc: '一轮打完，可能全员把手牌传给下家' },
+  flash: { name: '闪电战', desc: '每人只有 7 张牌' },
+  draw: { name: '不要就摸牌', desc: '每次不要，都要摸一张牌' },
+};
+// 这一局的规则：[按几副牌算, 能不能出特殊牌, 是不是反过来比大小]。14 表示炸弹固定 4 张
+export function ruleArgs(room, players) {
+  const special = room.allow_special !== false;
+  if (room.decks !== FUN) return [room.decks, special, false];
+  const m = room.fun || 'six7';
+  const decks = m === 'six7' || m === 'big' ? FUN : players === 3 ? 1 : 2;
+  return [decks, special && m !== 'reverse', m === 'reverse'];
+}
 // 点数：3..15 对应 3..2，16 小王，17 大王
 export const rank = (c) => {
   const x = c % 54;
@@ -129,8 +147,19 @@ export function classify(cards, decks, special = true) {
   return out;
 }
 
-export function beats(a, b) {
+// 倒反天罡：点数小的压点数大的；炸弹、王炸的等级不变
+function beatsRev(a, b) {
+  if (b.t === 'custom') return false;
+  const pa = power(a), pb = power(b);
+  if (pa !== pb) return pa > pb;
+  if (a.t === 'rocket') return a.len > b.len;
+  if (a.t === 'bomb' && a.len !== b.len) return a.len > b.len;
+  return a.t === b.t && a.n === b.n && a.len === b.len && a.r < b.r;
+}
+
+export function beats(a, b, rev = false) {
   if (!b) return true;
+  if (rev) return beatsRev(a, b);
   if (b.t === 'custom') return false; // 管理员自定义出的牌谁都管不上
   const pa = power(a), pb = power(b);
   if (pa !== pb) return pa > pb;
@@ -147,14 +176,22 @@ export function beats(a, b) {
 }
 
 // 选出一个合法且能压过 last 的牌型解释；last 为 null 表示自由出牌
-export function choosePlay(cards, last, decks, special = true) {
+export function choosePlay(cards, last, decks, special = true, rev = false) {
   const cands = classify(cards, decks, special);
   if (!last) return cands[0] || null;
-  return cands.find((x) => beats(x, last)) || null;
+  return cands.find((x) => beats(x, last, rev)) || null;
 }
 
 // 提示：返回若干组可出的牌
-export function hints(hand, last, decks, special = true) {
+export function hints(hand, last, decks, special = true, rev = false) {
+  if (rev) {
+    // 先按「压最小的」找出所有同类型的牌，再留下反过来能压的；大的点数更弱，所以先出大的
+    const all = hints(hand, last && { ...last, r: 2 }, decks, false);
+    if (last?.t === 'bomb') all.push(...hints(hand, { ...last, r: 2, len: last.len + 1 }, decks, false));
+    const isBomb = (h) => (['bomb', 'rocket'].includes(classify(h, decks, false)[0]?.t) ? 1 : 0);
+    return all.filter((h) => choosePlay(h, last, decks, false, true))
+      .sort((a, b) => isBomb(a) - isBomb(b) || a.length - b.length || rank(b[0]) - rank(a[0]));
+  }
   const by = {};
   for (const x of sortCards(hand).reverse()) (by[rank(x)] ||= []).push(x);
   const cnt = (r) => (by[r] ? by[r].length : 0);

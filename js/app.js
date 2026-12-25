@@ -430,8 +430,9 @@ function showGate() {
 const STATUS = {
   waiting: ['等待中', 'ok'], bidding: ['叫分中', 'live'], playing: ['游戏中', 'live'], finished: ['等待下一局', 'idle'],
 };
-const modeText = (decks) => (decks === R.FUN ? '67 娱乐模式' : decks === 2 ? '4-6 人 · 2 副牌' : '3 人 · 1 副牌');
-const isFun = (r) => r.decks === R.FUN; // 只有 6 和 7，不算欢乐豆、不翻倍
+const modeText = (decks) => (decks === R.FUN ? '娱乐模式' : decks === 2 ? '4-6 人 · 2 副牌' : '3 人 · 1 副牌');
+const isFun = (r) => r.decks === R.FUN; // 每局随机玩法，不算欢乐豆、不翻倍
+const funMode = (r) => (isFun(r) && r.status !== 'waiting' ? R.FUN_MODES[r.fun || 'six7'] : null);
 const rateText = (r) => (isFun(r) ? '不算欢乐豆' : `每分 ${fmt(r.bean_rate ?? 100)} 豆`);
 function greet() {
   const h = new Date().getHours();
@@ -593,10 +594,10 @@ function showLobby() {
             <span class="tile-go">创建 ${ICON.arrow}</span>
           </button>
           <button class="mode-tile wide" data-mode="fun">
-            ${fan([12, 17, 14, 19])}
+            ${fan([12, 17, 53, 1])}
             <div class="tile-body">
-              <div class="tile-title">67 娱乐模式</div>
-              <div class="tile-desc">3-6 人 · 整副牌只有 6 和 7 · 不算欢乐豆，不翻倍</div>
+              <div class="tile-title">娱乐模式</div>
+              <div class="tile-desc">3-6 人 · 每局随机一种玩法 · 不算欢乐豆，不翻倍</div>
             </div>
             <span class="tile-go">创建 ${ICON.arrow}</span>
           </button>
@@ -936,7 +937,7 @@ function roomNav(extra = '') {
   return `
     <nav class="nav room-nav">
       <button class="btn ghost sm" id="leave">${ICON.back}<span>离开</span></button>
-      <div class="nav-title"><span class="serif">${esc(r.name)}</span><span class="chip">${modeText(r.decks)}</span></div>
+      <div class="nav-title"><span class="serif">${esc(r.name)}</span><span class="chip">${funMode(r)?.name || modeText(r.decks)}</span></div>
       <div class="nav-right">${watchChip()}${extra}${themeBtn('icon-only')}${userChip()}</div>
     </nav>`;
 }
@@ -1056,7 +1057,7 @@ function renderWaiting() {
           <h1 class="serif">等待玩家</h1>
           <p class="muted">${n} / ${room.max_players} 人 · 需要 ${need}</p>
         </div>
-        ${isFun(room) ? '<div class="rate-card"><p>整副牌只有 6 和 7</p><p class="muted small">不算欢乐豆，不翻倍，豆不够也能玩</p></div>' : `<div class="rate-card">
+        ${isFun(room) ? '<div class="rate-card"><p>每局随机抽一种玩法，开局揭晓</p><p class="muted small">不算欢乐豆，不翻倍，豆不够也能玩</p></div>' : `<div class="rate-card">
           ${rateControl(room.bean_rate)}
           <p class="muted small">${isHost() ? '房主可以修改，' : ''}每局结算时 1 分 = ${fmt(room.bean_rate ?? 100)} 个欢乐豆 · 入场至少要有 ${fmt((room.bean_rate ?? 100) * 3)} 豆</p>
           <div class="sp-line">${specialControl(room.allow_special)}</div>
@@ -1408,7 +1409,7 @@ function playOrder(a) {
 function actionHtml(p, anim) {
   const a = p.last_action;
   if (!a) return '';
-  if (a.pass) return `<div class="say${anim ? ' pop' : ''}">不要</div>`;
+  if (a.pass) return `<div class="say${anim ? ' pop' : ''}">不要${a.draw ? '<small>摸了 1 张</small>' : ''}</div>`;
   if (a.bid !== undefined) return `<div class="say${anim ? ' pop' : ''}${a.bid ? ' bid' : ''}">${a.bid ? a.bid + ' 分' : '不叫'}</div>`;
   if (a.custom) {
     return `<div class="mini-cards custom-cards${anim ? ' pop' : ''}">${a.custom.map((t, i) => `<div class="card mini custom" style="--i:${i}"><span>${esc(t)}</span></div>`).join('')}</div>` +
@@ -1522,6 +1523,33 @@ function funnyFx({ kind, name }) {
   fxTimer = setTimeout(() => { el.remove(); document.body.classList.remove('fx-shake', 'hard', 'fx-burst'); }, FX_TIME[kind] || 2600);
 }
 
+// 娱乐模式：全屏大字（不挡点击）
+function bigTitle(title, sub, cls = '') {
+  document.querySelector('.fun-fx')?.remove();
+  const el = document.createElement('div');
+  el.className = `fun-fx ${cls}`;
+  el.innerHTML = `<div class="ff-card"><div class="ff-label">${cls === 'swap' ? '换牌' : '本局玩法'}</div><div class="ff-title serif">${esc(title)}</div><div class="ff-sub">${esc(sub)}</div></div>`;
+  document.body.appendChild(el);
+  const end = () => { el.classList.add('out'); setTimeout(() => el.remove(), 350); };
+  return { el, end };
+}
+// 开局揭晓：玩法名字飞快滚动，最后停在这一局的玩法上
+function funIntro(mode) {
+  const { el, end } = bigTitle('', '');
+  const title = el.querySelector('.ff-title'), sub = el.querySelector('.ff-sub');
+  const names = Object.values(R.FUN_MODES).map((m) => m.name);
+  let i = Math.floor(Math.random() * names.length), step = 0;
+  const roll = () => {
+    if (!el.isConnected) return;
+    if (step++ < 14) { title.textContent = names[i++ % names.length]; setTimeout(roll, 45 + step * step * 0.9); return; }
+    title.textContent = mode.name;
+    sub.textContent = mode.desc;
+    el.classList.add('hit');
+    setTimeout(end, 2300);
+  };
+  roll();
+}
+
 function confetti() {
   const box = document.createElement('div');
   box.className = 'confetti';
@@ -1555,7 +1583,8 @@ function renderTable() {
   const my = viewer();
   const myTurn = !S.watching && room.turn_seat === my.seat;
   const viewTurn = room.turn_seat === my.seat;
-  const allHands = S.watching ? S.st.all_hands : null;
+  const openHands = room.fun === 'open'; // 娱乐模式「全员透视」：大家都看得到
+  const allHands = S.watching || openHands ? S.st.all_hands : null;
   const last = room.last_play && room.last_play.seat !== my.seat ? room.last_play : null;
   const result = room.status === 'finished' ? room.result : null;
 
@@ -1613,7 +1642,7 @@ function renderTable() {
   const topPods = pods.filter((x) => x.slot === 'top').map((x) => x.html).join('');
 
   // 底牌
-  const bcount = n === 3 ? 3 : n === 6 ? 6 : 8;
+  const bcount = n === 3 || ['flash', 'draw'].includes(room.fun) ? 3 : n === 6 ? 6 : 8;
   let flip = false;
   if (room.bottom && S.bottomRound !== room.round) { S.bottomRound = room.round; flip = room.status === 'playing'; }
   const bottom = room.bottom
@@ -1673,10 +1702,10 @@ function renderTable() {
       <button class="btn" id="pass" ${last ? '' : 'disabled'}>不要</button>
       <button class="btn" id="hint">提示</button>
       <button class="btn primary" id="play">出牌</button>
-      ${my.is_admin ? '<button class="btn admin-play" id="customPlay">✦ 自定义出牌</button>' : ''}`;
+      ${my.is_admin ? '<button class="btn admin-play" id="customPlay">✦ 自定义<span class="cp-long">出牌</span></button>' : ''}`;
   }
   if (S.watching) {
-    controls = `<div class="watch-bar">${ICON.eye}<span>观战中 · <b>${esc(my.name)}</b> 的视角</span>${allHands ? '<span class="chip accent">管理员：可看所有手牌</span>' : ''}
+    controls = `<div class="watch-bar">${ICON.eye}<span>观战中 · <b>${esc(my.name)}</b> 的视角</span>${allHands && !openHands ? '<span class="chip accent">管理员：可看所有手牌</span>' : ''}
       ${canJoinNow() ? '<button class="btn sm primary" id="joinWatch">加入游戏</button>' : ''}</div>`;
   }
   const myChanged = actChanged(my);
@@ -1694,6 +1723,7 @@ function renderTable() {
       <div class="board n${k}">
         <div class="b-top">
           <div class="bottom-cards"><span class="lbl">底牌</span><div class="bc-row">${bottom}</div></div>
+          ${funMode(room) ? `<div class="fun-line"><b>${funMode(room).name}</b>${funMode(room).desc}</div>` : ''}
           ${topPods ? `<div class="top-pods">${topPods}</div>` : ''}
         </div>
         <div class="b-left">${leftPod}</div>
@@ -1736,6 +1766,14 @@ function renderTable() {
 
   renderHand();
   if (fxQueue.length) funnyFx(fxQueue[fxQueue.length - 1]);
+  if (funMode(room) && room.status === 'bidding' && S.funRound !== `${room.id}:${room.round}`) {
+    S.funRound = `${room.id}:${room.round}`;
+    funIntro(funMode(room));
+  }
+  if (room.fun === 'swap' && room.message?.startsWith('乾坤大挪移') && S.swapVer !== `${room.id}:${room.ver}`) {
+    S.swapVer = `${room.id}:${room.ver}`;
+    setTimeout(bigTitle('乾坤大挪移', '所有人的手牌都传给了下家', 'swap').end, 1900);
+  }
   autoPass(room, my, myTurn, last);
 }
 
@@ -1749,7 +1787,7 @@ function autoPass(room, my, myTurn, last) {
     document.getElementById('play')?.setAttribute('disabled', '');
   };
   if (S.autoPassKey === key) { showIt(); return; }
-  if (R.hints(S.st.hand || [], last, room.decks, sp()).length) return;
+  if (R.hints(S.st.hand || [], last, ...rules()).length) return;
   S.autoPassKey = key;
   showIt();
   setTimeout(() => {
@@ -1761,8 +1799,8 @@ function autoPass(room, my, myTurn, last) {
   }, 1000);
 }
 
-// 这个房间是否允许特殊牌
-const sp = () => S.st?.room?.allow_special !== false;
+// 这一局的规则参数，传给 rules.js
+const rules = () => R.ruleArgs(S.st.room, S.st.players.length);
 
 function selInfo() {
   const el = document.getElementById('selInfo');
@@ -1774,13 +1812,13 @@ function selInfo() {
   const last = room.last_play && room.last_play.seat !== my.seat ? room.last_play : null;
   const cards = [...S.selected];
   if (!cards.length) { el.textContent = ''; el.className = 'sel-info'; play.disabled = true; return; }
-  const ok = R.choosePlay(cards, last, room.decks, sp());
+  const ok = R.choosePlay(cards, last, ...rules());
   if (ok) { el.textContent = R.playName(ok); el.className = 'sel-info ok'; play.disabled = false; }
-  else { el.textContent = R.classify(cards, room.decks, sp()).length ? '管不上' : '不是有效牌型'; el.className = 'sel-info bad'; play.disabled = true; }
+  else { el.textContent = R.classify(cards, ...rules()).length ? '管不上' : '不是有效牌型'; el.className = 'sel-info bad'; play.disabled = true; }
 }
 
 function doHint(last) {
-  if (!S.hints) { S.hints = R.hints(S.st.hand || [], last, S.st.room.decks, sp()); S.hintIdx = 0; }
+  if (!S.hints) { S.hints = R.hints(S.st.hand || [], last, ...rules()); S.hintIdx = 0; }
   if (!S.hints.length) { toast('没有能大过上家的牌'); return; }
   const h = S.hints[S.hintIdx % S.hints.length];
   S.hintIdx++;
@@ -1829,8 +1867,8 @@ function customPlayDialog() {
 async function doPlay(last) {
   const cards = [...S.selected];
   if (!cards.length) { toast('请先选牌'); return; }
-  const claim = R.choosePlay(cards, last, S.st.room.decks, sp());
-  if (!claim) { toast(R.classify(cards, S.st.room.decks, sp()).length ? '管不上' : '不是有效牌型', true); return; }
+  const claim = R.choosePlay(cards, last, ...rules());
+  if (!claim) { toast(R.classify(cards, ...rules()).length ? '管不上' : '不是有效牌型', true); return; }
   const ok = await act('ddz_play_cards', { p_cards: cards, p_claim: claim });
   if (ok) S.selected.clear();
 }

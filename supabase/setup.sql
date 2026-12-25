@@ -166,7 +166,7 @@ create table if not exists public.ddz_rooms (
   id uuid primary key default gen_random_uuid(),
   name text not null,
   host uuid not null,
-  decks int not null default 1,             -- 1 / 2 副牌；14 = 67 娱乐模式（只有 6 和 7，不算欢乐豆、不翻倍）
+  decks int not null default 1,             -- 1 / 2 副牌；14 = 娱乐模式（每局随机玩法，不算欢乐豆、不翻倍）
   min_players int not null,
   max_players int not null,
   status text not null default 'waiting',   -- waiting / bidding / playing / finished
@@ -187,6 +187,8 @@ create table if not exists public.ddz_rooms (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.ddz_rooms add column if not exists fun text; -- 娱乐模式这一局的玩法，见 _ddz_deal
 
 create table if not exists public.ddz_players (
   room_id uuid not null references public.ddz_rooms(id) on delete cascade,
@@ -244,6 +246,8 @@ create table if not exists public.ddz_room_secrets (
   room_id uuid primary key references public.ddz_rooms(id) on delete cascade,
   bottom int[]
 );
+
+alter table public.ddz_room_secrets add column if not exists pile int[]; -- 娱乐模式「不要就摸牌」剩下的牌
 
 -- ========== 权限：所有人可读房间和玩家，手牌只能看自己的，写操作全部走函数 ==========
 alter table public.ddz_rooms enable row level security;
@@ -377,7 +381,7 @@ begin
   elsif t = 'triple1' then ok := total = 4 and cnt[r] = 3;
   elsif t = 'triple2' then
     ok := total = 5 and cnt[r] = 3 and exists (select 1 from generate_series(3, 17) s where cnt[s] = 2);
-  elsif t = 'bomb' then ok := total >= 4 and r <= 15 and cnt[r] = total and (decks <> 14 or total = 4); -- 娱乐模式炸弹固定 4 张
+  elsif t = 'bomb' then ok := total >= 4 and r <= 15 and cnt[r] = total and (decks <> 14 or total = 4); -- 14：只有 6、7 或只有大牌的玩法，炸弹固定 4 张
   elsif t = 'four2' then ok := decks = 1 and total = 6 and cnt[r] = 4;
   elsif t = 'four22' then
     ok := decks = 1 and total = 8 and cnt[r] = 4
@@ -474,36 +478,60 @@ begin
 end $$;
 
 -- 洗牌发牌，进入叫分阶段
+-- 娱乐模式的玩法，每局发牌时随机抽一种（不和上一局重复）：
+-- six7 只有 6 和 7；big 最小的牌是 10；boom 没洗开，炸弹多；open 所有人明牌；
+-- reverse 3 最大、王最小；swap 一轮打完可能全员把手牌传给下家；flash 每人 7 张；draw 每次不要就摸一张
 create or replace function public._ddz_deal(rid uuid) returns void
 language plpgsql security definer set search_path = public as $$
 declare
-  r ddz_rooms; n int; deck int[]; bcount int; per int; total int; pl record;
+  r ddz_rooms; n int; deck int[]; bcount int; per int; total int; pl record; d int; m text;
 begin
   select * into r from ddz_rooms where id = rid;
   select count(*) into n from ddz_players where room_id = rid;
   bcount := case n when 3 then 3 when 4 then 8 when 5 then 8 else 6 end;
+  d := case when r.decks <> 14 then r.decks when n = 3 then 1 else 2 end;  -- 用几副牌的张数
+  total := 54 * d;
   if r.decks = 14 then
-    -- 67 娱乐模式：张数和普通局一样，6 和 7 各一半（每副牌里 12-15 是 6，16-19 是 7）
-    total := case when n = 3 then 54 else 108 end;
+    select x into m from unnest(array['six7', 'big', 'boom', 'open', 'reverse', 'swap', 'flash', 'draw']) x
+      where x is distinct from r.fun order by random() limit 1;
+  end if;
+  if m = 'six7' then
+    -- 6 和 7 各一半（每副牌里 12-15 是 6，16-19 是 7）
     select array_agg(c order by random()) into deck from (
       select k * 54 + 12 + b * 4 + s as c, row_number() over (partition by b order by k, s) as i
       from generate_series(0, 13) k, generate_series(0, 1) b, generate_series(0, 3) s) x
     where i <= total / 2;
+  elsif m = 'big' then
+    -- 每副牌里 28-51 是 10 到 2，52、53 是王；王的数量和普通局一样，其余的随机抽满
+    select array_agg(c order by random()) into deck from (
+      select k * 54 + c as c from generate_series(0, d - 1) k, generate_series(52, 53) c
+      union all
+      select * from (select k * 54 + c from generate_series(0, 4) k, generate_series(28, 51) c order by random() limit 52 * d) y) x;
+  elsif m = 'boom' then
+    -- 同点数的牌挨在一起，只稍微打乱一点，再一人一段切开
+    select array_agg(c order by pos + random() * 8) into deck from (
+      select c, row_number() over (order by g.k, c) as pos from generate_series(0, total - 1) c
+      join (select x, random() as k from generate_series(3, 16) x) g on g.x = least(ddz_card_rank(c), 16)) y;
   else
-    total := 54 * r.decks;
     select array_agg(c order by random()) into deck from generate_series(0, total - 1) c;
   end if;
-  per := (total - bcount) / n;
+  if m in ('flash', 'draw') then
+    bcount := 3;
+    per := case m when 'flash' then 7 else 10 end;
+  else
+    per := (total - bcount) / n;
+  end if;
   delete from ddz_hands where room_id = rid;
   for pl in select user_id, seat from ddz_players where room_id = rid order by seat loop
     insert into ddz_hands(room_id, user_id, cards) values (rid, pl.user_id, deck[pl.seat * per + 1 : (pl.seat + 1) * per]);
   end loop;
-  insert into ddz_room_secrets(room_id, bottom) values (rid, deck[n * per + 1 : n * per + bcount])
-    on conflict (room_id) do update set bottom = excluded.bottom;
+  insert into ddz_room_secrets(room_id, bottom, pile)
+  values (rid, deck[n * per + 1 : n * per + bcount], case when m = 'draw' then deck[n * per + bcount + 1 : total] end)
+    on conflict (room_id) do update set bottom = excluded.bottom, pile = excluded.pile;
   update ddz_players set card_count = per, plays = 0, last_action = null where room_id = rid;
   update ddz_rooms set status = 'bidding', round = round + 1, turn_seat = floor(random() * n)::int,
     bid = 0, bid_seat = null, bid_count = 0, landlord_seat = null, bottom = null, last_play = null,
-    multiplier = 1, result = null, message = null, ver = ver + 1, updated_at = now()
+    multiplier = 1, result = null, message = null, fun = m, ver = ver + 1, updated_at = now()
   where id = rid;
 end $$;
 
@@ -756,6 +784,20 @@ begin
   end if;
 end $$;
 
+-- 倒反天罡：点数小的压点数大的；炸弹、676767、王炸的等级不变
+create or replace function public._ddz_beats_rev(a jsonb, b jsonb) returns boolean
+language plpgsql immutable as $$
+declare pa int := public._ddz_power(a); pb int := public._ddz_power(b);
+begin
+  if b is null then return true; end if;
+  if b->>'t' = 'custom' then return false; end if;
+  if pa <> pb then return pa > pb; end if;
+  if a->>'t' = 'rocket' then return (a->>'len')::int > (b->>'len')::int; end if;
+  if a->>'t' = 'bomb' and (a->>'len')::int <> (b->>'len')::int then return (a->>'len')::int > (b->>'len')::int; end if;
+  return a->>'t' = b->>'t' and (a->>'n')::int = (b->>'n')::int
+     and (a->>'len')::int = (b->>'len')::int and (a->>'r')::numeric < (b->>'r')::numeric;
+end $$;
+
 create or replace function public.ddz_play_cards(p_room uuid, p_cards int[], p_claim jsonb) returns void
 language plpgsql security definer set search_path = public as $$
 declare uid uuid := _hub_uid(); r ddz_rooms; me int; n int; hand int[]; newhand int[]; p jsonb; nxt int; mult int;
@@ -769,14 +811,17 @@ begin
   select cards into hand from ddz_hands where room_id = p_room and user_id = uid;
   if hand is null or not (p_cards <@ hand) then raise exception '你没有这些牌'; end if;
 
-  p := _ddz_norm_play(p_cards, p_claim, r.decks);
+  select count(*) into n from ddz_players where room_id = p_room;
+  p := _ddz_norm_play(p_cards, p_claim, case when r.decks <> 14 then r.decks
+    when coalesce(r.fun, 'six7') in ('six7', 'big') then 14 when n = 3 then 1 else 2 end);
   if p is null then raise exception '牌型不合法'; end if;
+  if r.fun = 'reverse' and _ddz_is_special(p) then raise exception '倒反天罡没有特殊牌'; end if;
   if not r.allow_special and _ddz_is_special(p) then raise exception '这个房间没有开启特殊牌'; end if;
-  if r.last_play is not null and (r.last_play->>'seat')::int <> me and not _ddz_beats(p, r.last_play) then
+  if r.last_play is not null and (r.last_play->>'seat')::int <> me
+     and not (case when r.fun = 'reverse' then _ddz_beats_rev(p, r.last_play) else _ddz_beats(p, r.last_play) end) then
     raise exception '管不上';
   end if;
 
-  select count(*) into n from ddz_players where room_id = p_room;
   newhand := coalesce(array(select c from unnest(hand) c where c <> all (p_cards)), '{}');
   update ddz_hands set cards = newhand where room_id = p_room and user_id = uid;
   p := p || jsonb_build_object('seat', me, 'cards', to_jsonb(p_cards));
@@ -829,7 +874,7 @@ end $$;
 
 create or replace function public.ddz_pass_turn(p_room uuid) returns void
 language plpgsql security definer set search_path = public as $$
-declare uid uuid := _hub_uid(); r ddz_rooms; me int; n int; nxt int; lp jsonb;
+declare uid uuid := _hub_uid(); r ddz_rooms; me int; n int; nxt int; lp jsonb; c int;
 begin
   select * into r from ddz_rooms where id = p_room for update;
   if not found or r.status <> 'playing' then raise exception '现在不能操作'; end if;
@@ -840,6 +885,26 @@ begin
   nxt := (me + 1) % n;
   lp := case when nxt = (r.last_play->>'seat')::int then null else r.last_play end;
   update ddz_players set last_action = '{"pass": true}'::jsonb where room_id = p_room and user_id = uid;
+  if r.fun = 'draw' then
+    -- 不要就摸一张，牌堆摸完为止
+    select pile[1] into c from ddz_room_secrets where room_id = p_room;
+    if c is not null then
+      update ddz_room_secrets set pile = pile[2:] where room_id = p_room;
+      update ddz_hands set cards = cards || c where room_id = p_room and user_id = uid;
+      update ddz_players set card_count = card_count + 1, last_action = '{"pass": true, "draw": 1}'::jsonb
+        where room_id = p_room and user_id = uid;
+    end if;
+  elsif r.fun = 'swap' and lp is null and random() < 0.5 then
+    -- 一轮打完，一半概率全员把手牌传给下家
+    update ddz_hands h set cards = x.cards from (
+      select t.user_id, fh.cards from ddz_players f join ddz_hands fh on fh.room_id = f.room_id and fh.user_id = f.user_id
+      join ddz_players t on t.room_id = f.room_id and t.seat = (f.seat + 1) % n
+      where f.room_id = p_room) x
+    where h.room_id = p_room and h.user_id = x.user_id;
+    update ddz_players p set card_count = coalesce(array_length(h.cards, 1), 0) from ddz_hands h
+      where p.room_id = p_room and h.room_id = p_room and h.user_id = p.user_id;
+    update ddz_rooms set message = '乾坤大挪移！所有人的手牌都传给了下家' where id = p_room;
+  end if;
   update ddz_players set last_action = null where room_id = p_room and seat = nxt;
   update ddz_rooms set turn_seat = nxt, last_play = lp, ver = ver + 1, updated_at = now() where id = p_room;
 end $$;
@@ -848,12 +913,12 @@ end $$;
 create or replace function public.ddz_get_state(p_room uuid) returns jsonb
 language plpgsql security definer set search_path = public stable as $$
 declare uid uuid := _hub_uid();
-  -- 管理员观战（不是这个房间的玩家）时可以看到所有人的手牌
+  -- 管理员观战（不是这个房间的玩家）时可以看到所有人的手牌；娱乐模式「全员透视」谁都能看
   see_all boolean := _hub_is_admin() and not exists (select 1 from ddz_players where room_id = p_room and user_id = uid);
 begin
   return jsonb_build_object(
     'room', (select to_jsonb(r) from ddz_rooms r where r.id = p_room),
-    'all_hands', case when see_all then
+    'all_hands', case when see_all or exists (select 1 from ddz_rooms where id = p_room and fun = 'open' and status in ('bidding', 'playing')) then
       coalesce((select jsonb_object_agg(p.seat::text, to_jsonb(h.cards))
                 from ddz_players p join ddz_hands h on h.room_id = p.room_id and h.user_id = p.user_id
                 where p.room_id = p_room), '{}'::jsonb) end,
