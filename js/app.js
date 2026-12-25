@@ -1128,8 +1128,9 @@ async function leave() {
     // 中途退出判负（管理员、等不到别人出牌的、只和机器人打的除外），扣多少由数据库算：null = 不用扣，0 = 这局不算豆
     const cost = async () => (await S.sb.rpc('ddz_quit_penalty', { p_room: room })).data;
     const free = (c) => c === null || c === undefined || c === false;
+    const farmer = () => S.st.room.status === 'playing' && me()?.seat !== S.st.room.landlord_seat; // 农民连队友的一起赔
     const warn = (c) => confirmBox('中途退出？', c === true ? '本局会取消，你会被封号 5 分钟。' // 数据库还没更新
-      : c ? `会判你负，按现在的底分和倍数扣 ${fmt(c)} 豆。` : '会判你负，本局取消。这局不算欢乐豆，不会扣豆。', '仍要退出', true);
+      : c ? `会判你负，按现在的底分和倍数扣 ${fmt(c)} 豆${farmer() ? '（农民退出要连队友的一起赔）' : ''}。` : '会判你负，本局取消。这局不算欢乐豆，不会扣豆。', '仍要退出', true);
     let c = await cost();
     if (free(c)) {
       if (!await confirmBox('离开房间？', '现在离开会取消本局，其他玩家需要重新开始。', '离开', true)) return;

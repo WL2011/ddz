@@ -756,37 +756,38 @@ language sql stable security definer set search_path = public as $$
   limit 1
 $$;
 
--- 中途退出判负：按现在的底分和倍数，输掉自己那一份（几分）
--- 农民赔一份给地主；地主赔给每个农民（暗地主不收）；还在叫分就赔给每个人
-create or replace function public._ddz_quit_units(r public.ddz_rooms, p_seat int) returns int
+-- 中途退出判负，按现在的底分和倍数赔几分：
+-- 农民连队友的一起赔给地主；地主赔给每个农民；还在叫分就赔给每个人。都是「总人数 - 1」份
+-- 暗地主局少一份（暗地主不算农民）；暗地主自己退出也按农民算，免得从数字看出身份
+drop function if exists public._ddz_quit_units(public.ddz_rooms, int);
+create or replace function public._ddz_quit_units(r public.ddz_rooms) returns int
 language sql stable security definer set search_path = public as $$
-  select greatest(r.bid, 1) * least(64, r.multiplier) * case when r.status = 'playing' and p_seat <> r.landlord_seat then 1
-    else (select count(*)::int from ddz_players where room_id = r.id) - 1
-         - case when r.fun = 'mole' and exists (select 1 from ddz_room_secrets where room_id = r.id and mole is not null) then 1 else 0 end end
+  select greatest(r.bid, 1) * least(64, r.multiplier) * ((select count(*)::int from ddz_players where room_id = r.id) - 1
+    - case when r.fun = 'mole' and exists (select 1 from ddz_room_secrets where room_id = r.id and mole is not null) then 1 else 0 end)
 $$;
 
 -- 现在退出要扣多少豆：null = 可以直接走，0 = 这局不算豆
 drop function if exists public.ddz_quit_penalty(uuid);
 create or replace function public.ddz_quit_penalty(p_room uuid) returns int
 language plpgsql stable security definer set search_path = public as $$
-declare uid uuid := _hub_uid(); r ddz_rooms; s int;
+declare uid uuid := _hub_uid(); r ddz_rooms;
 begin
   if p_room is null or _ddz_in_game(uid) is distinct from p_room then return null; end if;
   select * into r from ddz_rooms where id = p_room;
   if _ddz_has_bot(p_room) then return 0; end if;
-  select seat into s from ddz_players where room_id = p_room and user_id = uid;
-  return least((select beans from hub_wallets where user_id = uid), _ddz_quit_units(r, s) * r.bean_rate);
+  return least((select beans from hub_wallets where user_id = uid), _ddz_quit_units(r) * r.bean_rate);
 end $$;
 
 -- 结算中途退出的人，返回给其他人看的说明。最多扣光；对手照样拿全额，和正常结算一样
 create or replace function public._ddz_quit_settle(rid uuid, uid uuid) returns text
 language plpgsql security definer set search_path = public as $$
-declare r ddz_rooms; me ddz_players; pl record; share int; ml int; b int; lost int; who text; k int := 0; farmer boolean;
+declare r ddz_rooms; me ddz_players; pl record; units int; share int; ml int; b int; lost int; who text; k int := 0; farmer boolean;
 begin
   select * into r from ddz_rooms where id = rid for update;
   select * into me from ddz_players where room_id = rid and user_id = uid;
   farmer := r.status = 'playing' and me.seat <> r.landlord_seat;
-  share := greatest(r.bid, 1) * least(64, r.multiplier);
+  units := _ddz_quit_units(r);
+  share := case when farmer then units else greatest(r.bid, 1) * least(64, r.multiplier) end; -- 收钱的人每人得几分
   if _ddz_has_bot(rid) then r.bean_rate := 0; end if;
   if r.fun = 'mole' then select mole into ml from ddz_room_secrets where room_id = rid; end if;
   for pl in select * from ddz_players where room_id = rid and user_id <> uid order by seat loop
@@ -801,10 +802,10 @@ begin
   if r.bean_rate = 0 then return me.name || ' 中途退出判负，本局取消（这局不算欢乐豆）'; end if;
   perform _hub_wallet(uid, me.name);
   select beans into b from hub_wallets where user_id = uid for update;
-  lost := least(b, _ddz_quit_units(r, me.seat) * r.bean_rate);
+  lost := least(b, units * r.bean_rate);
   update hub_wallets set beans = b - lost, updated_at = now() where user_id = uid;
   perform _hub_stat(uid, '{"lstreak": 1}'::jsonb || case when b > 0 and b = lost then '{"broke": 1}'::jsonb else '{}'::jsonb end, array['streak']);
-  return me.name || ' 中途退出判负，扣 ' || to_char(lost, 'FM999,999,999') || ' 豆，' || case when k = 1 then who || ' 得 ' else case when ml is null then '其他人' else '农民' end || '每人得 ' end || to_char(share * r.bean_rate, 'FM999,999,999') || ' 豆';
+  return me.name || ' 中途退出判负，' || case when farmer then '连队友的一起赔，' else '' end || '扣 ' || to_char(lost, 'FM999,999,999') || ' 豆，' || case when k = 1 then who || ' 得 ' else case when ml is null then '其他人' else '农民' end || '每人得 ' end || to_char(share * r.bean_rate, 'FM999,999,999') || ' 豆';
 end $$;
 
 create or replace function public._ddz_leave_all(uid uuid) returns void
@@ -3387,7 +3388,7 @@ end $$;
 -- 前端可调用的函数；内部函数不允许前端直接调用
 grant execute on all functions in schema public to anon, authenticated;
 revoke execute on function public._hub_stat(uuid, jsonb, text[]), public._ddz_next(uuid, int, int), public._ddz_deal(uuid), public._ddz_abort(uuid, text), public._ddz_leave(uuid, uuid),
-  public._ddz_leave_all(uuid), public._ddz_finish(uuid, int), public._ddz_touch(uuid), public._ddz_in_game(uuid), public._ddz_give(uuid, uuid, uuid, int), public._hub_my_ban(), public._ddz_quit_settle(uuid, uuid), public._ddz_quit_units(public.ddz_rooms, int),
+  public._ddz_leave_all(uuid), public._ddz_finish(uuid, int), public._ddz_touch(uuid), public._ddz_in_game(uuid), public._ddz_give(uuid, uuid, uuid, int), public._hub_my_ban(), public._ddz_quit_settle(uuid, uuid), public._ddz_quit_units(public.ddz_rooms),
   public._hub_hash(text), public.hub_set_access_key(text), public.hub_add_admin(uuid), public._hub_wallet(uuid, text), public._hub_req_ip(),
   public._lls_touch(uuid), public._lls_log(uuid, jsonb), public._lls_set_phase(uuid, text, int), public._lls_night(uuid),
   public._lls_day(uuid), public._lls_finish(uuid, text), public._lls_after_deaths(uuid, text),
