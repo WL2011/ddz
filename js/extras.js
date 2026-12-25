@@ -275,22 +275,15 @@ export function skillButton(myTurn) {
 export function skillFx(fx) {
   const nm = (s) => { const p = bySeat(s); return p?.user_id === S.uid ? '你' : esc(p?.name || ''); };
   if (fx.k === 'peek' && nm(fx.by) === '你') return; // 自己偷看时已经弹出对方的手牌了
-  const to = nm(fx.to);
-  banner(SKILL_ICON[fx.k], R.SKILLS[fx.k]?.name || '赢家送礼', nm(fx.by) + { peek: `偷看了${to}的手牌`, skip: `让${to}跳过一轮`, swap: `和${to}换了一张牌`,
-    dump: `塞给${to}一张牌`, gift: `送给${to}一张牌`, lead: `掀了桌子，这一轮由${nm(fx.by)}先出` }[fx.k], fx.k === 'gift' ? FUN_ART.gift.c : '');
-}
-// 禁牌令：新的一轮禁什么
-const BAN_ICON = ico('<circle cx="12" cy="12" r="9"/><path d="m5.700 5.700 12.600 12.600"/>');
-export const tabooFx = (k) => banner(BAN_ICON, `不准出${R.TABOO[k]}`, '这一轮的禁牌令', FUN_ART.taboo.c, 1700);
-function banner(icon, title, text, color, ms = 2300) {
   document.querySelector('.skill-fx')?.remove();
-  const el = document.createElement('div');
+  const el = document.createElement('div'), to = nm(fx.to);
   el.className = 'skill-fx';
-  if (color) el.style.setProperty('--sk', color);
-  el.innerHTML = `<span class="sk-icon">${icon}</span><div><b>${title}</b><p>${text}</p></div>`;
+  if (fx.k === 'gift') el.style.setProperty('--sk', FUN_ART.gift.c);
+  el.innerHTML = `<span class="sk-icon">${SKILL_ICON[fx.k]}</span><div><b>${R.SKILLS[fx.k]?.name || '赢家送礼'}</b><p>${nm(fx.by)}${{ peek: `偷看了${to}的手牌`, skip: `让${to}跳过一轮`, swap: `和${to}换了一张牌`,
+    dump: `塞给${to}一张牌`, gift: `送给${to}一张牌`, lead: `掀了桌子，这一轮由${nm(fx.by)}先出` }[fx.k]}</p></div>`;
   document.body.appendChild(el);
-  setTimeout(() => el.classList.add('out'), ms);
-  setTimeout(() => el.remove(), ms + 300);
+  setTimeout(() => el.classList.add('out'), 2300);
+  setTimeout(() => el.remove(), 2600);
 }
 
 // ---------- 暗地主：地主定下来以后，告诉每个人自己的身份 ----------

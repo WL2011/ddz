@@ -391,7 +391,7 @@ async function main() {
 function cleanup() {
   document.querySelectorAll('.fun-fx, .draw-fly, .skill-fx, .modes-pop, .sk-modal').forEach((e) => e.remove());
   X.clearThrows();
-  S.fxKey = S.moleRound = S.banKey = undefined;
+  S.fxKey = S.moleRound = undefined;
   S.lastHand = S.drawn = null;
   S.incoming.clear();
   S.fresh.clear();
@@ -1765,13 +1765,14 @@ const FUN_ART = {
 // 牌桌上那行玩法说明
 function funText(room) {
   if (room.wild) return `这局的万能牌是 <strong>${R.rankLabel(room.wild)}</strong>，可以当 3 到 2 的任何牌`;
-  if (room.taboo && room.status === 'playing') return `这一轮不准出 <strong class="ban">${R.TABOO[room.taboo]}</strong>`;
+  if (R.TABOO[room.taboo]) return `这一局不准出 <strong class="ban">${R.TABOO[room.taboo]}</strong>`;
   return funMode(room).desc;
 }
 const phrases = (s) => s.match(/[^，；]+[，；]?/g).map((t) => `<span class="ph">${t}</span>`).join(''); // 换行只断在标点后面
-function funCard(key, wild = null) {
-  const m = R.FUN_MODES[key], a = FUN_ART[key];
-  const desc = wild ? `这局 ${R.rankLabel(wild)} 是万能牌，能当 3 到 2 的任何牌` : m.desc;
+function funCard(room) {
+  const key = room.fun || 'six7', m = R.FUN_MODES[key], a = FUN_ART[key];
+  const desc = room.wild ? `这局 ${R.rankLabel(room.wild)} 是万能牌，能当 3 到 2 的任何牌`
+    : R.TABOO[room.taboo] ? `这一局谁都不准出${R.TABOO[room.taboo]}` : m.desc;
   return `<div class="fd-face fd-front" style="--fc:${a.c}"><svg viewBox="0 0 120 120" aria-hidden="true">${a.art}</svg><b>${m.name}</b><p>${desc}</p></div>`;
 }
 function funStage(cls, html) {
@@ -1783,11 +1784,11 @@ function funStage(cls, html) {
   return el;
 }
 // 开局揭晓：展开 8 张牌背，挑来挑去抽出一张，翻开就是这一局的玩法，最后收进桌上的玩法标签（不挡点击）
-function funIntro(key, wild) {
+function funIntro(room) {
   const n = 8, pick = 2 + Math.floor(Math.random() * (n - 4));
   const el = funStage('intro', Array.from({ length: n }, (_, i) => {
     const x = i - (n - 1) / 2;
-    return `<div class="fd${i === pick ? ' pick' : ''}" style="--x:${x};--y:${(x * x).toFixed(2)};--i:${i}"><div class="fd-in"><div class="fd-face fd-back"></div>${i === pick ? funCard(key, wild) : ''}</div></div>`;
+    return `<div class="fd${i === pick ? ' pick' : ''}" style="--x:${x};--y:${(x * x).toFixed(2)};--i:${i}"><div class="fd-in"><div class="fd-face fd-back"></div>${i === pick ? funCard(room) : ''}</div></div>`;
   }).join(''));
   const cards = [...el.querySelectorAll('.fd')];
   const at = (ms, f) => setTimeout(() => { if (el.isConnected) f(); }, ms);
@@ -1991,7 +1992,7 @@ function renderTable() {
   if (room.status === 'bidding') {
     status = myTurn ? `轮到你叫分${room.bid ? `<small>当前 ${room.bid} 分</small>` : ''}` : `等待 <b>${turnName}</b> 叫分`;
   } else if (room.status === 'playing') {
-    if (myTurn) status = last ? `轮到你出牌<small>要大过 ${esc(bySeat(last.seat)?.name)} 的${R.playName(last)}</small>` : `轮到你出牌<small>${room.gift ? '可以先送一张牌给别人' : room.taboo ? `这一轮不准出${R.TABOO[room.taboo]}` : '可以出任意牌型'}</small>`;
+    if (myTurn) status = last ? `轮到你出牌<small>要大过 ${esc(bySeat(last.seat)?.name)} 的${R.playName(last)}</small>` : `轮到你出牌<small>${room.gift ? '可以先送一张牌给别人' : R.TABOO[room.taboo] ? `这一局不准出${R.TABOO[room.taboo]}` : '可以出任意牌型'}</small>`;
     else status = `等待 <b>${turnName}</b> 出牌`;
   }
 
@@ -2117,7 +2118,7 @@ function renderTable() {
   if (fxQueue.length) funnyFx(fxQueue[fxQueue.length - 1]);
   if (funMode(room) && room.status === 'bidding' && S.funRound !== `${room.id}:${room.round}`) {
     S.funRound = `${room.id}:${room.round}`;
-    funIntro(room.fun || 'six7', room.wild);
+    funIntro(room);
   }
   if (room.fun === 'swap' && room.message?.startsWith('乾坤大挪移') && S.swapVer !== `${room.id}:${room.ver}`) {
     S.swapVer = `${room.id}:${room.ver}`;
@@ -2131,9 +2132,6 @@ function renderTable() {
   const fxKey = room.fx ? `${room.round}:${room.fx.id}` : null;
   if (fxKey && S.fxKey !== undefined && S.fxKey !== fxKey) X.skillFx(room.fx);
   S.fxKey = fxKey;
-  const banKey = room.status === 'playing' && room.taboo ? `${room.round}:${room.taboo}` : null;
-  if (banKey && S.banKey !== undefined && S.banKey !== banKey) X.tabooFx(room.taboo);
-  S.banKey = banKey;
   autoPass(room, my, myTurn, last);
 }
 
@@ -2165,7 +2163,7 @@ const rules = () => R.ruleArgs(S.st.room, S.st.players.length);
 // 选的牌为什么不能出
 function whyNot(cards, last) {
   const a = rules(), ban = a[4];
-  if (ban && R.choosePlay(cards, last, ...a.slice(0, 4))) return `这一轮不准出${R.TABOO[ban]}`;
+  if (ban && R.choosePlay(cards, last, ...a.slice(0, 4))) return `这一局不准出${R.TABOO[ban]}`;
   return R.classify(cards, ...a).length ? '管不上' : '不是有效牌型';
 }
 
