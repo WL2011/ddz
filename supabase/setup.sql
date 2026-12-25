@@ -80,6 +80,29 @@ alter table public.hub_auth_failures enable row level security;
 alter table public.hub_bans enable row level security;
 revoke all on public.hub_config, public.hub_allowed_users, public.hub_auth_failures, public.hub_bans, public.hub_admins from anon, authenticated;
 
+-- 账号同步：别的设备输入同步码后，device_id（那台设备自己的登录 ID）就代表 user_id 这个账号
+create table if not exists public.hub_links (
+  device_id uuid primary key,
+  user_id uuid not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists links_user_idx on public.hub_links(user_id);
+-- 同步码：每个账号同时只有一个，用一次就删，10 分钟过期，只存哈希
+create table if not exists public.hub_sync_codes (
+  user_id uuid primary key,
+  code_hash text not null unique,
+  expires_at timestamptz not null
+);
+alter table public.hub_links enable row level security;
+alter table public.hub_sync_codes enable row level security;
+revoke all on public.hub_links, public.hub_sync_codes from anon, authenticated;
+
+-- 当前是哪个账号（所有地方都用它认人，不要直接用 auth.uid()）
+create or replace function public._hub_me() returns uuid
+language sql stable security definer set search_path = public as $$
+  select coalesce((select user_id from hub_links where device_id = auth.uid()), auth.uid())
+$$;
+
 create or replace function public._hub_hash(k text) returns text
 language sql stable security definer set search_path = public as $$
   select encode(sha256(convert_to((select salt from hub_config where id = 1) || coalesce(k, ''), 'UTF8')), 'hex')
@@ -103,10 +126,10 @@ language plpgsql stable security definer set search_path = public as $$
 declare b hub_bans; v_ip text := public._hub_req_ip();
 begin
   select * into b from hub_bans
-  where (hub_bans.user_id = auth.uid() or (v_ip is not null and hub_bans.ip = v_ip))
+  where (hub_bans.user_id in (public._hub_me(), auth.uid()) or (v_ip is not null and hub_bans.ip = v_ip))
     and (until is null or until > now())
   order by until desc nulls first limit 1;
-  if not found or exists (select 1 from hub_admins where user_id = auth.uid()) then return null; end if;
+  if not found or exists (select 1 from hub_admins where user_id = public._hub_me()) then return null; end if;
   return '你已被封禁' || coalesce('，原因：' || nullif(b.reason, ''), '')
     || case when b.until is null then '（永久）'
             else '，解封时间：' || to_char(b.until at time zone 'Asia/Shanghai', 'MM-DD HH24:MI') end;
@@ -114,7 +137,7 @@ end $$;
 
 create or replace function public._hub_allowed() returns boolean
 language sql stable security definer set search_path = public as $$
-  select exists (select 1 from hub_allowed_users where user_id = auth.uid()) and public._hub_ban_msg() is null
+  select exists (select 1 from hub_allowed_users where user_id = public._hub_me()) and public._hub_ban_msg() is null
 $$;
 
 -- 欢乐豆钱包（重复运行脚本不会清掉）
@@ -149,8 +172,8 @@ $$;
 create or replace function public._hub_name_for(u uuid, p text) returns text
 language plpgsql stable security definer set search_path = public as $$
 begin
-  if public._hub_name_locked(u) then return (select name from hub_wallets where user_id = u); end if;
-  return public._hub_clean_name(p);
+  -- 名字以账号登记的为准（一个账号可能在几台设备上），第一次来的人才用传进来的名字
+  return coalesce((select name from hub_wallets where user_id = u), public._hub_clean_name(p));
 end $$;
 
 create or replace function public._hub_wallet(u uuid, nm text default null) returns void
@@ -260,7 +283,7 @@ create policy rooms_read on public.ddz_rooms for select using (public._hub_allow
 drop policy if exists players_read on public.ddz_players;
 create policy players_read on public.ddz_players for select using (public._hub_allowed());
 drop policy if exists hands_read_own on public.ddz_hands;
-create policy hands_read_own on public.ddz_hands for select using (user_id = auth.uid());
+create policy hands_read_own on public.ddz_hands for select using (user_id = public._hub_me());
 alter table public.ddz_messages enable row level security;
 drop policy if exists messages_read on public.ddz_messages;
 create policy messages_read on public.ddz_messages for select using (public._hub_allowed());
@@ -296,7 +319,7 @@ $$;
 
 create or replace function public._hub_uid() returns uuid
 language plpgsql stable security definer set search_path = public as $$
-declare u uuid := auth.uid(); m text;
+declare u uuid := public._hub_me(); m text;
 begin
   if u is null then raise exception '请先登录'; end if;
   m := public._hub_ban_msg();
@@ -1017,7 +1040,7 @@ create or replace function public.hub_my_wallet(p_name text default null) return
 language plpgsql security definer set search_path = public as $$
 declare uid uuid := _hub_uid(); v_reset boolean;
 begin
-  perform _hub_wallet(uid, case when p_name is null then null else _hub_clean_name(p_name) end);
+  perform _hub_wallet(uid, case when p_name is null or exists (select 1 from hub_wallets where user_id = uid and name is not null) then null else _hub_clean_name(p_name) end);
   update hub_allowed_users set ip = coalesce(_hub_req_ip(), ip), last_seen = now() where user_id = uid;
   -- 名字被管理员重置过：告诉本人新名字，之后可以自己再改
   select name_reset into v_reset from hub_wallets where user_id = uid;
@@ -1044,7 +1067,7 @@ create or replace function public.hub_bean_rank() returns jsonb
 language plpgsql security definer set search_path = public stable as $$
 begin
   perform _hub_uid();
-  return coalesce((select jsonb_agg(jsonb_build_object('name', coalesce(name, '玩家'), 'beans', beans, 'me', user_id = auth.uid(),
+  return coalesce((select jsonb_agg(jsonb_build_object('name', coalesce(name, '玩家'), 'beans', beans, 'me', user_id = public._hub_me(),
                                        'admin', exists (select 1 from hub_admins ad where ad.user_id = w.user_id),
                                        'banned', not exists (select 1 from hub_admins ad where ad.user_id = w.user_id) and exists (
                                          select 1 from hub_bans b left join hub_allowed_users au on au.user_id = w.user_id
@@ -1089,7 +1112,9 @@ drop function if exists public._throttled(text);
 create or replace function public.hub_access_status() returns jsonb
 language sql stable security definer set search_path = public as $$
   select jsonb_build_object(
-    'allowed', exists (select 1 from hub_allowed_users where user_id = auth.uid()),
+    'allowed', exists (select 1 from hub_allowed_users where user_id = public._hub_me()),
+    'user_id', public._hub_me(),
+    'name', (select name from hub_wallets where user_id = public._hub_me()),
     'ban', public._hub_ban_msg())
 $$;
 
@@ -1098,9 +1123,79 @@ language sql stable security definer set search_path = public as $$
   select public._hub_allowed()
 $$;
 
+-- ========== 账号同步 ==========
+create or replace function public.hub_account() returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare uid uuid := _hub_uid();
+begin
+  return jsonb_build_object('user_id', uid,
+    'linked', exists (select 1 from hub_links where device_id = auth.uid()),
+    'others', (select count(*) from hub_links where user_id = uid and device_id <> auth.uid()),
+    'code_active', exists (select 1 from hub_sync_codes where user_id = uid and expires_at > now()));
+end $$;
+
+create or replace function public.hub_make_sync_code() returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  uid uuid := _hub_uid(); code text := ''; i int;
+  abc text := 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; -- 没有容易看错的 0 O 1 I L
+  b bytea := sha256(uuid_send(gen_random_uuid()) || uuid_send(gen_random_uuid()));
+begin
+  for i in 0..7 loop code := code || substr(abc, get_byte(b, i) % 31 + 1, 1); end loop;
+  insert into hub_sync_codes(user_id, code_hash, expires_at) values (uid, _hub_hash('sync:' || code), now() + interval '10 minutes')
+    on conflict (user_id) do update set code_hash = excluded.code_hash, expires_at = excluded.expires_at;
+  return jsonb_build_object('code', left(code, 4) || '-' || right(code, 4), 'seconds', 600);
+end $$;
+
+-- 新设备输入同步码：不用访问密钥，也不受「禁止注册新号」限制（用的是已有账号）
+create or replace function public.hub_use_sync_code(p_code text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare d uuid := auth.uid(); me uuid := _hub_me(); target uuid; h text;
+begin
+  if d is null then return jsonb_build_object('ok', false, 'msg', '请先登录'); end if;
+  if _hub_ban_msg() is not null then return jsonb_build_object('ok', false, 'banned', true, 'msg', _hub_ban_msg()); end if;
+  delete from hub_sync_codes where expires_at <= now();
+  h := _hub_hash('sync:' || upper(regexp_replace(coalesce(p_code, ''), '[^A-Za-z0-9]', '', 'g')));
+  select user_id into target from hub_sync_codes where code_hash = h;
+  if target is null then return jsonb_build_object('ok', false, 'msg', '同步码不对，或者已经用过、过期了'); end if;
+  if target = me then return jsonb_build_object('ok', false, 'msg', '这台设备已经是这个账号了'); end if;
+  if exists (select 1 from ddz_players where user_id = me) or exists (select 1 from lls_players where user_id = me) then
+    return jsonb_build_object('ok', false, 'msg', '你现在的账号还在房间里，先离开房间');
+  end if;
+  -- 删掉才算用掉：两台设备同时输入，只有一台能成功
+  delete from hub_sync_codes where code_hash = h;
+  if not found then return jsonb_build_object('ok', false, 'msg', '同步码已经用过了'); end if;
+  if target = d then
+    delete from hub_links where device_id = d;  -- 回到这台设备原来的账号
+  else
+    insert into hub_links(device_id, user_id) values (d, target)
+      on conflict (device_id) do update set user_id = excluded.user_id, created_at = now();
+  end if;
+  return jsonb_build_object('ok', true, 'name', (select name from hub_wallets where user_id = target));
+end $$;
+
+-- 让其他同步过来的设备都退出（创建账号的那台设备退不掉）
+create or replace function public.hub_unlink_others() returns int
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := _hub_uid(); n int;
+begin
+  delete from hub_sync_codes where user_id = uid;
+  delete from hub_links where user_id = uid and device_id <> auth.uid();
+  get diagnostics n = row_count;
+  return n;
+end $$;
+
+-- 这台设备退出同步过来的账号，回到自己原来的账号
+create or replace function public.hub_unlink_me() returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  perform _hub_uid();
+  delete from hub_links where device_id = auth.uid();
+end $$;
+
 create or replace function public.hub_verify_access(p_key text) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare u uuid := auth.uid(); h text;
+declare u uuid := public._hub_me(); h text;
 begin
   if u is null then return jsonb_build_object('ok', false, 'msg', '请先登录'); end if;
   if _hub_ban_msg() is not null then return jsonb_build_object('ok', false, 'banned', true, 'msg', _hub_ban_msg()); end if;
@@ -1125,7 +1220,7 @@ end $$;
 -- ========== 管理后台 ==========
 create or replace function public._hub_is_admin() returns boolean
 language sql stable security definer set search_path = public as $$
-  select exists (select 1 from hub_admins where user_id = auth.uid())
+  select exists (select 1 from hub_admins where user_id = public._hub_me())
 $$;
 
 create or replace function public.hub_am_admin() returns boolean
@@ -1222,7 +1317,7 @@ begin
   if not _hub_is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
   return jsonb_build_object('admins', coalesce((
     select jsonb_agg(jsonb_build_object('user_id', a.user_id, 'name', coalesce(w.name, '玩家'), 'created_at', a.created_at,
-                                        'me', a.user_id = auth.uid()) order by a.created_at)
+                                        'me', a.user_id = public._hub_me()) order by a.created_at)
     from hub_admins a left join hub_wallets w on w.user_id = a.user_id), '[]'::jsonb));
 end $$;
 
@@ -1326,6 +1421,7 @@ begin
   insert into hub_bans(user_id, ip, name, reason, until)
   values (p_user, case when p_ip then v_ip end, coalesce(v_name, '玩家'), left(nullif(btrim(coalesce(p_reason, '')), ''), 100),
           case when p_hours is null or p_hours <= 0 then null else now() + make_interval(hours => p_hours) end);
+  delete from hub_sync_codes where user_id = p_user;
   -- 重置名字（原名字保存在封禁记录里）
   update hub_wallets set name = '玩家' || upper(left(replace(p_user::text, '-', ''), 6)), name_reset = true where user_id = p_user;
   -- 把被封的人踢出房间（封 IP 时，同 IP 的其他设备也一起）
@@ -1609,8 +1705,8 @@ language sql stable security definer set search_path = public as $$
   select case
     when p_channel = 'all' then true
     when (select status from lls_rooms where id = p_room) = 'finished' then true
-    when p_channel = 'wolf' then exists (select 1 from lls_roles where room_id = p_room and user_id = auth.uid() and role = 'wolf')
-    when p_channel = 'dead' then not exists (select 1 from lls_players where room_id = p_room and user_id = auth.uid() and alive)
+    when p_channel = 'wolf' then exists (select 1 from lls_roles where room_id = p_room and user_id = public._hub_me() and role = 'wolf')
+    when p_channel = 'dead' then not exists (select 1 from lls_players where room_id = p_room and user_id = public._hub_me() and alive)
     else false end
 $$;
 

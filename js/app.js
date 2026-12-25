@@ -195,8 +195,133 @@ async function changeName() {
   if (S.view === 'room') loadRoom();
 }
 
+// 名字以服务器登记的为准（同一个账号可能在别的设备上改过名）
+function setMyName(n) {
+  S.name = n;
+  localStorage.setItem('ddz_name', n);
+  document.querySelectorAll('.js-myname').forEach((el) => { el.textContent = n; });
+  document.querySelectorAll('.js-myinitial').forEach((el) => { el.textContent = initial(n); });
+}
+
+// ---------- 我的账号：改名、同步到别的设备 ----------
+function openAccount() {
+  let poll = null, tick = null;
+  return modal(`
+    <div class="acc-head">
+      <span class="avatar lg js-myinitial">${initial(S.name)}</span>
+      <div><h3 class="serif js-myname">${esc(S.name)}</h3><div class="acc-sub">${bean(15)}<span>${fmt(S.wallet?.beans)}</span></div></div>
+      <button class="btn sm" data-x="rename">${ICON.pencil}改名</button>
+    </div>
+    <div class="acc-box" id="accSync">
+      <b>在另一台设备上登录</b>
+      <p class="muted">生成一个同步码，在另一台设备上输入，两边就是同一个账号，欢乐豆和名字都一样。</p>
+      <button class="btn primary" data-x="make">生成同步码</button>
+    </div>
+    <div class="acc-links">
+      <button class="link-btn" data-x="enter">输入别的设备的同步码</button>
+      <span id="accMore"></span>
+    </div>`, (w, done) => {
+    w.querySelector('.modal-box').classList.add('acc');
+    const box = w.querySelector('#accSync');
+    const stop = () => { clearInterval(poll); clearInterval(tick); };
+    const close = () => { stop(); done(null); };
+    let others = 0;
+    const more = async () => {
+      const { data } = await S.sb.rpc('hub_account');
+      if (!data || !w.isConnected) return data;
+      others = data.others;
+      w.querySelector('#accMore').innerHTML = (data.others ? `<button class="link-btn" data-x="kick">让其他 ${data.others} 台设备退出</button>` : '') +
+        (data.linked ? '<button class="link-btn" data-x="leave">这台设备退出账号</button>' : '');
+      return data;
+    };
+    more();
+    const make = async () => {
+      let r;
+      try { r = await rpc('hub_make_sync_code'); } catch { return; }
+      stop();
+      const end = Date.now() + r.seconds * 1000, before = others;
+      box.innerHTML = `
+        <b>同步码</b>
+        <button class="sync-code" title="点击复制">${r.code}</button>
+        <p class="muted"><span id="syncLeft"></span> 内有效，只能用一次。在新设备打开网站，点「用同步码登录」。</p>
+        <p class="acc-warn">别发给其他人，拿到它的人能直接用你的账号。</p>`;
+      box.querySelector('.sync-code').onclick = async () => {
+        try { await navigator.clipboard.writeText(r.code); toast('同步码已复制'); } catch { /* 复制不了就手动抄 */ }
+      };
+      const again = (title, text) => {
+        stop();
+        box.innerHTML = `<b>${title}</b><p class="muted">${text}</p><button class="btn" data-x="make">再生成一个</button>`;
+      };
+      const show = () => {
+        const s = Math.max(0, Math.round((end - Date.now()) / 1000)), el = box.querySelector('#syncLeft');
+        if (el) el.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+        if (!s) again('同步码过期了', '需要的话再生成一个。');
+      };
+      show();
+      tick = setInterval(() => (w.isConnected ? show() : stop()), 1000);
+      poll = setInterval(async () => {
+        const d = await more();
+        if (d && !d.code_active && box.querySelector('.sync-code')) again(d.others > before ? '新设备登录成功' : '同步码已经用掉了', '两台设备现在是同一个账号，可以同时在线。');
+      }, 3000);
+    };
+    w.addEventListener('click', async (e) => {
+      const x = e.target.closest('[data-x]')?.dataset.x;
+      if (x === 'make') make();
+      else if (x === 'rename') { close(); changeName(); }
+      else if (x === 'enter') { close(); enterSyncCode(); }
+      else if (x === 'kick') {
+        if (!await confirmBox('让其他设备退出？', '它们会马上失去这个账号，想再用要重新输入同步码。', '全部退出', true)) return;
+        try { await rpc('hub_unlink_others'); toast('其他设备已退出'); more(); } catch { /* 已提示 */ }
+      } else if (x === 'leave') {
+        if (!await confirmBox('这台设备退出账号？', '账号还在其他设备上。这台设备会回到同步之前自己的账号。', '退出', true)) return;
+        try { await rpc('hub_unlink_me'); reboot(); } catch { /* 已提示 */ }
+      }
+    });
+  });
+}
+// 换了账号：清掉旧名字，从首页重新开始
+function reboot() {
+  localStorage.removeItem('ddz_name');
+  location.hash = '#/';
+  location.reload();
+}
+function enterSyncCode(fromGate = false) {
+  return modal(`
+    <h3 class="serif">输入同步码</h3>
+    <p class="muted">在已经登录的设备上，点右上角自己的名字，再点「生成同步码」。</p>
+    <input id="syncInput" class="sync-input" maxlength="9" placeholder="XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false">
+    <div class="gate-err" id="syncErr"></div>
+    ${fromGate ? '' : `<p class="muted small">这台设备会换成那个账号。现在的账号「${esc(S.name)}」不会合并过去，也不会删，退出后就能回来。</p>`}
+    <div class="modal-row">
+      <button class="btn ghost" data-x="no">取消</button>
+      <button class="btn primary" data-x="ok">登录</button>
+    </div>`, (w, done) => {
+    const input = w.querySelector('input'), err = w.querySelector('#syncErr'), btn = w.querySelector('[data-x=ok]');
+    setTimeout(() => input.focus(), 50);
+    input.oninput = () => {
+      const v = input.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+      input.value = v.length > 4 ? `${v.slice(0, 4)}-${v.slice(4)}` : v;
+    };
+    const ok = async () => {
+      if (btn.disabled) return;
+      const bad = (m) => { err.textContent = m; input.classList.remove('shake'); void input.offsetWidth; input.classList.add('shake'); input.select(); };
+      if (input.value.length < 9) { bad('同步码是 8 位字母和数字'); return; }
+      btn.disabled = true;
+      const { data, error } = await S.sb.rpc('hub_use_sync_code', { p_code: input.value });
+      btn.disabled = false;
+      if (data?.banned) { done(null); showBanned(data.msg); return; }
+      if (error || !data?.ok) { bad(error?.message || data.msg); return; }
+      toast(`已登录「${data.name || '玩家'}」`);
+      setTimeout(reboot, 700);
+    };
+    btn.onclick = ok;
+    w.querySelector('[data-x=no]').onclick = () => done(null);
+    input.onkeydown = (e) => { if (e.key === 'Enter') ok(); };
+  });
+}
+
 const userChip = () => `
-  <button class="user-chip" id="rename" title="修改名字">
+  <button class="user-chip" id="rename" title="我的账号">
     <span class="avatar xs js-myinitial">${initial(S.name)}</span>
     <span class="uc-name js-myname">${esc(S.name)}</span>
     <span class="uc-icon">${ICON.pencil}</span>
@@ -307,7 +432,9 @@ async function route() {
       return;
     }
     if (data.ban) { showBanned(data.ban); return; }
+    if (data.user_id) S.uid = data.user_id; // 同步过来的设备：用账号的 ID，不是这台设备自己的
     if (!data.allowed) { showGate(); return; }
+    if (data.name) setMyName(data.name);
     S.access = true;
     const { data: adm } = await S.sb.rpc('hub_am_admin');
     S.isAdmin = !!adm;
@@ -415,16 +542,17 @@ function showGate() {
     subtitle: '这是一个私人牌局，请输入访问密钥',
     placeholder: '访问密钥',
     button: '进入',
+    footer: '<button class="gate-foot" id="gateSync" type="button">已经有账号？用同步码登录</button>',
     onSubmit: async (k) => {
       const { data, error } = await S.sb.rpc('hub_verify_access', { p_key: k });
       if (error) return error.message;
       if (data?.banned) { setTimeout(() => showBanned(data.msg), 50); return null; }
       if (!data?.ok) return data?.msg || '密钥错误';
-      S.access = true;
-      setTimeout(route, 260);
+      setTimeout(route, 260); // 重新读一次账号信息
       return null;
     },
   });
+  document.getElementById('gateSync').onclick = () => enterSyncCode(true);
 }
 
 // ---------- 大厅 ----------
@@ -514,7 +642,7 @@ function showHub() {
     </main>
     <footer class="foot"><button class="uid-chip" id="myUid" title="点击复制">我的 UID：<code>${esc(S.uid)}</code></button></footer>
   </div>`;
-  document.getElementById('rename').onclick = changeName;
+  document.getElementById('rename').onclick = openAccount;
   document.getElementById('claim').onclick = claimBeans;
   document.getElementById('myUid').onclick = async () => {
     try { await navigator.clipboard.writeText(S.uid); toast('UID 已复制'); } catch { prompt('你的 UID：', S.uid); }
@@ -621,7 +749,7 @@ function showLobby() {
       </div>
     </main>
   </div>`;
-  document.getElementById('rename').onclick = changeName;
+  document.getElementById('rename').onclick = openAccount;
   document.getElementById('reload').onclick = (e) => {
     const b = e.currentTarget;
     b.classList.remove('spin');
@@ -677,21 +805,8 @@ async function loadWallet() {
   if (error && isBanErr(error.message)) { showBanned(error.message); return; }
   if (error || !data) return;
   S.wallet = data;
-  // 禁止改名时，以服务器登记的名字为准
-  if (data.names_locked && data.name && data.name !== S.name && !data.name_reset) {
-    S.name = data.name;
-    localStorage.setItem('ddz_name', data.name);
-    document.querySelectorAll('.js-myname').forEach((el) => { el.textContent = data.name; });
-    document.querySelectorAll('.js-myinitial').forEach((el) => { el.textContent = initial(data.name); });
-  }
-  // 名字被管理员重置过：用新名字
-  if (data.name_reset && data.name) {
-    S.name = data.name;
-    localStorage.setItem('ddz_name', data.name);
-    document.querySelectorAll('.js-myname').forEach((el) => { el.textContent = data.name; });
-    document.querySelectorAll('.js-myinitial').forEach((el) => { el.textContent = initial(data.name); });
-    toast(`你的名字已被管理员重置为「${data.name}」`);
-  }
+  if (data.name && data.name !== S.name) setMyName(data.name);
+  if (data.name_reset && data.name) toast(`你的名字已被管理员重置为「${data.name}」`);
   document.querySelectorAll('.js-beans').forEach((el) => countUp(el, data.beans));
   const c = document.getElementById('claim');
   if (c) { c.disabled = !data.can_claim; c.textContent = data.can_claim ? '每日领取 +500' : '今日已领取'; }
@@ -952,7 +1067,7 @@ function watchChip() {
 
 function bindNav() {
   document.getElementById('leave').onclick = leave;
-  document.getElementById('rename').onclick = changeName;
+  document.getElementById('rename').onclick = openAccount;
 }
 
 const RATES = [10, 50, 100, 200, 500, 1000, 10000];
@@ -1849,7 +1964,7 @@ function autoPass(room, my, myTurn, last) {
     if (!r || r.id !== room.id || r.status !== 'playing' || r.turn_seat !== my.seat) return;
     if (`${r.id}:${r.round}:${JSON.stringify(r.last_play)}` !== key) return;
     S.selected.clear();
-    act('ddz_pass_turn', {});
+    S.sb.rpc('ddz_pass_turn', { p_room: room.id }).then(() => { if (S.roomId === room.id) loadRoom(); });
   }, 1000);
 }
 
@@ -2779,5 +2894,5 @@ main().catch((e) => {
 // 给狼人杀模块用的公共工具
 export {
   S, $app, esc, initial, enterCls, ICON, fmt, bean, beans, adminTag, nameHtml, countUp, toast, rpc, modal, confirmBox,
-  userChip, themeBtn, changeName, loadWallet, isBanErr, showBanned, cleanup, ago, RATES, askRate,
+  userChip, themeBtn, openAccount, loadWallet, isBanErr, showBanned, cleanup, ago, RATES, askRate,
 };

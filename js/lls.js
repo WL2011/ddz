@@ -1,7 +1,7 @@
 // 狼人杀：大厅、等待房间、对局、聊天。暗牌局，结束前不公开任何身份。
 import {
   S, $app, esc, initial, enterCls, ICON, fmt, bean, beans, adminTag, nameHtml, toast, rpc, confirmBox,
-  userChip, changeName, loadWallet, isBanErr, showBanned, ago, RATES, askRate,
+  userChip, openAccount, loadWallet, isBanErr, showBanned, ago, RATES, askRate,
 } from './app.js';
 import { createVoice } from './voice.js';
 
@@ -121,7 +121,7 @@ export function showLobby() {
       </section>
     </main>
   </div>`;
-  document.getElementById('rename').onclick = changeName;
+  document.getElementById('rename').onclick = openAccount;
   document.getElementById('llsReload').onclick = loadRooms;
   document.querySelectorAll('.lls-tile').forEach((b) => { b.onclick = () => createRoom(+b.dataset.size, b); });
   loadWallet();
@@ -444,7 +444,7 @@ function roomNav() {
 }
 function bindRoomNav() {
   document.getElementById('leave').onclick = leave;
-  document.getElementById('rename').onclick = changeName;
+  document.getElementById('rename').onclick = openAccount;
 }
 async function leave() {
   if (L.watching) { location.hash = '#/lls'; return; }

@@ -4,7 +4,10 @@
 const ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
 
 export function createVoice({ sb, room, uid, getAudience, onUpdate }) {
-  const peers = new Map();       // 对方 uid -> { pc, sender, audio, analyser, initiator, queue }
+  // 一个账号可能开着几台设备，所以按「账号~随机号」区分每台设备
+  const self = `${uid}~${Math.random().toString(36).slice(2, 8)}`;
+  const uidOf = (id) => id.split('~')[0];
+  const peers = new Map();       // 对方设备 -> { pc, sender, audio, analyser, initiator, queue }
   let stream = null, track = null, micOn = false, closed = false, needGesture = false, present = new Set();
   let ctx = null, localAnalyser = null, levelTimer = null;
   const speaking = new Set();
@@ -37,8 +40,8 @@ export function createVoice({ sb, room, uid, getAudience, onUpdate }) {
   };
   const emit = () => { if (!closed) onUpdate?.(status()); };
 
-  const ch = sb.channel('lls-voice-' + room, { config: { broadcast: { self: false }, presence: { key: uid } } });
-  const send = (to, kind, data) => ch.send({ type: 'broadcast', event: 'sig', payload: { from: uid, to, kind, data } });
+  const ch = sb.channel('lls-voice-' + room, { config: { broadcast: { self: false }, presence: { key: self } } });
+  const send = (to, kind, data) => ch.send({ type: 'broadcast', event: 'sig', payload: { from: self, to, kind, data } });
 
   function closePeer(id) {
     const p = peers.get(id);
@@ -46,7 +49,7 @@ export function createVoice({ sb, room, uid, getAudience, onUpdate }) {
     try { p.pc.close(); } catch { /* 已关闭 */ }
     p.audio?.remove();
     peers.delete(id);
-    speaking.delete(id);
+    speaking.delete(uidOf(id));
   }
 
   function makePeer(id, initiator) {
@@ -89,7 +92,7 @@ export function createVoice({ sb, room, uid, getAudience, onUpdate }) {
   }
 
   async function onSignal({ from, to, kind, data }) {
-    if (closed || to !== uid || from === uid) return;
+    if (closed || to !== self || from === self) return;
     if (kind === 'offer') {
       const p = makePeer(from, false);
       await p.pc.setRemoteDescription(data);
@@ -120,7 +123,7 @@ export function createVoice({ sb, room, uid, getAudience, onUpdate }) {
     if (micOn && !aud.channel) { setMic(false); return; }
     for (const [id, p] of peers) {
       if (!p.sender) continue;
-      const want = micOn && aud.channel && aud.targets.has(id) ? track : null;
+      const want = micOn && aud.channel && aud.targets.has(uidOf(id)) ? track : null;
       if (p.sender.track !== want) p.sender.replaceTrack(want).catch(() => {});
     }
   }
@@ -156,8 +159,8 @@ export function createVoice({ sb, room, uid, getAudience, onUpdate }) {
 
   ch.on('broadcast', { event: 'sig' }, ({ payload }) => { onSignal(payload).catch(() => {}); });
   ch.on('presence', { event: 'sync' }, () => {
-    present = new Set(Object.keys(ch.presenceState()).filter((k) => k !== uid));
-    for (const id of present) if (!peers.has(id) && uid < id) connect(id).catch(() => {});
+    present = new Set(Object.keys(ch.presenceState()).filter((k) => k !== self));
+    for (const id of present) if (!peers.has(id) && self < id) connect(id).catch(() => {});
     for (const id of [...peers.keys()]) if (!present.has(id)) closePeer(id);
     emit();
   });
@@ -167,7 +170,7 @@ export function createVoice({ sb, room, uid, getAudience, onUpdate }) {
   levelTimer = setInterval(() => {
     const before = [...speaking].sort().join();
     speaking.clear();
-    for (const [id, p] of peers) if (level(p.analyser) > 0.02) speaking.add(id);
+    for (const [id, p] of peers) if (level(p.analyser) > 0.02) speaking.add(uidOf(id));
     if (micOn && getAudience().channel && level(localAnalyser) > 0.02) speaking.add(uid);
     if ([...speaking].sort().join() !== before) emit();
   }, 200);

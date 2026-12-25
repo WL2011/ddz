@@ -206,6 +206,23 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .modal-box p { margin: 0 0 4px; font-size: 14px; }
 .modal-row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .modal.closing { animation: fadeIn .18s reverse forwards; }
+/* 我的账号 / 同步码 */
+.modal-box.acc { gap: 14px; }
+.acc-head { display: flex; align-items: center; gap: 12px; }
+.acc-head > div { flex: 1; min-width: 0; }
+.acc-head h3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acc-head .btn svg { width: 14px; height: 14px; }
+.acc-sub { display: flex; align-items: center; gap: 5px; font-size: 14px; color: var(--muted); }
+.acc-box { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 18px 16px; border-radius: 14px; text-align: center; background: var(--bg-2); border: 1px solid var(--border); }
+.acc-box p { margin: 0; text-wrap: balance; }
+.sync-code { padding: 6px 14px; border: 0; border-radius: 10px; background: none; color: var(--accent-2); font: 700 34px/1.2 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .06em; cursor: pointer; transition: background .15s; }
+.sync-code:hover { background: var(--bg-3); }
+.acc-box .acc-warn { font-size: 13px; color: var(--danger); }
+.acc-links, .acc-links span { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 14px; }
+.link-btn { padding: 4px 2px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.link-btn:hover { color: var(--text); }
+input.sync-input { text-align: center; font: 600 24px/1.2 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .1em; }
+button.gate-foot { border: 0; background: none; font-family: inherit; cursor: pointer; }
 .modal.closing .modal-box { animation: scaleIn .18s reverse forwards; }
 
 .user-chip {
