@@ -372,7 +372,7 @@ language sql immutable as $$
     ('sprung',  '春天受害者',    '被春天 3 次',                'sprung', 3, 1, 15),
     ('pass',    '不要之王',      '普通模式说 500 次不要',      'pass', 500, 2, 16),
     ('cap64',   '六十四倍人生',  '赢下一局 64 倍',             'cap64', 1, 3, 17),
-    ('rich',    '百万富翁',      '打完一局有 1,000,000 豆',    'rich', 1, 3, 18),
+    ('rich',    '百万富翁',      '资产达到 1,000,000 豆',      'rich', 1, 3, 18),
     ('broke',   '倾家荡产',      '把欢乐豆输到 0',             'broke', 1, 1, 19),
     ('fun',     '乐子人',        '打 20 局娱乐模式',           'fun', 20, 2, 20),
     ('mole',    '潜伏大师',      '当暗地主赢 3 局',            'mole_win', 3, 3, 21),
@@ -382,7 +382,7 @@ language sql immutable as $$
     ('wolf',    '狼王',          '当狼人赢 10 局狼人杀',       'lls_wolf', 10, 3, 25),
     ('bomb200', '拆迁队长',      '普通模式打出 200 个炸弹',    'bomb', 200, 3, 26),
     ('six7king','67 教主',       '普通模式打出 670 次 67',     'six7', 670, 4, 27),
-    ('rich10',  '千万富翁',      '打完一局有 10,000,000 豆',   'rich10', 1, 4, 28),
+    ('rich10',  '千万富翁',      '资产达到 10,000,000 豆',     'rich10', 1, 4, 28),
     ('fun100',  '快乐星球',      '打 100 局娱乐模式',          'fun', 100, 3, 29),
     ('lls50',   '月下常客',      '玩 50 局狼人杀',             'lls_play', 50, 3, 30),
     ('shop5',   '剁手党',        '在商店买 5 件东西',          'shop', 5, 2, 41),
@@ -408,6 +408,20 @@ begin
     update hub_stats set title = got where user_id = u and title is null and not title_set; -- 第一个成就自动戴上
   end if;
 end $$;
+-- 两个富翁成就：欢乐豆一变就看，签到、赢豆、管理员发豆都算
+create or replace function public._hub_rich() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.beans >= 1000000 and not exists (select 1 from hub_achievements where user_id = new.user_id and key = 'rich') then perform _hub_stat(new.user_id, '{"rich": 1}'); end if;
+  if new.beans >= 10000000 and not exists (select 1 from hub_achievements where user_id = new.user_id and key = 'rich10') then perform _hub_stat(new.user_id, '{"rich10": 1}'); end if;
+  return null;
+end $$;
+revoke execute on function public._hub_rich() from public, anon, authenticated;
+drop trigger if exists hub_rich on public.hub_wallets;
+create trigger hub_rich after update of beans on public.hub_wallets for each row execute function public._hub_rich();
+-- 现在已经够了的人，补发
+update public.hub_wallets w set beans = beans where beans >= 1000000
+  and not exists (select 1 from public.hub_achievements a where a.user_id = w.user_id and a.key = case when w.beans >= 10000000 then 'rich10' else 'rich' end);
 create or replace function public._hub_title(u uuid) returns jsonb
 language sql stable security definer set search_path = public as $$
   select jsonb_build_object('n', a.name, 't', a.tier) from hub_stats h join _hub_ach_list() a on a.k = h.title where h.user_id = u
@@ -874,8 +888,6 @@ begin
     elsif spring then st := st || jsonb_build_object(case when won then 'spring' else 'sprung' end, 1); end if;
     if won and pl.seat = ml then st := st || '{"mole_win": 1}'; end if;
     if won and mult >= 64 then st := st || '{"cap64": 1}'; end if;
-    if newb >= 1000000 then st := st || '{"rich": 1}'; end if;
-    if newb >= 10000000 then st := st || '{"rich10": 1}'; end if;
     if newb = 0 and oldb > 0 then st := st || '{"broke": 1}'; end if;
     perform _hub_stat(pl.user_id, st, array[case when won then 'lstreak' else 'streak' end]);
   end loop;
