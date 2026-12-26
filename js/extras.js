@@ -88,7 +88,7 @@ let lastThrow = 0;
 const lastFrom = {};
 // 点别人的头像就扔，从自己有的、打开的里面随机
 function sendThrow(to) {
-  if (Date.now() - lastThrow < 600) return; // 别扔太快
+  if (Date.now() - lastThrow < 120) return; // 只挡住误触的连击
   lastThrow = Date.now();
   const mine = (S.wallet?.toss || []).filter((x) => THROW[x]), all = mine.length ? mine : ['egg', 'tomato'], k = all[Math.floor(Math.random() * all.length)];
   S.channel?.send({ type: 'broadcast', event: 'throw', payload: { k, to, by: S.uid } });
@@ -97,7 +97,7 @@ function sendThrow(to) {
 // 收到别人扔的
 export function onThrow(p) {
   if (!p || !THROW[p.k] || typeof p.to !== 'string' || typeof p.by !== 'string') return;
-  if (Date.now() - (lastFrom[p.by] || 0) < 400) return;
+  if (Date.now() - (lastFrom[p.by] || 0) < 40) return; // 网络会把几个挤到一起，别卡太严
   lastFrom[p.by] = Date.now();
   throwFx(p.k, p.by, p.to);
 }
@@ -105,7 +105,7 @@ const throwFx = (k, by, to) => throwAt(k, headOf(by), () => headOf(to));
 // 从 src 扔向 aim()，牌桌可能中途重画，所以砸中时再找一次目标
 export function throwAt(k, src, aim) {
   const target = aim();
-  if (!target || document.querySelectorAll('.throw-fly').length > 12) return;
+  if (!target || document.querySelectorAll('.throw-fly').length > 30) return;
   const [x1, y1] = center(target.getBoundingClientRect());
   const [x0, y0] = src ? center(src.getBoundingClientRect()) : [innerWidth / 2, innerHeight + 30]; // 观战的人从下面扔上来
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches, T = still ? 0 : 620;
@@ -127,6 +127,8 @@ export function throwAt(k, src, aim) {
     s.style.cssText = `left:${cx - size / 2}px;top:${cy - size * .45}px;width:${size}px;--rot:${Math.round(Math.random() * 50 - 25)}deg`;
     s.innerHTML = THROW[k].hit;
     document.body.appendChild(s);
+    const all = document.querySelectorAll('.throw-hit');
+    for (let i = 0; i < all.length - 24; i++) all[i].remove(); // 糊得太多就先擦掉最早的
     if (!still) burst(THROW[k].bits, cx, cy, size);
     if (!still) now.animate([{ transform: 'none' }, { transform: 'translate(5px, 3px) rotate(9deg)' }, { transform: 'translate(-4px, 0) rotate(-6deg)' }, { transform: 'none' }], { duration: 320 });
     setTimeout(() => s.remove(), 2300);
