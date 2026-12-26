@@ -18,7 +18,7 @@ export const NAMES = {
 };
 const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const letters = (s) => (window.Intl?.Segmenter ? [...new Intl.Segmenter('zh').segment(s)].map((x) => x.segment) : [...s]);
-const GOOSE = '<svg viewBox="0 0 40 40" aria-hidden="true"><g stroke="#37342E" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"><path d="M16 33v5h3M22 33v5h3" fill="none" stroke="#E08F70"/><path d="M4 21c4 0 6 2 11 1 5 0 8-3 8-9 0-5 3-8 7-8s6 4 5 8c-2 4-4 6-4 10 0 7-6 11-13 11S5 30 4 21Z" fill="#fff"/><path d="M35 9l5 2.500-5 2.500Z" fill="#E08F70"/></g><circle cx="30.500" cy="10" r="1.500" fill="#37342E"/></svg>';
+const GOOSE = '<i class="gw"><svg viewBox="0 0 40 40" aria-hidden="true"><g stroke="#37342E" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"><path d="M16 33v5h3M22 33v5h3" fill="none" stroke="#E08F70"/><path d="M4 21c4 0 6 2 11 1 5 0 8-3 8-9 0-5 3-8 7-8s6 4 5 8c-2 4-4 6-4 10 0 7-6 11-13 11S5 30 4 21Z" fill="#fff"/><path d="M35 9l5 2.500-5 2.500Z" fill="#E08F70"/></g><circle cx="30.500" cy="10" r="1.500" fill="#37342E"/></svg></i>';
 
 // --t 让动画接着原来的节奏走，牌桌重画时不会从头开始。
 const STARS = ['#F2A62B', '#F0709E', '#5B9FF0'].map((c) => `<svg viewBox="-10 -10 20 20" aria-hidden="true"><path d="M0-10C1-2 2-1 10 0C2 1 1 2 0 10C-1 2-2 1-10 0C-2-1-1-2 0-10Z" fill="${c}"/></svg>`).join('');
@@ -29,7 +29,7 @@ export function nameFx(name, k, admin = false) {
   if (!NAMES[k]) return '';
   const s = String(name ?? ''), t = `--t:-${(performance.now() / 1000).toFixed(2)}s`;
   const [kind, color] = k.split('-'), both = admin && !['tone', 'off', 'sunset', 'shine', 'rainbow', 'neon', 'sea', 'soda'].includes(kind), adm = both ? ' adm' : '';
-  if (!['tone', 'hollow', 'goose'].includes(kind)) return `<span class="nfx n-${kind}${color ? ` t-${color}` : ''}${adm}" style="${t}">${both ? `<span class="admin-name">${esc(s)}</span>` : EXTRA[kind] ? `<span>${esc(s)}</span>` : esc(s)}${EXTRA[kind] || ''}</span>`;
+  if (!['tone', 'hollow', 'goose'].includes(kind)) return `<span class="nfx n-${kind}${color ? ` t-${color}` : ''}${adm}" style="${t}"${kind === 'off' ? ` data-x="${esc(s)}"` : ''}>${both ? `<span class="admin-name">${esc(s)}</span>` : EXTRA[kind] ? `<span>${esc(s)}</span>` : esc(s)}${kind === 'off' ? `<i aria-hidden="true">${esc(s)}</i>` : EXTRA[kind] || ''}</span>`;
   const a = letters(s);
-  return `<span class="nfx n-${kind}${color ? ` t-${color}` : ''}${adm}" style="${t};--c:${a.length}">${a.map((x, i) => `<span style="--i:${i}">${esc(x)}</span>`).join('')}${kind === 'goose' ? GOOSE : ''}</span>`;
+  return `<span class="nfx n-${kind}${color ? ` t-${color}` : ''}${adm}" style="${t};--c:${a.length}">${a.map((x, i) => `<span style="--i:${i}"${kind === 'hollow' ? ` data-x="${esc(x)}"` : ''}>${esc(x)}</span>`).join('')}${kind === 'goose' ? GOOSE : ''}</span>`;
 }

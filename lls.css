@@ -33,13 +33,17 @@
 .game-tile.lls .gt-desc, .game-tile.lls .gt-stat { color: #B9B0DA; }
 .game-tile.lls .tile-go { color: #F3DFA2; }
 .game-tile.lls .moon { position: absolute; right: 8px; top: 2px; width: 40px; height: 40px; border-radius: 50%;
-  background: radial-gradient(circle at 40% 35%, #FFF8E1, #F3DFA2 60%, #C9A961); box-shadow: 0 0 24px rgba(243, 223, 162, .6); animation: moonGlow 4s ease-in-out infinite; }
+  background: radial-gradient(circle at 40% 35%, #FFF8E1, #F3DFA2 60%, #C9A961); }
+/* 省电：一淡一亮两圈光来回交替，不用每帧重画阴影 */
+.game-tile.lls .moon::before, .game-tile.lls .moon::after { content: ""; position: absolute; inset: 0; border-radius: 50%; animation: moonGlow 4s ease-in-out infinite; }
+.game-tile.lls .moon::before { box-shadow: 0 0 18px rgba(243, 223, 162, .45); }
+.game-tile.lls .moon::after { box-shadow: 0 0 34px rgba(243, 223, 162, .8); animation-delay: -2s; }
 .game-tile.lls .wolf { position: absolute; left: 10px; bottom: 0; font-size: 46px; filter: drop-shadow(0 4px 8px rgba(0, 0, 0, .5)); }
 .game-tile.lls .gt-art i { position: absolute; width: 3px; height: 3px; border-radius: 50%; background: #fff; animation: twinkle 2.4s ease-in-out infinite; }
 .game-tile.lls .gt-art i:nth-of-type(1) { left: 20px; top: 8px; }
 .game-tile.lls .gt-art i:nth-of-type(2) { left: 50px; top: 22px; animation-delay: .8s; }
 .game-tile.lls .gt-art i:nth-of-type(3) { left: 8px; top: 34px; animation-delay: 1.6s; }
-@keyframes moonGlow { 0%, 100% { box-shadow: 0 0 18px rgba(243, 223, 162, .45); } 50% { box-shadow: 0 0 34px rgba(243, 223, 162, .8); } }
+@keyframes moonGlow { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
 @keyframes twinkle { 0%, 100% { opacity: .2; transform: scale(.6); } 50% { opacity: 1; transform: scale(1.1); } }
 
 /* ---------- 狼人杀主题变量 ---------- */

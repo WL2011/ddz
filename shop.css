@@ -43,7 +43,8 @@ html[data-theme="night"] .f-overlap path + path { mix-blend-mode: normal; opacit
 @keyframes peck { 0%, 100% { transform: rotate(-8deg); } 50% { transform: rotate(20deg); } }
 
 /* ========== 商店页 ========== */
-.avatar.framed.is-admin { border: 0; background: var(--avatar-bg); box-shadow: none; animation: none; }
+.avatar.framed.is-admin { border: 0; background: var(--avatar-bg); box-shadow: none; }
+.avatar.framed.is-admin::before, .avatar.framed.is-admin::after { content: none; }
 .avatar.xl { width: 92px; height: 92px; font-size: 34px; }
 .shop-main { max-width: 1180px; margin: 0 auto; padding: 8px 20px 60px; display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 28px; align-items: start; }
 .fit { position: sticky; top: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 44px 20px 20px; text-align: center; }
@@ -60,6 +61,7 @@ html[data-theme="night"] .f-overlap path + path { mix-blend-mode: normal; opacit
 .shop-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; }
 .shop-note + #shopList > .shop-grid:first-child { margin-top: 18px; }
 .sitem { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; overflow: hidden; display: flex; flex-direction: column; transition: border-color .2s, transform .2s; }
+.sitem:not(.skeleton) { content-visibility: auto; contain-intrinsic-size: auto 310px; } /* 滚出屏幕的不画，里面的动画也跟着停 */
 .sitem.skeleton { height: 280px; }
 .sitem:hover { border-color: var(--border-2); transform: translateY(-2px); }
 .sitem.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }

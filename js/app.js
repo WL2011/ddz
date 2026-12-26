@@ -7,6 +7,7 @@ import { nameFx } from './names.js';
 import { showShop } from './shop.js';
 import * as X from './extras.js';
 import './skins.js';
+import { startFlow } from './flow.js';
 import { playBoom, clearBooms } from './booms.js';
 
 const $app = document.getElementById('app');
@@ -403,6 +404,7 @@ async function main() {
   ann.id = 'announce';
   document.body.insertBefore(ann, $app);
   loadAnnouncement();
+  startFlow();
   setInterval(loadAnnouncement, 60000);
   window.addEventListener('hashchange', route);
   document.addEventListener('visibilitychange', () => {
@@ -747,7 +749,7 @@ function showHub() {
   loadWallet();
   loadRank();
   loadHubStats();
-  S.poll = setInterval(loadHubStats, 15000);
+  S.poll = setInterval(() => { if (!document.hidden) loadHubStats(); }, 15000);
 }
 
 async function loadHubStats() {
@@ -868,7 +870,7 @@ function showLobby() {
       S.lobbyTimer = setTimeout(loadLobby, 300);
     })
     .subscribe();
-  S.poll = setInterval(loadLobby, 15000);
+  S.poll = setInterval(() => { if (!document.hidden) loadLobby(); }, 15000);
   loadLobby();
 }
 

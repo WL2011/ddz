@@ -19,10 +19,10 @@ html:is([data-theme="night"], [data-game="lls"]) .t-grape { --c1: #BFA0FF; --c2:
 .n-tone { color: var(--c1); }
 .n-tone span { color: color-mix(in srgb, var(--c1) calc(100% - var(--i) / max(var(--c) - 1, 1) * 62%), var(--c2)); }
 
-.n-wave { padding-bottom: .16em; }
-.n-wave::after { content: ""; position: absolute; left: 0; right: 0; bottom: -.04em; height: .26em; background: var(--n-hot); -webkit-mask: var(--w) 0 0 / .8em 100% repeat-x; mask: var(--w) 0 0 / .8em 100% repeat-x; animation: nWave 1.6s linear infinite; animation-delay: var(--t);
+.n-wave { padding-bottom: .16em; clip-path: inset(-1em 0 -.2em); }
+.n-wave::after { content: ""; position: absolute; left: -.8em; right: 0; bottom: -.04em; height: .26em; background: var(--n-hot); -webkit-mask: var(--w) 0 0 / .8em 100% repeat-x; mask: var(--w) 0 0 / .8em 100% repeat-x; animation: nWave 1.6s linear infinite; animation-delay: var(--t);
   --w: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 12' preserveAspectRatio='none'%3E%3Cpath d='M-10 6Q0 -3 10 6T30 6T50 6' fill='none' stroke='%23000' stroke-width='4'/%3E%3C/svg%3E"); }
-@keyframes nWave { to { -webkit-mask-position: .8em 0; mask-position: .8em 0; } }
+@keyframes nWave { to { transform: translateX(.8em); } }
 
 .n-off { animation: nOff 5s steps(1) infinite; animation-delay: var(--t); }
 @keyframes nOff { 0%, 100% { text-shadow: 1px 1px 0 var(--n-oa), -1px 0 0 var(--n-ob); } 30% { text-shadow: -1px 1px 0 var(--n-oa), 1px 0 0 var(--n-ob); } 60% { text-shadow: 1px -1px 0 var(--n-oa), -1px 1px 0 var(--n-ob); } }
@@ -30,33 +30,36 @@ html:is([data-theme="night"], [data-game="lls"]) .t-grape { --c1: #BFA0FF; --c2:
 @keyframes nOffBig { 0%, 100% { text-shadow: .08em .06em 0 var(--n-oa), -.06em -.03em 0 var(--n-ob); } 30% { text-shadow: -.06em .06em 0 var(--n-oa), .08em -.02em 0 var(--n-ob); } 60% { text-shadow: .02em -.07em 0 var(--n-oa), -.08em .05em 0 var(--n-ob); } }
 
 .n-hollow { color: var(--n-dim); }
-.n-hollow span { animation: nFill 4.8s infinite; animation-delay: calc(var(--t) + var(--i) * .16s); }
-@keyframes nFill { 0%, 58%, 100% { color: var(--n-dim); } 64%, 84% { color: var(--n-hot); } }
+.n-hollow span { position: relative; display: inline-block; white-space: pre; }
+.n-hollow span::after { content: attr(data-x); position: absolute; left: 0; top: 0; color: var(--n-hot); -webkit-text-fill-color: var(--n-hot); opacity: 0; pointer-events: none; animation: nFill 4.8s infinite; animation-delay: calc(var(--t) + var(--i) * .16s); }
+@keyframes nFill { 0%, 58%, 100% { opacity: 0; } 64%, 84% { opacity: 1; } }
 .nbig .n-hollow { -webkit-text-stroke: .045em var(--n-ink); -webkit-text-fill-color: unset; color: transparent; }
-.nbig .n-hollow span { animation-name: nFillBig; }
-@keyframes nFillBig { 0%, 58%, 100% { color: transparent; } 64%, 84% { color: var(--n-hot); } }
 
 /* 小字把颜色画在自己身上，名字太长时省略号才不会被盖住；大字用手画的那一笔 */
 .n-mark { position: static; padding: 0 .28em; border-radius: .5em .2em .4em .2em; background: linear-gradient(var(--n-mark), var(--n-mark)) 0 90% / 100% 68% no-repeat; animation: nMarkS 6s infinite; animation-delay: var(--t); }
 @keyframes nMarkS { 0% { background-size: 0 68%; } 10%, 100% { background-size: 100% 68%; } }
 .nbig .n-mark { position: relative; z-index: 0; padding: 0; margin: 0 .24em; background: none; animation: none; }
 .nbig .n-mark::before { content: ""; position: absolute; z-index: -1; left: -.24em; right: -.24em; top: .32em; bottom: -.02em; background: var(--n-mark); border-radius: .5em .16em .42em .2em / .3em .5em .2em .4em; transform: rotate(-1.2deg); transform-origin: 0 50%; animation: nMark 6s infinite; animation-delay: var(--t); }
-@keyframes nMark { 0% { clip-path: inset(0 100% 0 0); } 10%, 100% { clip-path: inset(0); } }
+@keyframes nMark { 0% { transform: rotate(-1.2deg) scaleX(0); } 10%, 100% { transform: rotate(-1.2deg); } }
 
 .n-goose span { display: inline-block; white-space: pre; transform-origin: 50% 100%; animation: nSquash 7s infinite; animation-delay: calc(var(--t) + var(--i) / var(--c) * 2.9s); }
 @keyframes nSquash { 0%, 9%, 100% { transform: none; } 4% { transform: scale(1.07, .8); } }
-.n-goose svg { position: absolute; left: 0; bottom: calc(100% - .42em); width: 1.15em; height: 1.15em; overflow: visible; pointer-events: none; animation: nWalk 7s linear infinite; animation-delay: var(--t); }
-.nbig .n-goose svg { width: .86em; height: .86em; bottom: calc(100% - .3em); }
-@keyframes nWalk { 0% { left: -.2em; transform: none; } 44% { left: calc(100% - .8em); transform: none; } 48% { left: calc(100% - .8em); transform: scaleX(-1); } 94% { left: -.2em; transform: scaleX(-1); } 98%, 100% { left: -.2em; transform: none; } }
+.n-goose .gw { position: absolute; left: 0; right: 0; bottom: calc(100% - .42em); height: 1.15em; font-style: normal; pointer-events: none; animation: nWalk 7s linear infinite; animation-delay: var(--t); }
+.n-goose svg { position: absolute; left: 0; bottom: 0; width: 1.15em; height: 1.15em; overflow: visible; animation: nTurn 7s linear infinite; animation-delay: var(--t); }
+.nbig .n-goose .gw { height: .86em; bottom: calc(100% - .3em); }
+.nbig .n-goose svg { width: .86em; height: .86em; }
+@keyframes nWalk { 0%, 94%, 100% { transform: translateX(-.2em); } 44%, 48% { transform: translateX(calc(100% - .8em)); } }
+@keyframes nTurn { 0%, 44%, 98%, 100% { transform: none; } 48%, 94% { transform: scaleX(-1); } }
 .n-goose g { transform-origin: 50% 100%; animation: nWaddle .36s infinite alternate ease-in-out; }
 @keyframes nWaddle { from { transform: rotate(-6deg); } to { transform: rotate(6deg) translateY(-1px); } }
 
-/* ---------- 流彩：颜色画在字上，一直往前流 ---------- */
-.n-sunset, .n-rainbow, .n-shine, .n-spark:not(.adm) > span { background: var(--g) 0 50% / 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent; animation: nStream 3.4s linear infinite; animation-delay: var(--t); }
+/* ---------- 流彩：颜色画在字上，一直往前流 ----------
+   字里的颜色每动一下都要重画，所以用 steps 限成一秒 30 次（流光有亮边，60 次），一次只挪一两个像素 */
+.n-sunset, .n-rainbow, .n-shine, .n-spark:not(.adm) > span { background: var(--g) 0 50% / 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent; animation: nStream 3.4s steps(102) infinite; animation-delay: var(--t); }
 @keyframes nStream { to { background-position: -200% 50%; } }
 .n-sunset { --g: linear-gradient(90deg, #F07A1C, #EE3D6B, #A63BD6, #EE3D6B, #F07A1C); }
-.n-rainbow { --g: linear-gradient(90deg, #E8372C, #EE8A0B, #2FA84F, #1F8FE5, #8A46E8, #E02F8C, #E8372C); animation-duration: 4.4s; }
-.n-shine { --g: linear-gradient(100deg, #C2410C 0 38%, #FFD9A0 50%, #C2410C 62% 100%); }
+.n-rainbow { --g: linear-gradient(90deg, #E8372C, #EE8A0B, #2FA84F, #1F8FE5, #8A46E8, #E02F8C, #E8372C); animation-duration: 4.4s; animation-timing-function: steps(132); }
+.n-shine { --g: linear-gradient(100deg, #C2410C 0 38%, #FFD9A0 50%, #C2410C 62% 100%); animation-timing-function: steps(204); }
 .n-spark { --g: linear-gradient(90deg, #E0457B, #F08A2C, #E0457B); padding-right: .3em; }
 html:is([data-theme="night"], [data-game="lls"]) .n-sunset { --g: linear-gradient(90deg, #FFB35C, #FF7096, #D98BFF, #FF7096, #FFB35C); }
 html:is([data-theme="night"], [data-game="lls"]) .n-rainbow { --g: linear-gradient(90deg, #FF7A6B, #FFC24D, #6BE58A, #66BEFF, #BC94FF, #FF85C2, #FF7A6B); }
@@ -68,14 +71,42 @@ html:is([data-theme="night"], [data-game="lls"]) .n-spark { --g: linear-gradient
 @keyframes nTwinkle { 0%, 100% { transform: scale(0); } 50% { transform: scale(1) rotate(90deg); } }
 
 /* 海浪：水面在字里起伏。汽水：泡泡从字里冒上去 */
-.n-sea { --wv: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2048%2034%22%20width=%22144%22%20height=%22102%22%20preserveAspectRatio=%22none%22%3E%3Cpath%20d=%22M0%2015Q6%209%2012%2015T24%2015T36%2015T48%2015V34H0Z%22%20fill=%22%231C6FD0%22/%3E%3C/svg%3E"); background: var(--wv) 0 58% / 2.4em 1.7em repeat-x, linear-gradient(#48B9D8, #48B9D8); -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent; animation: nSea 2.6s linear infinite; animation-delay: var(--t); }
+.n-sea { --wv: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2048%2034%22%20width=%22144%22%20height=%22102%22%20preserveAspectRatio=%22none%22%3E%3Cpath%20d=%22M0%2015Q6%209%2012%2015T24%2015T36%2015T48%2015V34H0Z%22%20fill=%22%231C6FD0%22/%3E%3C/svg%3E"); background: var(--wv) 0 58% / 2.4em 1.7em repeat-x, linear-gradient(#48B9D8, #48B9D8); -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent; animation: nSea 2.6s steps(39) infinite; animation-delay: var(--t); }
 html:is([data-theme="night"], [data-game="lls"]) .n-sea { --wv: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2048%2034%22%20width=%22144%22%20height=%22102%22%20preserveAspectRatio=%22none%22%3E%3Cpath%20d=%22M0%2015Q6%209%2012%2015T24%2015T36%2015T48%2015V34H0Z%22%20fill=%22%234DB7F5%22/%3E%3C/svg%3E"); background-image: var(--wv), linear-gradient(#D5F6FF, #D5F6FF); }
 @keyframes nSea { 0% { background-position: 0 52%, 0 0; } 50% { background-position: 1.2em 66%, 0 0; } 100% { background-position: 2.4em 52%, 0 0; } }
-.n-soda > span { --g: linear-gradient(90deg, #1587D6, #17B3A6, #1587D6); background: var(--g) 0 50% / 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent; animation: nStream 4s linear infinite; animation-delay: var(--t); }
+.n-soda > span { --g: linear-gradient(90deg, #1587D6, #17B3A6, #1587D6); background: var(--g) 0 50% / 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent; animation: nStream 4s steps(120) infinite; animation-delay: var(--t); }
 html:is([data-theme="night"], [data-game="lls"]) .n-soda > span { --g: linear-gradient(90deg, #8AD4FF, #8FF2DF, #8AD4FF); }
 .n-soda i { position: absolute; bottom: .2em; width: .26em; height: .26em; box-sizing: border-box; border: max(1px, .045em) solid #3BA7E0; border-radius: 50%; opacity: 0; pointer-events: none; animation: nBubble var(--d) ease-in infinite; animation-delay: calc(var(--t) + var(--w)); }
 html:is([data-theme="night"], [data-game="lls"]) .n-soda i { border-color: #BDEBFF; }
 @keyframes nBubble { 0% { transform: scale(.4); opacity: 0; } 20% { opacity: 1; } 100% { transform: translateY(-1.35em) scale(1.1); opacity: 0; } }
+
+/* 省电画法（js/flow.js 加上 flowing）：字印成遮罩，下面一条加长的彩色整块平移。
+   名字被省略号截短时没有 flowing，用上面每帧重画的老画法 */
+.flowing.flowing:not(.n-mark, .n-off) { position: relative; overflow: clip; animation: none; background: none; -webkit-mask: var(--m) 0 0 / var(--ms) no-repeat; mask: var(--m) 0 0 / var(--ms) no-repeat; }
+.flowing:not(.n-mark, .n-off)::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 400%; background: var(--g) 0 0 / 50% 100%; animation: nSlide 3.4s linear infinite; animation-delay: var(--t); }
+@keyframes nSlide { from { transform: translateX(-50%); } to { transform: none; } }
+.n-rainbow.flowing::before { animation-duration: 4.4s; }
+.n-soda > .flowing::before { animation-duration: 4s; }
+.admin-name.flowing::before { background: linear-gradient(90deg, var(--admin-1), var(--admin-2), var(--admin-1), var(--admin-2)) 0 0 / 50% 100%; animation: nSlideL 3s linear infinite; animation-delay: var(--t); }
+@keyframes nSlideL { to { transform: translateX(-50%); } }
+.n-sea.flowing.flowing { background: #48B9D8; -webkit-background-clip: border-box; background-clip: border-box; }
+html:is([data-theme="night"], [data-game="lls"]) .n-sea.flowing { background: #D5F6FF; }
+.n-sea.flowing::before { left: -2.4em; width: calc(100% + 4.8em); background: var(--wv) 0 52% / 2.4em 1.7em repeat-x; animation: nTide 2.6s linear infinite; animation-delay: var(--t); }
+@keyframes nTide { 50% { transform: translate(1.2em, -.04em); } to { transform: translateX(2.4em); } }
+/* 荧光笔同理：笔画单独一层，拉长就行 */
+.n-mark.flowing { position: relative; z-index: 0; background: none; animation: none; }
+.n-mark.flowing::before { content: ""; position: absolute; z-index: -1; left: 0; right: 0; top: 28.8%; height: 68%; background: var(--n-mark); border-radius: 0 .05em .35em .12em; transform-origin: 0 50%; animation: nWipe 6s infinite; animation-delay: var(--t); }
+/* 错位印刷：底色是第一种错法，另外两种各印一张盖上去，轮流露出来 */
+.n-off.flowing { display: inline-block; z-index: 0; animation: none; text-shadow: none; --o1: 1px 1px 0 var(--n-oa), -1px 0 0 var(--n-ob); --o2: -1px 1px 0 var(--n-oa), 1px 0 0 var(--n-ob); --o3: 1px -1px 0 var(--n-oa), -1px 1px 0 var(--n-ob); }
+.nbig .n-off.flowing { --o1: .08em .06em 0 var(--n-oa), -.06em -.03em 0 var(--n-ob); --o2: -.06em .06em 0 var(--n-oa), .08em -.02em 0 var(--n-ob); --o3: .02em -.07em 0 var(--n-oa), -.08em .05em 0 var(--n-ob); }
+.n-off.flowing::before, .n-off.flowing::after, .n-off.flowing > i { content: attr(data-x); position: absolute; left: 0; top: 0; z-index: -1; font-style: normal; color: transparent; -webkit-text-fill-color: transparent; text-shadow: var(--o1); animation: nOff1 5s steps(1) infinite; animation-delay: var(--t); }
+.n-off.flowing::after { text-shadow: var(--o2); animation-name: nOff2; }
+.n-off.flowing > i { text-shadow: var(--o3); animation-name: nOff3; }
+.n-off:not(.flowing) > i { display: none; }
+@keyframes nOff1 { 0% { opacity: 1; } 30%, 100% { opacity: 0; } }
+@keyframes nOff2 { 0% { opacity: 0; } 30% { opacity: 1; } 60%, 100% { opacity: 0; } }
+@keyframes nOff3 { 0% { opacity: 0; } 60% { opacity: 1; } 100% { opacity: 1; } }
+@keyframes nWipe { 0% { transform: scaleX(0); } 10%, 100% { transform: none; } }
 
 /* 霓虹灯：浅色下字深、光淡，夜色风下字浅、光亮 */
 .n-neon { color: var(--nt); text-shadow: 0 0 .35em rgb(var(--ng) / .5); animation: nNeon 3.6s infinite; animation-delay: var(--t); }
@@ -87,16 +118,14 @@ html:is([data-theme="night"], [data-game="lls"]) .n-neon { color: var(--nl); tex
 
 /* ---------- 管理员：流动彩色 + 买的效果 ---------- */
 .adm .admin-name { font-weight: inherit; animation-delay: var(--t); }
-.adm.n-hollow:not(.nbig *) { background: linear-gradient(90deg, var(--admin-1), var(--admin-2), var(--admin-1), var(--admin-2)) 0 50% / 200% 100%; -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; animation: shimmerText 3s linear infinite; animation-delay: var(--t); }
-.adm.n-hollow span { animation-name: nFillAdm; }
-@keyframes nFillAdm { 0%, 58%, 100% { -webkit-text-fill-color: transparent; } 64%, 84% { -webkit-text-fill-color: var(--n-ink); } }
+.adm.n-hollow:not(.nbig *) { background: linear-gradient(90deg, var(--admin-1), var(--admin-2), var(--admin-1), var(--admin-2)) 0 50% / 200% 100%; -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; animation: shimmerText 3s steps(90) infinite; animation-delay: var(--t); }
+.adm.n-hollow:not(.nbig *) span::after { color: var(--n-ink); -webkit-text-fill-color: var(--n-ink); }
 .nbig .adm.n-hollow { -webkit-text-stroke-color: var(--admin-1); animation: nStroke 3s infinite; animation-delay: var(--t); }
-.nbig .adm.n-hollow span { animation-name: nFillBig; }
 @keyframes nStroke { 50% { -webkit-text-stroke-color: var(--admin-2); } }
 /* 浅粉底上金色看不清，字换深一点的橙红，照样流动 */
 html:not([data-theme="night"], [data-game="lls"]) .adm.n-mark { --admin-1: #A8321A; --admin-2: #E0622C; }
 /* 大鹅：每个字会被踩扁，彩色要画在每个字自己身上，一个接一个流过去 */
-.adm.n-goose > span { background: linear-gradient(90deg, var(--admin-1), var(--admin-2), var(--admin-1), var(--admin-2)) 0 50% / 600% 100%; -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; animation: nSquash 7s infinite, nFlow 3s linear infinite; animation-delay: calc(var(--t) + var(--i) / var(--c) * 2.9s), calc(var(--t) - var(--i) * .3s); }
+.adm.n-goose > span { background: linear-gradient(90deg, var(--admin-1), var(--admin-2), var(--admin-1), var(--admin-2)) 0 50% / 600% 100%; -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; animation: nSquash 7s infinite, nFlow 3s steps(90) infinite; animation-delay: calc(var(--t) + var(--i) / var(--c) * 2.9s), calc(var(--t) - var(--i) * .3s); }
 @keyframes nFlow { to { background-position: 80% 50%; } }
 
 /* 商店里：上面大字，下面是平时看到的大小 */

@@ -83,6 +83,8 @@ h1, h2, h3 { margin: 0; }
 @keyframes popIn { 0% { opacity: 0; transform: scale(.6) translateY(10px); } 60% { opacity: 1; transform: scale(1.06); } 100% { transform: none; } }
 @keyframes shake { 10%, 90% { transform: translateX(-1px); } 20%, 80% { transform: translateX(3px); } 30%, 50%, 70% { transform: translateX(-6px); } 40%, 60% { transform: translateX(6px); } }
 @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(var(--accent-rgb), .45); } 70% { box-shadow: 0 0 0 9px rgba(var(--accent-rgb), 0); } 100% { box-shadow: 0 0 0 0 rgba(var(--accent-rgb), 0); } }
+/* 和 pulse 一样的圈，但只动缩放和透明度，省电 */
+@keyframes ripple { 0% { transform: none; opacity: .45; } 70%, 100% { transform: scale(var(--ps)); opacity: 0; } }
 @keyframes blink { 0%, 80%, 100% { opacity: .25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-3px); } }
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes floaty { 0%, 100% { transform: translateY(0) rotate(-4deg); } 50% { transform: translateY(-5px) rotate(4deg); } }
@@ -249,9 +251,11 @@ button.gate-foot { border: 0; background: none; font-family: inherit; cursor: po
 .status.ok { color: var(--green); }
 .status.ok i { background: var(--green); }
 .status.live { color: var(--accent-2); }
-.status.live i { background: var(--accent); animation: pulse 1.6s infinite; }
+.status.live i { background: var(--accent); }
 
-.pulse-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1.6s infinite; flex-shrink: 0; }
+.pulse-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
+.pulse-dot, .status.live i { position: relative; --ps: 3.25; }
+.pulse-dot::after, .status.live i::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--accent); animation: ripple 1.6s infinite; }
 .waiting-pill {
   display: inline-flex; align-items: center; gap: 10px; padding: 10px 18px; border-radius: 99px;
   background: var(--surface); border: 1px solid var(--border); color: var(--text-2); font-size: 14px; box-shadow: var(--shadow-sm);
@@ -416,6 +420,7 @@ button.gate-foot { border: 0; background: none; font-family: inherit; cursor: po
 
 .rank { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); padding: 6px; box-shadow: var(--shadow-sm); }
 .rank-row { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 6px 10px; border-radius: 10px; transition: background .15s; }
+.rank-row { content-visibility: auto; contain-intrinsic-size: auto 52px; } /* 滚出屏幕的行不画 */
 .rank-row:hover { background: var(--bg-2); }
 .rank-row.me { background: var(--accent-soft); }
 .rank-row.skeleton { height: 52px; margin: 4px; background: linear-gradient(90deg, var(--bg-2) 0, var(--bg-3) 40%, var(--bg-2) 80%); background-size: 800px 100%; animation: shimmer 1.4s infinite linear; }
@@ -552,8 +557,9 @@ button.gate-foot { border: 0; background: none; font-family: inherit; cursor: po
 }
 .pod-right .pod-info { flex-direction: row-reverse; padding: 7px 7px 7px 14px; text-align: right; }
 .pod.turn .pod-info { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(var(--accent-rgb), .22), 0 0 26px rgba(var(--accent-rgb), .22); }
-.pod.turn .avatar { animation: pulse 1.6s infinite; }
-.pod-avatar { position: relative; flex-shrink: 0; }
+.pod.turn .avatar, html[data-theme="night"] .pod.turn .avatar { box-shadow: none; }
+.pod-avatar { position: relative; flex-shrink: 0; isolation: isolate; --ps: 1.45; }
+.pod.turn .pod-avatar::before { content: ""; position: absolute; z-index: -1; inset: 0; border-radius: 50%; background: var(--accent); animation: ripple 1.6s infinite; }
 .pod-avatar .avatar { width: 40px; height: 40px; font-size: 16px; }
 /* 剩余张数：一张小牌背，写着还剩几张 */
 .pod-cnt {
@@ -881,22 +887,20 @@ details.adv[open] summary { margin-bottom: 12px; color: var(--text); }
 .gate-corner { position: absolute; top: 14px; right: 14px; z-index: 2; }
 
 /* ========== 管理员特效 ========== */
-@property --ring { syntax: '<angle>'; initial-value: 0deg; inherits: false; }
-@keyframes ringSpin { to { --ring: 360deg; } }
 @keyframes shimmerText { from { background-position: 0% 50%; } to { background-position: 200% 50%; } }
 .admin-name {
   background: linear-gradient(90deg, var(--admin-1), var(--admin-2), var(--admin-1), var(--admin-2));
   background-size: 200% 100%; -webkit-background-clip: text; background-clip: text;
   color: transparent !important; -webkit-text-fill-color: transparent; font-weight: 700;
-  animation: shimmerText 3s linear infinite;
+  animation: shimmerText 3s steps(90) infinite;
 }
 .avatar.is-admin {
-  border: 2px solid transparent;
-  background: var(--avatar-bg) padding-box, conic-gradient(from var(--ring), var(--admin-1), var(--admin-2), var(--admin-1)) border-box;
+  border: 2px solid transparent; position: relative; isolation: isolate; background: none;
   box-shadow: 0 0 12px rgba(var(--admin-glow), .45);
-  animation: ringSpin 3s linear infinite;
 }
-.pod.turn .avatar.is-admin { animation: pulse 1.6s infinite, ringSpin 3s linear infinite; }
+.avatar.is-admin::before, .avatar.is-admin::after { content: ""; position: absolute; z-index: -1; border-radius: 50%; }
+.avatar.is-admin::before { inset: -2px; background: conic-gradient(var(--admin-1), var(--admin-2), var(--admin-1)); animation: spin 3s linear infinite; }
+.avatar.is-admin::after { inset: 0; background: var(--avatar-bg); }
 .admin-tag {
   display: inline-flex; align-items: center; gap: 3px; height: 18px; padding: 0 7px 0 5px; border-radius: 99px; flex-shrink: 0;
   font-size: 11px; line-height: 1; color: #fff; vertical-align: middle; margin-left: 4px;
@@ -1181,8 +1185,10 @@ textarea#annText { height: 84px; padding: 10px 12px; resize: vertical; line-heig
 .title-tag.t1 { background: #F4E4D6; color: #8B5430; }
 .title-tag.t2 { background: #E6EAF0; color: #4D5A6B; }
 .title-tag.t3 { background: linear-gradient(90deg, #FFE391, #FFC753); color: #5C3B00; }
-.title-tag.t4 { background: linear-gradient(90deg, #7C5CFC, #E0489B, #EE6A35, #7C5CFC); background-size: 300% 100%; color: #fff; animation: tagFlow 6s linear infinite; }
-@keyframes tagFlow { to { background-position: -300% 0; } }
+.title-tag.t4 { position: relative; isolation: isolate; overflow: hidden; color: #fff; }
+/* 省电：颜色画在加长的底上整块平移，不用每帧重画 */
+.title-tag.t4::before { content: ""; position: absolute; z-index: -1; inset: 0 auto 0 0; width: 600%; background: linear-gradient(90deg, #7C5CFC, #E0489B, #EE6A35, #7C5CFC) 0 0 / 50% 100%; animation: tagFlow 3s linear infinite; }
+@keyframes tagFlow { from { transform: translateX(-50%); } to { transform: none; } }
 .modal-box.ach { width: min(680px, 100%); max-width: none; max-height: min(84vh, 780px); display: flex; flex-direction: column; gap: 12px; }
 .ach-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .ach-wear { display: flex; align-items: center; gap: 10px; min-height: 26px; font-size: 13px; }
@@ -1315,6 +1321,7 @@ textarea#annText { height: 84px; padding: 10px 12px; resize: vertical; line-heig
   .top-pods { gap: 4px; }
   .pod-info { max-width: 100%; gap: 8px; padding: 5px 10px 5px 5px; }
   .pod-right .pod-info { padding: 5px 5px 5px 10px; }
+  .pod-avatar { --ps: 1.6; }
   .pod-avatar .avatar { width: 30px; height: 30px; font-size: 13px; }
   .pod-cnt { width: 17px; height: 22px; right: -7px; bottom: -5px; border-radius: 3.5px; font-size: 10px; }
   .pod-name { font-size: 12px; }
