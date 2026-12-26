@@ -14,6 +14,8 @@ html[data-theme="night"] .f-overlap path + path { mix-blend-mode: normal; opacit
 .f-rain .drop:nth-child(3) { animation-delay: calc(var(--t) - .74s) !important; }
 .f-rain .drop:nth-child(4) { animation-delay: calc(var(--t) - .2s) !important; }
 .f-rain .drop:nth-child(5) { animation-delay: calc(var(--t) - 1s) !important; }
+.eqb { transform-origin: 0 0; animation: frEq var(--d) ease-in-out infinite alternate; animation-delay: calc(var(--t) + var(--w)); }
+@keyframes frEq { 0% { transform: scaleY(.18); } 40% { transform: scaleY(.75); } 60% { transform: scaleY(.4); } 100% { transform: scaleY(1); } }
 .f-phones .late { animation-delay: calc(var(--t) - 1.35s) !important; }
 .f-cat .zz > path { animation: frZz 3s ease-in-out infinite; animation-delay: var(--t); }
 .f-cat .zz > path + path { animation-delay: calc(var(--t) - 2.2s); }

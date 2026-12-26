@@ -128,6 +128,16 @@ const goose = {
   k2: p(beak, `fill="${CLAY2}"`) + dot(41, 77, 2.600, INK, 3.600) + dot(59, 77, 2.600, INK, 3.600) + p('M17 93C32 101 68 101 83 93', ln(3)),
 };
 
+/* ---------- 会动的：流彩、星空、锦鲤（排版和动画在 skins.css） ---------- */
+const flow = { s: solid('#5A3FCB', '#EE3B63') };
+const NIGHT = { s: solid('#DCE7FF', '#FFA3B5'), k: `<path d="M66 32A34 34 0 1 0 84 80A28 28 0 0 1 66 32Z" fill="#FFE9A8"/><path d="M76 44l2.500 7 7 2.500-7 2.500-2.500 7-2.500-7-7-2.500 7-2.500Z" fill="#fff"/>${dot(18, 20, 1.700, '#fff')}${dot(84, 22, 1.900, '#FFE9A8')}${dot(20, 118, 1.700, '#BFD4FF')}${dot(82, 116, 1.900, '#fff')}${dot(48, 126, 1.300, '#fff')}` };
+const fish = (c) => `<path d="M22 7L30 1L33 8ZM22 21L30 27L33 20Z" fill="${c}" opacity=".55"/><path d="M42 14C50 6 58 4 62 5C58 10 58 18 62 23C58 24 50 22 42 14Z" fill="${c}" opacity=".75"/><path d="M3 14C8 5 24 3 48 14C24 25 8 23 3 14Z" fill="#FFFDF8"/><path d="M13 7.500C18 5.500 23 5.800 26 6.800C26 11 20 13 14 12ZM29 20.500C31 15 37 11 44 12.500L48 14C42 17 36 19.500 29 20.500Z" fill="${c}"/>${dot(8.500, 10.500, 1.300, '#222')}${dot(8.500, 17.500, 1.300, '#222')}`;
+const koi = {
+  s: solid('#1E3B4C', '#D93A25'),
+  f: [58, 76, 96, 116].map((y, i) => p(`M${-10 + i * 7} ${y}q12-7 24 0t24 0t24 0t24 0t24 0`, `fill="none" stroke="#fff" stroke-width="2.200" stroke-linecap="round" opacity="${.75 - i * .1}" stroke-dasharray="${26 + i * 6} ${15 + i * 4}"`)).join(''),
+  k: g('translate(50 70)', [['', '#F0502B'], ['rotate(180)', '#2B3440']].map(([t, c]) => g(`${t} translate(-32 -34) rotate(-8 32 14)`, fish(c))).join('')),
+};
+
 /* ---------- 写成样式 ---------- */
 export const SKINS = {
   line: { name: '细线', desc: '一根细边、几笔线条，牌背是一枚走着的表' },
@@ -136,10 +146,13 @@ export const SKINS = {
   overlap: { name: '叠色', desc: '两层颜色错开印，像复古印刷' },
   doodle: { name: '涂鸦', desc: '黑猫、蘑菇、小芽、小鱼，都是手画的' },
   cat: { name: '黑猫', desc: '爪子伸进来捣乱，牌背会眨眼' },
+  flow: { name: '流彩', desc: '彩色的边一直在转，牌背整张都是' },
+  star: { name: '星空', desc: '星星一闪一闪，偶尔划过一颗流星' },
+  koi: { name: '锦鲤', desc: '红牌游红鲤，黑牌游黑鲤，牌背两条追着绕圈' },
   goose: { name: '大鹅', desc: '探头偷看你的牌，牌背一直盯着你' },
 };
 // 每张图一个 CSS 变量：s0-s3 角上的小花色，m0-m3 小牌用的，b0-b3 右下角的大花色，f 牌面图案（fr 红色花色的），
 // j1 小王、j2 大王，k 牌背、k2 牌背上会动的一层（km 小牌用的），n 剩余张数
-const ART = { line, type, block, overlap, doodle, cat, goose };
+const ART = { line, type, block, overlap, doodle, cat, goose, flow, star: NIGHT, koi };
 const css = Object.entries(ART).map(([key, a]) => `[data-skin="${key}"]{${Object.entries(a).flatMap(([k, v]) => (Array.isArray(v) ? v.map((x, i) => `--${k}${i}:${x}`) : v ? [`--${k}:${(k === 'n' ? plate : face)(v)}`] : [])).join(';')}}`).join('\n');
-document.head.append(Object.assign(document.createElement('style'), { textContent: css }));
+document.head.append(Object.assign(document.createElement('style'), { textContent: `${css}\n[data-skin="koi"]{--fishr:${uri(64, 28, fish('#F0502B'))};--fishb:${uri(64, 28, fish('#2B3440'))}}` }));

@@ -7,6 +7,8 @@ html[data-theme="night"], html[data-game="lls"] { --n-ink: #F3EDDF; --n-hot: #F0
 .ls-name > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* 鹅站在字上面，不能被省略号那一层裁掉 */
 .nmt:has(.n-goose), .rn:has(.n-goose), .seat-name:has(.n-goose), .ls-name:has(.n-goose), .ls-name > span:has(.n-goose), .lc-name:has(.n-goose), .uc-name:has(.n-goose) { overflow-x: clip; overflow-y: visible; }
+.nmt:has(.n-spark), .rn:has(.n-spark), .seat-name:has(.n-spark), .ls-name:has(.n-spark), .ls-name > span:has(.n-spark), .lc-name:has(.n-spark), .uc-name:has(.n-spark) { overflow-x: clip; overflow-y: visible; }
+.nmt:has(.n-neon), .rn:has(.n-neon), .seat-name:has(.n-neon), .ls-name:has(.n-neon), .ls-name > span:has(.n-neon), .lc-name:has(.n-neon), .uc-name:has(.n-neon) { overflow-x: clip; overflow-y: visible; }
 
 .t-coral { --c1: #D8432F; --c2: #F3A93C; } .t-sea { --c1: #2463C4; --c2: #17A3B8; } .t-pine { --c1: #1E8455; --c2: #86A81E; }
 .t-berry { --c1: #CF2F6E; --c2: #F0795B; } .t-grape { --c1: #6A3FC0; --c2: #CF4FA6; } .t-ink { --c1: #37342E; --c2: #A29A88; }
@@ -47,6 +49,30 @@ html:is([data-theme="night"], [data-game="lls"]) .t-grape { --c1: #BFA0FF; --c2:
 @keyframes nWalk { 0% { left: -.2em; transform: none; } 44% { left: calc(100% - .8em); transform: none; } 48% { left: calc(100% - .8em); transform: scaleX(-1); } 94% { left: -.2em; transform: scaleX(-1); } 98%, 100% { left: -.2em; transform: none; } }
 .n-goose g { transform-origin: 50% 100%; animation: nWaddle .36s infinite alternate ease-in-out; }
 @keyframes nWaddle { from { transform: rotate(-6deg); } to { transform: rotate(6deg) translateY(-1px); } }
+
+/* ---------- 流彩：颜色画在字上，一直往前流 ---------- */
+.n-sunset, .n-rainbow, .n-shine, .n-spark:not(.adm) > span { background: var(--g) 0 50% / 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent; animation: nStream 3.4s linear infinite; animation-delay: var(--t); }
+@keyframes nStream { to { background-position: -200% 50%; } }
+.n-sunset { --g: linear-gradient(90deg, #F07A1C, #EE3D6B, #A63BD6, #EE3D6B, #F07A1C); }
+.n-rainbow { --g: linear-gradient(90deg, #E8372C, #EE8A0B, #2FA84F, #1F8FE5, #8A46E8, #E02F8C, #E8372C); animation-duration: 4.4s; }
+.n-shine { --g: linear-gradient(100deg, #C2410C 0 38%, #FFD9A0 50%, #C2410C 62% 100%); }
+.n-spark { --g: linear-gradient(90deg, #E0457B, #F08A2C, #E0457B); padding-right: .3em; }
+html:is([data-theme="night"], [data-game="lls"]) .n-sunset { --g: linear-gradient(90deg, #FFB35C, #FF7096, #D98BFF, #FF7096, #FFB35C); }
+html:is([data-theme="night"], [data-game="lls"]) .n-rainbow { --g: linear-gradient(90deg, #FF7A6B, #FFC24D, #6BE58A, #66BEFF, #BC94FF, #FF85C2, #FF7A6B); }
+html:is([data-theme="night"], [data-game="lls"]) .n-shine { --g: linear-gradient(100deg, #F59A5B 0 38%, #FFFFFF 50%, #F59A5B 62% 100%); }
+html:is([data-theme="night"], [data-game="lls"]) .n-spark { --g: linear-gradient(90deg, #FF9DBB, #FFCB85, #FF9DBB); }
+.n-spark svg { position: absolute; width: .5em; height: .5em; left: -.08em; top: -.02em; overflow: visible; pointer-events: none; transform: scale(0); animation: nTwinkle 1.9s ease-in-out infinite; animation-delay: var(--t); }
+.n-spark svg:nth-of-type(2) { left: 46%; top: -.12em; animation-delay: calc(var(--t) - .7s); }
+.n-spark svg:nth-of-type(3) { left: auto; right: -.06em; top: .78em; animation-delay: calc(var(--t) - 1.3s); }
+@keyframes nTwinkle { 0%, 100% { transform: scale(0); } 50% { transform: scale(1) rotate(90deg); } }
+
+/* 霓虹灯：浅色下字深、光淡，夜色风下字浅、光亮 */
+.n-neon { color: var(--nt); text-shadow: 0 0 .35em rgb(var(--ng) / .5); animation: nNeon 3.6s infinite; animation-delay: var(--t); }
+html:is([data-theme="night"], [data-game="lls"]) .n-neon { color: var(--nl); text-shadow: 0 0 .1em rgb(var(--ng)), 0 0 .35em rgb(var(--ng) / .95), 0 0 .7em rgb(var(--ng) / .8); }
+@keyframes nNeon { 0%, 41%, 45%, 49%, 100% { opacity: 1; } 43% { opacity: .35; } 47% { opacity: .55; } }
+.n-neon.t-pink { --nt: #D6237F; --nl: #FFE6F4; --ng: 255 58 160; } .n-neon.t-cyan { --nt: #07889A; --nl: #E0FCFF; --ng: 20 200 222; }
+.n-neon.t-blue { --nt: #1F66E0; --nl: #E4EEFF; --ng: 60 130 255; } .n-neon.t-green { --nt: #16883F; --nl: #E4FFEA; --ng: 40 205 95; }
+.n-neon.t-grape { --nt: #7A35DC; --nl: #F2E8FF; --ng: 155 85 255; } .n-neon.t-orange { --nt: #D3560A; --nl: #FFF0E0; --ng: 255 130 30; }
 
 /* ---------- 管理员：流动彩色 + 买的效果 ---------- */
 .adm .admin-name { font-weight: inherit; animation-delay: var(--t); }

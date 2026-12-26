@@ -17,7 +17,7 @@
 [data-skin] .card[data-s]:not(.wild) .cc i { width: calc(var(--cw) * .5); height: calc(var(--cw) * .5); background-image: var(--sb); }
 [data-skin] .card.joker .cc { display: none; }
 [data-skin] .card.joker::before { background-image: var(--j1); }
-[data-skin] .card.joker.red::before { background-image: var(--j2); }
+[data-skin] .card.joker:where(.red)::before { background-image: var(--j2); }
 [data-skin] .card.back { border-width: 1px; box-shadow: 0 0 0 1px rgba(20, 20, 19, .06), -1px 1px 3px rgba(20, 20, 19, .12); }
 [data-skin] .card.back::before { background-image: var(--k); }
 [data-skin] .card.back * { animation-delay: var(--t, 0s); }
@@ -75,6 +75,46 @@
 [data-skin="goose"] .card.back::after { content: ""; background-image: var(--k2); transform-origin: 50% 62%; animation: skHonk 6.4s infinite; animation-delay: var(--t, 0s); }
 [data-skin="goose"] .pod-cnt { --pc: #fff; --pi: #D9653F; }
 
+/* ---------- 会动的牌面：只动 transform 和 opacity，手里牌多也不卡 ---------- */
+:is([data-skin="flow"], [data-skin="star"], [data-skin="koi"]) .card:not(.wild, .custom) { overflow: hidden; }
+:is([data-skin="flow"], [data-skin="star"], [data-skin="koi"]) .card:not(.wild, .custom)::after { content: ""; }
+
+/* 流彩：底下一大块彩色在转，上面盖一张白纸，只露出一圈边 */
+[data-skin="flow"] .card:not(.wild, .custom) { border-color: transparent; background: #fff; color: #5A3FCB; }
+[data-skin="flow"] .card.red:not(.wild, .custom, .back) { color: #EE3B63; }
+[data-skin="flow"] .card:not(.wild, .custom)::before { inset: 50% auto auto 50%; width: 210%; aspect-ratio: 1; margin: -105% 0 0 -105%; border-radius: 0; background: conic-gradient(#FF6B57, #FF5C9A, #9B6BFF, #4C9DFF, #2FD0B5, #FFC54D, #FF6B57); animation: skTick 4s linear infinite; animation-delay: var(--t, 0s); }
+[data-skin="flow"] .card:not(.wild, .custom)::after { inset: 1.5px; border-radius: calc(var(--cw) * .095); background: #fff; }
+[data-skin="flow"] .card.mini:not(.wild, .custom)::after { inset: 1px; border-radius: 3px; }
+[data-skin="flow"] .card.back::after { inset: 11%; border: 1.5px solid rgba(255, 255, 255, .85); border-radius: calc(var(--cw) * .08); background: none; }
+[data-skin="flow"] .card.mini.back::after { inset: 14%; }
+[data-skin="flow"] .card.joker .cc, [data-skin="star"] .card.joker .cc { display: block; color: inherit; }
+[data-skin="flow"] .pod-cnt { --pc: #C45BD6; --n: linear-gradient(135deg, #E8503C, #A846C4 55%, #3A7FE0); --pi: #fff; }
+
+/* 星空 */
+[data-skin="star"] .card:not(.wild, .custom) { border-color: #4A4F92; background: linear-gradient(170deg, #141B3C, #2B2F6B 60%, #5A3F86); color: #DCE7FF; }
+[data-skin="star"] .card.red:not(.wild, .custom, .back) { color: #FFA3B5; }
+[data-skin="star"] .card:not(.wild, .custom, .back)::before { background: radial-gradient(circle at 72% 16%, #fff 0 1.1px, transparent 1.7px), radial-gradient(circle at 46% 32%, #FFE9A8 0 1.4px, transparent 2px), radial-gradient(circle at 16% 60%, #fff 0 1.3px, transparent 1.9px), radial-gradient(circle at 36% 80%, #BFD4FF 0 1px, transparent 1.6px), radial-gradient(circle at 12% 92%, #FFE9A8 0 1px, transparent 1.6px), radial-gradient(circle at 88% 46%, #fff 0 1px, transparent 1.6px); }
+[data-skin="star"] .card:not(.wild, .custom, .mini)::before { animation: skTwinkle 2.2s ease-in-out infinite alternate; animation-delay: calc(var(--t, 0s) - var(--i, 0) * .7s); }
+[data-skin="star"] .card:not(.wild, .custom)::after { inset: 6% auto auto -40%; width: 46%; height: 1.5px; background: linear-gradient(90deg, transparent, #fff); opacity: 0; animation: skShoot 5.2s ease-in infinite; animation-delay: calc(var(--t, 0s) - var(--i, 0) * 1.9s); }
+[data-skin="star"] .card.mini::after { animation: none; }
+[data-skin="star"] .pod-cnt { --pc: #2B2F6B; --pi: #FFE9A8; }
+
+/* 锦鲤 */
+[data-skin="koi"] .card:not(.wild, .custom) { border-color: #8CCBC8; background: linear-gradient(180deg, #F4FBF9 0 26%, #BFE6E0 60%, #7CC7C6); color: #1E3B4C; }
+[data-skin="koi"] .card.red:not(.wild, .custom, .back) { color: #D93A25; }
+[data-skin="koi"] .card .cc { display: none; }
+[data-skin="koi"] .card:not(.wild, .custom, .back)::before { background-image: var(--f); animation: skRipple 3.4s ease-in-out infinite alternate; animation-delay: var(--t, 0s); }
+[data-skin="koi"] .card:not(.wild, .custom, .back)::after { inset: 58% auto auto 0; width: 62%; height: 26%; background: var(--fishb) center / contain no-repeat; animation: skSwim 6.5s ease-in-out infinite; animation-delay: calc(var(--t, 0s) - var(--i, 0) * 1.4s); }
+[data-skin="koi"] .card.red:not(.wild, .custom, .back)::after { background-image: var(--fishr); }
+[data-skin="koi"] .card.mini:not(.back)::before { animation: none; }
+[data-skin="koi"] .card.back { border-color: #8CCBC8; background: radial-gradient(circle, #D6F1EC, #6DBFC0); }
+[data-skin="koi"] .card.back::before { animation: skTick 9s linear infinite; animation-delay: var(--t, 0s); }
+[data-skin="koi"] .pod-cnt { --pc: #BFE6E0; --pi: #1E3B4C; }
+
+@keyframes skTwinkle { from { opacity: .25; } to { opacity: 1; } }
+@keyframes skShoot { 0%, 66% { transform: rotate(28deg) translateX(0); opacity: 0; } 70% { opacity: 1; } 86%, 100% { transform: rotate(28deg) translateX(420%); opacity: 0; } }
+@keyframes skRipple { from { transform: translateX(-5%) scaleX(1.1); } to { transform: translateX(5%) scaleX(1.1); } }
+@keyframes skSwim { 0%, 100% { transform: translate(-12%, 20%) scaleX(-1) rotate(4deg); } 42% { transform: translate(72%, -22%) scaleX(-1) rotate(10deg); } 48% { transform: translate(76%, -10%) scaleX(.1); } 54% { transform: translate(72%, 6%) rotate(6deg); } 92% { transform: translate(-14%, 42%) rotate(-4deg); } 97% { transform: translate(-18%, 34%) scaleX(.1); } }
 @keyframes skTick { to { transform: rotate(360deg); } }
 @keyframes skBlink { 0%, 93%, 97%, 100% { transform: none; } 95% { transform: scaleY(.08); } }
 @keyframes skHonk { 0%, 84%, 88%, 92%, 100% { transform: none; } 86%, 90% { transform: scale(1.05, 1.16); } }

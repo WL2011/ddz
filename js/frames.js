@@ -38,6 +38,11 @@ const GOSLING = `${line('M98 34v4M103 34v4', 2.2, 'style="stroke:#E98A5B"')}<pat
 const walk = (deg, body, sec) => `<g transform="rotate(${deg} 100 100)"><g ${move('frWalk', sec, '100px 38px')}>${body}</g></g>`;
 const GEESE = `<g style="animation:frSpin 26s linear infinite">${walk(38, GOOSE.replace(/stroke-width="2.6"/, 'stroke-width="2.6" style="stroke:#E98A5B"'), 0.9)}${walk(6, GOSLING, 0.56)}${walk(-13, GOSLING, 0.52)}${walk(-42, GOSLING, 0.34)}</g>`;
 
+// ---------- 动感 ----------
+const EQ = Array.from({ length: 44 }, (_, i) => { // 一圈跳动的彩条，长短和快慢看着乱，其实每次都一样
+  const r = (n) => ((Math.sin((i + 1) * n) * 43758.5453) % 1 + 1) % 1, a = (i * 360) / 44;
+  return `<g transform="translate(100 100) rotate(${a.toFixed(2)}) translate(0 -66) scale(1 -1)"><rect class="eqb" x="-2.600" width="5.200" height="${(20 + r(12.9898) * 12).toFixed(1)}" rx="2.600" fill="hsl(${Math.round(a + 340) % 360} 66% 63%)" style="--d:${(.45 + r(78.233) * .5).toFixed(2)}s;--w:-${(r(37.719) * 2).toFixed(2)}s"/></g>`;
+}).join('');
 export const FRAMES = {
   cookie: { name: '曲奇', desc: '一圈软软的波浪边', series: 'block', art: () => shape(wavy((d) => 80 + 5 * cos(d * 10)), '#A9BFA6', 40) },
   clover: { name: '四叶', desc: '四片叶子，转得很慢', series: 'block', art: () => shape(wavy((d) => 78 + 11 * cos(d * 4)), '#A7BDD4', 50) },
@@ -52,9 +57,10 @@ export const FRAMES = {
   rain: { name: '小雨云', desc: '只下在你一个人头上', series: 'pal', art: () => RAIN },
   phones: { name: '耳机', desc: '听歌呢，别吵', series: 'pal', art: () => PHONES },
   cat: { name: '打盹猫', desc: '睡着了，偶尔睁一只眼看看你', series: 'pal', art: () => CAT },
+  eq: { name: '音浪', desc: '一圈彩条跟着节奏跳，停不下来', series: 'live', art: () => EQ },
   geese: { name: '遛鹅', desc: '大鹅带着三只小鹅绕圈散步，最后一只总是跟不上', series: 'pal', art: () => GEESE },
 };
-export const SERIES = { block: '色块', line: '细线', pal: '小家伙' };
+export const SERIES = { block: '色块', line: '细线', pal: '小家伙', live: '动感' };
 export const frameHtml = (key) => {
   const f = FRAMES[key];
   if (!f) return '';
