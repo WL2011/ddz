@@ -437,19 +437,21 @@ language sql immutable as $$
   select x.kind, x.k, x.price, x.ord from (values
     ('frame', 'cookie', 5000, 1), ('frame', 'clover', 8000, 2), ('frame', 'sun', 12000, 3), ('frame', 'overlap', 20000, 4),
     ('frame', 'offset', 30000, 5), ('frame', 'gap', 40000, 6), ('frame', 'quote', 55000, 7), ('frame', 'tick', 80000, 8),
-    ('frame', 'sprout', 150000, 9), ('frame', 'rain', 250000, 10), ('frame', 'eq', 300000, 11), ('frame', 'phones', 400000, 12),
-    ('frame', 'cat', 800000, 13), ('frame', 'geese', 2000000, 14), ('skin', 'block', 8000, 15), ('skin', 'overlap', 20000, 16),
-    ('skin', 'line', 35000, 17), ('skin', 'type', 60000, 18), ('skin', 'doodle', 300000, 19), ('skin', 'flow', 500000, 20),
-    ('skin', 'star', 700000, 21), ('skin', 'cat', 900000, 22), ('skin', 'koi', 1500000, 23), ('skin', 'goose', 2200000, 24),
-    ('boom', 'confetti', 10000, 25), ('boom', 'blocks', 25000, 26), ('boom', 'scribble', 40000, 27), ('boom', 'ripple', 70000, 28),
-    ('boom', 'paw', 400000, 29), ('boom', 'geese', 1000000, 30), ('boom', 'dino', 2500000, 31), ('toss', 'slipper', 3000, 32),
-    ('toss', 'duck', 6000, 33), ('toss', 'fish', 8000, 34), ('toss', 'poop', 12000, 35), ('toss', 'balloon', 20000, 36),
-    ('toss', 'cake', 30000, 37), ('toss', 'cactus', 50000, 38), ('toss', 'goose', 500000, 39), ('name', 'tone-coral', 10000, 40),
-    ('name', 'tone-sea', 10000, 41), ('name', 'tone-pine', 10000, 42), ('name', 'tone-berry', 10000, 43), ('name', 'tone-grape', 10000, 44),
-    ('name', 'tone-ink', 10000, 45), ('name', 'wave', 30000, 46), ('name', 'off', 50000, 47), ('name', 'hollow', 80000, 48),
-    ('name', 'sunset', 100000, 49), ('name', 'shine', 120000, 50), ('name', 'mark', 150000, 51), ('name', 'neon-pink', 200000, 52),
-    ('name', 'neon-cyan', 200000, 53), ('name', 'neon-blue', 200000, 54), ('name', 'neon-green', 200000, 55), ('name', 'neon-grape', 200000, 56),
-    ('name', 'neon-orange', 200000, 57), ('name', 'rainbow', 250000, 58), ('name', 'spark', 400000, 59), ('name', 'goose', 1500000, 60)
+    ('frame', 'sprout', 150000, 9), ('frame', 'ripple', 200000, 10), ('frame', 'rain', 250000, 11), ('frame', 'eq', 300000, 12),
+    ('frame', 'phones', 400000, 13), ('frame', 'cat', 800000, 14), ('frame', 'geese', 2000000, 15), ('skin', 'block', 8000, 16),
+    ('skin', 'overlap', 20000, 17), ('skin', 'line', 35000, 18), ('skin', 'type', 60000, 19), ('skin', 'doodle', 300000, 20),
+    ('skin', 'flow', 500000, 21), ('skin', 'holo', 600000, 22), ('skin', 'star', 700000, 23), ('skin', 'snow', 800000, 24),
+    ('skin', 'cat', 900000, 25), ('skin', 'dusk', 1200000, 26), ('skin', 'goose', 2200000, 27), ('skin', 'koi', 2500000, 28),
+    ('boom', 'confetti', 10000, 29), ('boom', 'blocks', 25000, 30), ('boom', 'scribble', 40000, 31), ('boom', 'ripple', 70000, 32),
+    ('boom', 'paw', 400000, 33), ('boom', 'geese', 1000000, 34), ('boom', 'dino', 2500000, 35), ('toss', 'slipper', 3000, 36),
+    ('toss', 'duck', 6000, 37), ('toss', 'fish', 8000, 38), ('toss', 'poop', 12000, 39), ('toss', 'balloon', 20000, 40),
+    ('toss', 'cake', 30000, 41), ('toss', 'cactus', 50000, 42), ('toss', 'goose', 500000, 43), ('name', 'tone-coral', 10000, 44),
+    ('name', 'tone-sea', 10000, 45), ('name', 'tone-pine', 10000, 46), ('name', 'tone-berry', 10000, 47), ('name', 'tone-grape', 10000, 48),
+    ('name', 'tone-ink', 10000, 49), ('name', 'wave', 30000, 50), ('name', 'off', 50000, 51), ('name', 'hollow', 80000, 52),
+    ('name', 'sunset', 100000, 53), ('name', 'shine', 120000, 54), ('name', 'mark', 150000, 55), ('name', 'sea', 180000, 56),
+    ('name', 'neon-pink', 200000, 57), ('name', 'neon-cyan', 200000, 58), ('name', 'neon-blue', 200000, 59), ('name', 'neon-green', 200000, 60),
+    ('name', 'neon-grape', 200000, 61), ('name', 'neon-orange', 200000, 62), ('name', 'rainbow', 250000, 63), ('name', 'soda', 300000, 64),
+    ('name', 'spark', 400000, 65), ('name', 'goose', 1500000, 66)
   ) x(kind, k, price, ord)
 $$;
 create or replace function public._hub_owns(u uuid, p_kind text, p_k text) returns boolean

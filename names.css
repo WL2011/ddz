@@ -8,6 +8,7 @@ html[data-theme="night"], html[data-game="lls"] { --n-ink: #F3EDDF; --n-hot: #F0
 /* 鹅站在字上面，不能被省略号那一层裁掉 */
 .nmt:has(.n-goose), .rn:has(.n-goose), .seat-name:has(.n-goose), .ls-name:has(.n-goose), .ls-name > span:has(.n-goose), .lc-name:has(.n-goose), .uc-name:has(.n-goose) { overflow-x: clip; overflow-y: visible; }
 .nmt:has(.n-spark), .rn:has(.n-spark), .seat-name:has(.n-spark), .ls-name:has(.n-spark), .ls-name > span:has(.n-spark), .lc-name:has(.n-spark), .uc-name:has(.n-spark) { overflow-x: clip; overflow-y: visible; }
+.nmt:has(.n-soda), .rn:has(.n-soda), .seat-name:has(.n-soda), .ls-name:has(.n-soda), .ls-name > span:has(.n-soda), .lc-name:has(.n-soda), .uc-name:has(.n-soda) { overflow-x: clip; overflow-y: visible; }
 .nmt:has(.n-neon), .rn:has(.n-neon), .seat-name:has(.n-neon), .ls-name:has(.n-neon), .ls-name > span:has(.n-neon), .lc-name:has(.n-neon), .uc-name:has(.n-neon) { overflow-x: clip; overflow-y: visible; }
 
 .t-coral { --c1: #D8432F; --c2: #F3A93C; } .t-sea { --c1: #2463C4; --c2: #17A3B8; } .t-pine { --c1: #1E8455; --c2: #86A81E; }
@@ -65,6 +66,16 @@ html:is([data-theme="night"], [data-game="lls"]) .n-spark { --g: linear-gradient
 .n-spark svg:nth-of-type(2) { left: 46%; top: -.12em; animation-delay: calc(var(--t) - .7s); }
 .n-spark svg:nth-of-type(3) { left: auto; right: -.06em; top: .78em; animation-delay: calc(var(--t) - 1.3s); }
 @keyframes nTwinkle { 0%, 100% { transform: scale(0); } 50% { transform: scale(1) rotate(90deg); } }
+
+/* 海浪：水面在字里起伏。汽水：泡泡从字里冒上去 */
+.n-sea { --wv: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2048%2034%22%20width=%22144%22%20height=%22102%22%20preserveAspectRatio=%22none%22%3E%3Cpath%20d=%22M0%2015Q6%209%2012%2015T24%2015T36%2015T48%2015V34H0Z%22%20fill=%22%231C6FD0%22/%3E%3C/svg%3E"); background: var(--wv) 0 58% / 2.4em 1.7em repeat-x, linear-gradient(#48B9D8, #48B9D8); -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent; animation: nSea 2.6s linear infinite; animation-delay: var(--t); }
+html:is([data-theme="night"], [data-game="lls"]) .n-sea { --wv: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2048%2034%22%20width=%22144%22%20height=%22102%22%20preserveAspectRatio=%22none%22%3E%3Cpath%20d=%22M0%2015Q6%209%2012%2015T24%2015T36%2015T48%2015V34H0Z%22%20fill=%22%234DB7F5%22/%3E%3C/svg%3E"); background-image: var(--wv), linear-gradient(#D5F6FF, #D5F6FF); }
+@keyframes nSea { 0% { background-position: 0 52%, 0 0; } 50% { background-position: 1.2em 66%, 0 0; } 100% { background-position: 2.4em 52%, 0 0; } }
+.n-soda > span { --g: linear-gradient(90deg, #1587D6, #17B3A6, #1587D6); background: var(--g) 0 50% / 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent; animation: nStream 4s linear infinite; animation-delay: var(--t); }
+html:is([data-theme="night"], [data-game="lls"]) .n-soda > span { --g: linear-gradient(90deg, #8AD4FF, #8FF2DF, #8AD4FF); }
+.n-soda i { position: absolute; bottom: .2em; width: .26em; height: .26em; box-sizing: border-box; border: max(1px, .045em) solid #3BA7E0; border-radius: 50%; opacity: 0; pointer-events: none; animation: nBubble var(--d) ease-in infinite; animation-delay: calc(var(--t) + var(--w)); }
+html:is([data-theme="night"], [data-game="lls"]) .n-soda i { border-color: #BDEBFF; }
+@keyframes nBubble { 0% { transform: scale(.4); opacity: 0; } 20% { opacity: 1; } 100% { transform: translateY(-1.35em) scale(1.1); opacity: 0; } }
 
 /* 霓虹灯：浅色下字深、光淡，夜色风下字浅、光亮 */
 .n-neon { color: var(--nt); text-shadow: 0 0 .35em rgb(var(--ng) / .5); animation: nNeon 3.6s infinite; animation-delay: var(--t); }

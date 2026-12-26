@@ -10,6 +10,8 @@ export const NAMES = {
   sunset: { name: '日落', desc: '橙、粉、紫，像傍晚的天慢慢流过去' },
   shine: { name: '流光', desc: '一道亮光从字上扫过' },
   ...Object.fromEntries(Object.entries(NEON).map(([k, n]) => [`neon-${k}`, { name: `霓虹灯·${n}`, desc: '会发光，偶尔接触不良闪一下' }])),
+  sea: { name: '海浪', desc: '字里装着水，一晃一晃的' },
+  soda: { name: '汽水', desc: '咕嘟咕嘟往上冒泡泡' },
   rainbow: { name: '彩虹', desc: '七种颜色一直流' },
   spark: { name: '星星眼', desc: '旁边有小星星一闪一闪' },
   goose: { name: '大鹅散步', desc: '一只鹅走来走去，踩到哪个字哪个就扁一下' },
@@ -20,12 +22,14 @@ const GOOSE = '<svg viewBox="0 0 40 40" aria-hidden="true"><g stroke="#37342E" s
 
 // --t 让动画接着原来的节奏走，牌桌重画时不会从头开始。
 const STARS = ['#F2A62B', '#F0709E', '#5B9FF0'].map((c) => `<svg viewBox="-10 -10 20 20" aria-hidden="true"><path d="M0-10C1-2 2-1 10 0C2 1 1 2 0 10C-1 2-2 1-10 0C-2-1-1-2 0-10Z" fill="${c}"/></svg>`).join('');
+const BUBBLES = [[4, 2, 0], [27, 2.6, 1.1], [52, 1.9, .5], [74, 2.4, 1.7], [92, 2.1, .9]].map(([x, d, w]) => `<i style="left:${x}%;--d:${d}s;--w:-${w}s"></i>`).join('');
+const EXTRA = { spark: STARS, soda: BUBBLES };
 // admin：管理员自带的流动彩色和买的效果叠在一起；本身就是颜色的（渐次、错位印刷、日落这些）直接盖掉管理员的
 export function nameFx(name, k, admin = false) {
   if (!NAMES[k]) return '';
   const s = String(name ?? ''), t = `--t:-${(performance.now() / 1000).toFixed(2)}s`;
-  const [kind, color] = k.split('-'), both = admin && !['tone', 'off', 'sunset', 'shine', 'rainbow', 'neon'].includes(kind), adm = both ? ' adm' : '';
-  if (!['tone', 'hollow', 'goose'].includes(kind)) return `<span class="nfx n-${kind}${color ? ` t-${color}` : ''}${adm}" style="${t}">${both ? `<span class="admin-name">${esc(s)}</span>` : kind === 'spark' ? `<span>${esc(s)}</span>` : esc(s)}${kind === 'spark' ? STARS : ''}</span>`;
+  const [kind, color] = k.split('-'), both = admin && !['tone', 'off', 'sunset', 'shine', 'rainbow', 'neon', 'sea', 'soda'].includes(kind), adm = both ? ' adm' : '';
+  if (!['tone', 'hollow', 'goose'].includes(kind)) return `<span class="nfx n-${kind}${color ? ` t-${color}` : ''}${adm}" style="${t}">${both ? `<span class="admin-name">${esc(s)}</span>` : EXTRA[kind] ? `<span>${esc(s)}</span>` : esc(s)}${EXTRA[kind] || ''}</span>`;
   const a = letters(s);
   return `<span class="nfx n-${kind}${color ? ` t-${color}` : ''}${adm}" style="${t};--c:${a.length}">${a.map((x, i) => `<span style="--i:${i}">${esc(x)}</span>`).join('')}${kind === 'goose' ? GOOSE : ''}</span>`;
 }

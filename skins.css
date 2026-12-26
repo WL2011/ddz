@@ -70,14 +70,14 @@
 [data-skin="goose"] .card.joker:not(.back)::before, [data-skin="goose"] .card.joker.red:not(.back)::before { background-image: var(--f); }
 [data-skin="goose"] .card.joker.red:not(.back) { background: #F0CDBD; }
 [data-skin="goose"] .card.red:not(.wild, .custom, .back) { color: #D9653F; }
-[data-skin="goose"] .card.back { background: #fff; border-color: #37342E; }
-[data-skin="goose"] .card.back::before { transform-origin: 50% 28%; animation: skBlink 4.3s infinite; animation-delay: var(--t, 0s); }
-[data-skin="goose"] .card.back::after { content: ""; background-image: var(--k2); transform-origin: 50% 62%; animation: skHonk 6.4s infinite; animation-delay: var(--t, 0s); }
+[data-skin="goose"] .card.back { overflow: hidden; background: var(--k3) center / 100% 100% no-repeat, #F3E3D3; border-color: #37342E; }
+[data-skin="goose"] .card.back::before { transform-origin: 55% 75%; animation: skFloat 3.6s ease-in-out infinite alternate; animation-delay: var(--t, 0s); }
+[data-skin="goose"] .card.back::after { content: ""; background-image: var(--k2); animation: skRipple 3.6s ease-in-out infinite alternate; animation-delay: var(--t, 0s); }
 [data-skin="goose"] .pod-cnt { --pc: #fff; --pi: #D9653F; }
 
 /* ---------- 会动的牌面：只动 transform 和 opacity，手里牌多也不卡 ---------- */
-:is([data-skin="flow"], [data-skin="star"], [data-skin="koi"]) .card:not(.wild, .custom) { overflow: hidden; }
-:is([data-skin="flow"], [data-skin="star"], [data-skin="koi"]) .card:not(.wild, .custom)::after { content: ""; }
+:is([data-skin="flow"], [data-skin="star"], [data-skin="koi"], [data-skin="holo"], [data-skin="snow"], [data-skin="dusk"]) .card:not(.wild, .custom) { overflow: hidden; }
+:is([data-skin="flow"], [data-skin="star"], [data-skin="koi"], [data-skin="holo"], [data-skin="snow"], [data-skin="dusk"]) .card:not(.wild, .custom)::after { content: ""; }
 
 /* 流彩：底下一大块彩色在转，上面盖一张白纸，只露出一圈边 */
 [data-skin="flow"] .card:not(.wild, .custom) { border-color: transparent; background: #fff; color: #5A3FCB; }
@@ -111,11 +111,47 @@
 [data-skin="koi"] .card.back::before { animation: skTick 9s linear infinite; animation-delay: var(--t, 0s); }
 [data-skin="koi"] .pod-cnt { --pc: #BFE6E0; --pi: #1E3B4C; }
 
+/* 镭射 */
+[data-skin="holo"] .card:not(.wild, .custom) { background: #F6F2FF; border-color: #D9CDF2; color: #3D3478; }
+[data-skin="holo"] .card.red:not(.wild, .custom, .back) { color: #DB3A78; }
+[data-skin="holo"] .card:not(.wild, .custom)::before { inset: -60%; border-radius: 0; background: linear-gradient(115deg, #FFD3EC, #D9D2FF 15%, #C5EAFF 30%, #CDF8E8 45%, #FFF6CC 60%, #FFDCD3 75%, #FFD3EC 90%); animation: skHolo 5s ease-in-out infinite alternate; animation-delay: calc(var(--t, 0s) - var(--i, 0) * .4s); }
+[data-skin="holo"] .card:not(.wild, .custom)::after { background: linear-gradient(115deg, transparent 42%, rgba(255, 255, 255, .85) 50%, transparent 58%); transform: translateX(-101%); animation: skSheen 4s ease-in-out infinite; animation-delay: calc(var(--t, 0s) + var(--i, 0) * .15s); }
+[data-skin="holo"] .card.mini:not(.wild, .custom)::before, [data-skin="holo"] .card.mini:not(.wild, .custom)::after { animation: none; }
+[data-skin="holo"] .card.back::before { background: linear-gradient(115deg, #FF9BD2, #B3A5FF 15%, #85D3FF 30%, #8CF0D0 45%, #FFE98A 60%, #FFB3A1 75%, #FF9BD2 90%); }
+[data-skin="holo"] .card.joker .cc { display: block; color: inherit; }
+[data-skin="holo"] .pod-cnt { --pc: #D9D2FF; --n: linear-gradient(115deg, #FFC4E4, #CFC4FF 35%, #B0E2FF 65%, #BFF5E2); --pi: #3D3478; }
+
+/* 初雪 */
+[data-skin="snow"] .card:not(.wild, .custom) { background: var(--k3) center / 100% 100% no-repeat, linear-gradient(180deg, #DCEBFA, #F3EAF6 70%); border-color: #BFD0E4; color: #2C4468; }
+[data-skin="snow"] .card.red:not(.wild, .custom, .back) { color: #D5405C; }
+[data-skin="snow"] .card.back { background: var(--k3) center / 100% 100% no-repeat, linear-gradient(180deg, #5E83B5, #B9C6E4 75%); }
+[data-skin="snow"] .card .cc { display: none; }
+[data-skin="snow"] .card:not(.wild, .custom)::before, [data-skin="snow"] .card:not(.wild, .custom)::after { inset: -100% 0 0; border-radius: 0; background: var(--f) 0 0 / 100% 50%; animation: skSnow 7s linear infinite; animation-delay: calc(var(--t, 0s) - var(--i, 0) * 1.7s); }
+[data-skin="snow"] .card:not(.wild, .custom)::after { background-size: 62% 31%; opacity: .8; animation-name: skSnow2; }
+[data-skin="snow"] .card.mini:not(.wild, .custom, .back)::before, [data-skin="snow"] .card.mini:not(.wild, .custom, .back)::after { animation: none; }
+[data-skin="snow"] .pod-cnt { --pc: #6F92C2; --pi: #fff; }
+
+/* 晚霞 */
+[data-skin="dusk"] .card:not(.wild, .custom) { background: linear-gradient(180deg, #FFE9C9, #FFC2A0 40%, #F58FA0 66%, #8F6FC0 67%, #4B4C9E); border-color: #E9A58F; color: #54305E; }
+[data-skin="dusk"] .card.red:not(.wild, .custom, .back) { color: #C81F3F; }
+[data-skin="dusk"] .card .cc { display: none; }
+[data-skin="dusk"] .card:not(.wild, .custom)::before { inset: 0; border-radius: 0; }
+[data-skin="dusk"] .card.back::before { background: radial-gradient(circle at 50% 92%, #FFF1B8 0 calc(var(--cw) * .24), transparent calc(var(--cw) * .245)) 0 0 / 100% 67% no-repeat; }
+[data-skin="dusk"] .card:not(.wild, .custom, .back)::before { background: radial-gradient(circle at 62% 92%, #FFF1B8 0 calc(var(--cw) * .18), transparent calc(var(--cw) * .185)) 0 0 / 100% 67% no-repeat; }
+[data-skin="dusk"] .card:not(.wild, .custom)::after { background-image: var(--f); animation: skGlint 2.6s ease-in-out infinite alternate; animation-delay: calc(var(--t, 0s) - var(--i, 0) * .6s); }
+[data-skin="dusk"] .card.mini:not(.wild, .custom, .back)::after { animation: none; }
+[data-skin="dusk"] .pod-cnt { --pc: #F58FA0; --n: linear-gradient(180deg, #FFC2A0, #F58FA0 55%, #8F6FC0 56%, #5B55A8); --pi: #fff; }
+
+@keyframes skHolo { from { transform: translate(-22%, -12%); } to { transform: translate(22%, 12%); } }
+@keyframes skSheen { 0%, 35% { transform: translateX(-101%); } 75%, 100% { transform: translateX(101%); } }
+@keyframes skSnow { to { transform: translateY(50%); } }
+@keyframes skSnow2 { to { transform: translateY(31%); } }
+@keyframes skGlint { from { transform: translateX(-7%); } to { transform: translateX(7%); } }
 @keyframes skTwinkle { from { opacity: .25; } to { opacity: 1; } }
 @keyframes skShoot { 0%, 66% { transform: rotate(28deg) translateX(0); opacity: 0; } 70% { opacity: 1; } 86%, 100% { transform: rotate(28deg) translateX(420%); opacity: 0; } }
 @keyframes skRipple { from { transform: translateX(-5%) scaleX(1.1); } to { transform: translateX(5%) scaleX(1.1); } }
 @keyframes skSwim { 0%, 100% { transform: translate(-12%, 20%) scaleX(-1) rotate(4deg); } 42% { transform: translate(72%, -22%) scaleX(-1) rotate(10deg); } 48% { transform: translate(76%, -10%) scaleX(.1); } 54% { transform: translate(72%, 6%) rotate(6deg); } 92% { transform: translate(-14%, 42%) rotate(-4deg); } 97% { transform: translate(-18%, 34%) scaleX(.1); } }
 @keyframes skTick { to { transform: rotate(360deg); } }
 @keyframes skBlink { 0%, 93%, 97%, 100% { transform: none; } 95% { transform: scaleY(.08); } }
-@keyframes skHonk { 0%, 84%, 88%, 92%, 100% { transform: none; } 86%, 90% { transform: scale(1.05, 1.16); } }
+@keyframes skFloat { from { transform: translateY(1.5%) rotate(-2.5deg); } to { transform: translateY(-2%) rotate(2.5deg); } }
 @media (prefers-reduced-motion: reduce) { [data-skin] .card::before, [data-skin] .card::after { animation: none !important; } }

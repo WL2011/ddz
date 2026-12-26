@@ -120,12 +120,13 @@ const cat = {
 };
 
 /* ---------- 大鹅：探头、怼脸、嘎 ---------- */
-const beak = 'M50 60C67 60 84 73 86 88C88 103 71 114 50 114C29 114 12 103 14 88C16 73 33 60 50 60Z';
 const goose = {
   s: solid(INK, CLAY),
   f: p('M118 150H74C78 138 80 128 78 120C70 121 60 118 57 109C54 99 60 88 71 86C84 84 94 92 97 104C99 112 106 116 118 118Z', `fill="#fff" stroke="${INK}" stroke-width="2.600" stroke-linejoin="round"`) + p('M59 99C50 99 41 103 35 108C33 110 34 112 36.500 112.500C45 114.500 54 114 61 110Z', `fill="${CLAY2}" stroke="${INK}" stroke-width="2.400" stroke-linejoin="round"`) + dot(72, 98, 2.800) + p('M66 91L77 93.500', ln(2.600)),
-  k: dot(22, 40, 8) + dot(78, 40, 8) + dot(24.500, 37, 2.400, '#fff') + dot(80.500, 37, 2.400, '#fff') + p('M9 25L31 31M91 25L69 31', ln(3.600)),
-  k2: p(beak, `fill="${CLAY2}"`) + dot(41, 77, 2.600, INK, 3.600) + dot(59, 77, 2.600, INK, 3.600) + p('M17 93C32 101 68 101 83 93', ln(3)),
+  // 牌背三层：后面是天和太阳（k3），中间一只浮着的鹅（k），前面是水（k2）
+  k: p('M89 68C85 72 79 74 72 73C62 70 55 72 50 77C46 67 51 57 51 45C51 34 44 27 35 27C26 27 21 33 22 41C23 47 28 50 33 50C36 53 35 59 32 66C26 77 24 88 31 98C36 105 46 107 56 107H66C82 107 91 90 89 68Z', `fill="#fff" stroke="${INK}" stroke-width="2.600" stroke-linejoin="round"`) + p('M23 35L9 40C6.500 41.500 7 45 10 45.500L24 45.500C25.500 42 25 38 23 35Z', `fill="${CLAY2}" stroke="${INK}" stroke-width="2.400" stroke-linejoin="round"`) + dot(32, 37.500, 2.500) + p('M52 84C60 78 71 78 81 81C78 90 68 95 57 92', ln(2.600)) + p('M62 86C67 84 72 84 76 85', ln(2.200)),
+  k2: p('M-10 97Q0 91 10 97T30 97T50 97T70 97T90 97T110 97V150H-10Z', 'fill="#8FAFC4"') + p('M-10 111Q0 106 10 111T30 111T50 111T70 111T90 111T110 111V150H-10Z', 'fill="#7598B2"') + p('M22 104H40M62 103H74M12 122H28M48 126H72M80 119H92', ln(2.400, '#DCE8EE')),
+  k3: dot(68, 44, 22, '#EFA07F') + p('M6 24H26M14 30H34M78 18H96', ln(2.400, '#fff')),
 };
 
 /* ---------- 会动的：流彩、星空、锦鲤（排版和动画在 skins.css） ---------- */
@@ -138,6 +139,18 @@ const koi = {
   k: g('translate(50 70)', [['', '#F0502B'], ['rotate(180)', '#2B3440']].map(([t, c]) => g(`${t} translate(-32 -34) rotate(-8 32 14)`, fish(c))).join('')),
 };
 
+const holo = { s: solid('#3D3478', '#DB3A78') };
+const FLAKES = [[12, 9, 2.4], [38, 22, 1.7], [71, 6, 2], [90, 30, 2.6], [24, 44, 2], [55, 50, 2.7], [80, 62, 1.7], [8, 72, 2.6], [44, 80, 1.8], [68, 92, 2.4], [94, 100, 1.8], [20, 106, 2], [52, 116, 2.6], [82, 128, 2], [32, 132, 1.7]];
+const snow = {
+  s: solid('#2C4468', '#D5405C'), f: FLAKES.map(([x, y, r]) => dot(x, y, r, '#fff')).join(''),
+  k3: g('translate(0 76)', p('M0 64V40L22 16L38 34L58 6L82 36L100 24V64Z', 'fill="#9FB7D6"') + p('M22 16L30 25L25 28L20 24L14 25ZM58 6L70 21L63 25L57 20L50 24L46 23Z', 'fill="#fff"') + p('M0 64V52Q25 42 50 51T100 48V64Z', 'fill="#fff"') + p('M14 52l5-12 5 12ZM80 50l4-10 4 10Z', 'fill="#5F8A86"')),
+};
+const glint = (l, c, w, o) => l.map(([x, y, len], i) => p(`M${x - len / 2} ${y}h${len}`, `${ln(w, c)} opacity="${n2(o - i * .09)}"`)).join('');
+const dusk = {
+  s: solid('#54305E', '#C81F3F'),
+  f: glint([[50, 101, 21], [49, 108, 29], [52, 115, 19], [48, 122, 31], [51, 129, 24], [49, 136, 35]], '#FFE3A8', 3, .95) + glint([[15, 106, 10], [85, 112, 9], [12, 125, 11], [89, 131, 11]], '#D9B8F0', 2, .65),
+};
+
 /* ---------- 写成样式 ---------- */
 export const SKINS = {
   line: { name: '细线', desc: '一根细边、几笔线条，牌背是一枚走着的表' },
@@ -148,11 +161,14 @@ export const SKINS = {
   cat: { name: '黑猫', desc: '爪子伸进来捣乱，牌背会眨眼' },
   flow: { name: '流彩', desc: '彩色的边一直在转，牌背整张都是' },
   star: { name: '星空', desc: '星星一闪一闪，偶尔划过一颗流星' },
+  holo: { name: '镭射', desc: '像闪卡，颜色跟着光慢慢变' },
+  snow: { name: '初雪', desc: '雪一直下，落在山上' },
+  dusk: { name: '晚霞', desc: '太阳快掉进海里了，水面一闪一闪' },
   koi: { name: '锦鲤', desc: '红牌游红鲤，黑牌游黑鲤，牌背两条追着绕圈' },
-  goose: { name: '大鹅', desc: '探头偷看你的牌，牌背一直盯着你' },
+  goose: { name: '大鹅', desc: '探头偷看你的牌，牌背那只在湖上漂' },
 };
 // 每张图一个 CSS 变量：s0-s3 角上的小花色，m0-m3 小牌用的，b0-b3 右下角的大花色，f 牌面图案（fr 红色花色的），
-// j1 小王、j2 大王，k 牌背、k2 牌背上会动的一层（km 小牌用的），n 剩余张数
-const ART = { line, type, block, overlap, doodle, cat, goose, flow, star: NIGHT, koi };
+// j1 小王、j2 大王，k 牌背、k2 牌背上会动的一层、k3 最底下的景（km 小牌用的），n 剩余张数
+const ART = { line, type, block, overlap, doodle, cat, goose, flow, star: NIGHT, koi, holo, snow, dusk };
 const css = Object.entries(ART).map(([key, a]) => `[data-skin="${key}"]{${Object.entries(a).flatMap(([k, v]) => (Array.isArray(v) ? v.map((x, i) => `--${k}${i}:${x}`) : v ? [`--${k}:${(k === 'n' ? plate : face)(v)}`] : [])).join(';')}}`).join('\n');
 document.head.append(Object.assign(document.createElement('style'), { textContent: `${css}\n[data-skin="koi"]{--fishr:${uri(64, 28, fish('#F0502B'))};--fishb:${uri(64, 28, fish('#2B3440'))}}` }));
