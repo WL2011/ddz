@@ -1,0 +1,108 @@
+/* ========== 聊天气泡 ==========
+   js/bubbles.js 给出 .bb.bb-名字。三个圆角：--ra 外边、--rb 里面一层、--rc 细线的第二道线 */
+.bb { --ra: 14px 14px 14px 4px; --rb: 13px 13px 13px 3px; --rc: 10px 10px 10px 2px; position: relative; isolation: isolate; box-sizing: border-box; width: fit-content; max-width: 100%; padding: 8px 13px; border-radius: var(--ra); font-size: 14px; line-height: 1.45; color: #37342E; word-break: break-word; }
+.msg.me .bb, .lmsg.me .bb { --ra: 14px 14px 4px 14px; --rb: 13px 13px 3px 13px; --rc: 10px 10px 2px 10px; }
+.bb > span { white-space: pre-wrap; }
+.bb i, .bb em, .bb u, .bb s, .bb b { font-style: normal; text-decoration: none; }
+.bb svg { display: block; overflow: visible; }
+.bb > .in { position: absolute; inset: 0; border-radius: var(--rb); overflow: hidden; z-index: -1; }
+.bb > .d { position: absolute; pointer-events: none; }
+.bb > .in *, .bb > .d, .bb > .d *, .bb > u, .bb > .in::before { animation-delay: calc(var(--t, 0s) + var(--d, 0s)) !important; }
+
+.bb-block > .in { overflow: visible; }
+.bb-block > .in::before, .bb-block > .in::after { content: ""; position: absolute; inset: 0; border-radius: var(--ra); background: #F0CDBD; }
+.bb-block > .in::before { background: #A7BDD4; transform: translate(5px, 5px); }
+.bb-block { margin: 0 5px 5px 0; }
+
+.bb-line { background: #FAF9F5; border: 1.4px solid #37342E; padding: 10px 15px; }
+.bb-line > .d { inset: 3px; border: 1px solid #C6613F; border-radius: var(--rc); opacity: .6; }
+.bb-line > u { position: absolute; left: 0; right: 0; top: -4px; height: 0; animation: bbRun 6s ease-in-out infinite; }
+.bb-line > u::before { content: ""; position: absolute; left: 14px; width: 7px; height: 7px; border-radius: 50%; background: #C6613F; }
+@keyframes bbRun { 50% { transform: translateX(calc(100% - 35px)); } }
+
+.bb.bb-cloud { background: #fff; border: 1.6px solid #37342E; border-radius: 18px; padding: 9px 15px; margin: 13px 0 13px; min-width: 74px; }
+.bb-cloud > .top { left: 10px; top: -13px; width: 52px; height: 14px; }
+.bb-cloud > .rain { left: 14px; right: 14px; top: 100%; height: 14px; overflow: hidden; }
+.bb-cloud > .rain i { position: absolute; top: 0; width: 2px; height: 6px; border-radius: 2px; background: #8FB0D6; animation: bbRain 1.4s linear infinite; }
+@keyframes bbRain { 0% { transform: translateY(-7px); opacity: 0; } 25% { opacity: 1; } 100% { transform: translateY(14px); opacity: 0; } }
+
+.bb-cat { background: #FAF9F5; border: 1.6px solid #37342E; margin: 23px 13px 0 0; min-width: 66px; }
+.bb-cat > .c { right: 12px; bottom: calc(100% - 3px); width: 38px; height: 25px; }
+.bb-cat > .p { right: 10px; top: -3px; width: 42px; height: 8px; }
+.bb-cat .eye { position: absolute; left: 9px; top: 10px; width: 20px; height: 8px; animation: bbBlink 4.5s infinite; }
+.bb-cat > .tl { right: -13px; top: 4px; width: 16px; height: 26px; z-index: -2; transform-origin: 0 100%; animation: bbTail 2.6s ease-in-out infinite; }
+html:is([data-theme="night"], [data-game="lls"]) .bb-cat > :is(.c, .tl) svg { filter: drop-shadow(0 0 .8px #B9BED0) drop-shadow(0 0 .8px #B9BED0); }
+@keyframes bbBlink { 0%, 92%, 100% { transform: none; } 96% { transform: scaleY(.1); } }
+@keyframes bbTail { 0%, 100% { transform: rotate(-8deg); } 50% { transform: rotate(14deg); } }
+
+.bb-goose { background: #E4EDE2; border: 1.6px solid #37342E; margin-top: 23px; }
+.bb-goose > .w { left: 6px; right: 6px; bottom: calc(100% - 2px); height: 25px; animation: bbWalk 9s linear infinite; }
+.bb-goose > .w svg { width: 26px; height: 26px; animation: bbTurn 9s linear infinite; }
+html:is([data-theme="night"], [data-game="lls"]) .bb-goose > .w svg { filter: drop-shadow(0 0 .6px #B9BED0); }
+@keyframes bbWalk { 0%, 96%, 100% { transform: none; } 45%, 50% { transform: translateX(calc(100% - 26px)); } }
+@keyframes bbTurn { 0%, 45%, 98%, 100% { transform: none; } 50%, 96% { transform: scaleX(-1); } }
+
+.bb-flow > .in { border-radius: var(--ra); }
+.bb-flow > .in::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 400%; background: linear-gradient(90deg, #FF8A7A, #FFB457, #C77DFF, #5AA9FF, #FF8A7A) 0 0 / 50% 100%; animation: bbSlide 7s linear infinite; }
+.bb-flow > .in::after { content: ""; position: absolute; inset: 2px; border-radius: var(--rb); background: #FFFDFB; }
+@keyframes bbSlide { from { transform: translateX(-50%); } to { transform: none; } }
+
+.bb-soda { border: 1px solid #8AD2D4; color: #134E57; }
+.bb-soda > .in { background: linear-gradient(180deg, #E3F7F4, #A9E4E4); }
+.bb-soda > .in i { position: absolute; bottom: -8px; border-radius: 50%; border: 1.6px solid #fff; background: rgba(255, 255, 255, .6); animation: bbUp 3.6s linear infinite; }
+@keyframes bbUp { 0% { transform: translateY(0) scale(.6); opacity: 0; } 15% { opacity: .95; } 80% { opacity: .8; } 100% { transform: translateY(-58px) scale(1.1); opacity: 0; } }
+
+.bb.bb-sea { color: #103F66; border: 1px solid #A9D3EA; padding-bottom: 16px; }
+.bb-sea > .in { background: #F2FAFE; }
+.bb-sea > .in i { position: absolute; left: -60px; right: -60px; bottom: -2px; height: 18px; background: var(--w1) 0 0 / 60px 18px repeat-x; animation: bbTide 4s linear infinite; }
+.bb-sea > .in i:last-child { bottom: -7px; background-image: var(--w2); animation-duration: 2.8s; animation-direction: reverse; }
+@keyframes bbTide { to { transform: translateX(60px); } }
+
+.bb-snow { color: #24405F; border: 1px solid #B9CCE2; margin-top: 7px; }
+.bb-snow > .in { background: linear-gradient(180deg, #CFDFF0, #EEF4FA); }
+.bb-snow > .in i { position: absolute; top: -6px; border-radius: 50%; background: #fff; animation: bbFall 5s linear infinite; }
+.bb-snow > .cap { left: -1px; right: -1px; top: -6px; height: 13px; overflow: hidden; }
+.bb-snow > .cap::before { content: ""; position: absolute; inset: 0; background: var(--cap) 0 0 / 64px 13px repeat-x; border-radius: 9px 9px 0 0; }
+@keyframes bbFall { 0% { transform: none; opacity: 0; } 12%, 85% { opacity: 1; } 100% { transform: translate(8px, 62px); opacity: 0; } }
+
+.bb-star { color: #EEF2FF; margin: 9px 7px 0 0; }
+.bb-star > .in { border-radius: var(--ra); background: linear-gradient(140deg, #1C2452, #3A3478 60%, #5A4794); }
+.bb-star > .in i { position: absolute; border-radius: 50%; background: #fff; animation: bbTw 3s ease-in-out infinite; }
+.bb-star > .in b { position: absolute; width: 26px; height: 1.4px; border-radius: 2px; background: linear-gradient(90deg, transparent, #fff); top: 4px; left: -10%; opacity: 0; animation: bbMeteor 6s linear infinite; }
+.bb-star > .m { right: -7px; top: -10px; width: 23px; height: 23px; }
+@keyframes bbTw { 0%, 100% { opacity: .25; transform: scale(.7); } 50% { opacity: 1; transform: none; } }
+@keyframes bbMeteor { 0%, 70% { transform: translate(0, 0) rotate(20deg); opacity: 0; } 73% { opacity: 1; } 84%, 100% { transform: translate(110px, 40px) rotate(20deg); opacity: 0; } }
+
+.bb.bb-dusk { color: #4A2150; padding-right: 42px; padding-bottom: 16px; }
+.bb-dusk > .in { border-radius: var(--ra); background: linear-gradient(180deg, #FFD9A8, #FFB59A 55%, #F09AA8); }
+.bb-dusk > .in s { position: absolute; right: 12px; bottom: 7px; width: 22px; height: 22px; border-radius: 50%; background: #FFF1C9; }
+.bb-dusk > .in em { position: absolute; left: 0; right: 0; bottom: 0; height: 11px; background: #8A5A9E; }
+.bb-dusk > .in u { position: absolute; height: 1.6px; border-radius: 2px; background: #FFE3A8; animation: bbGlint 2.6s ease-in-out infinite; }
+@keyframes bbGlint { 0%, 100% { transform: scaleX(.6); opacity: .6; } 50% { transform: none; opacity: 1; } }
+
+.bb-koi { color: #17414A; border: 1px solid #8CCBC6; }
+.bb-koi > .in { background: linear-gradient(170deg, #E8F6F2, #B9E3DD); }
+.bb-koi > .in .f { position: absolute; left: 0; right: 0; animation: bbSwim 11s linear infinite; }
+.bb-koi > .in .f svg { width: 34px; height: 15px; opacity: .9; }
+.bb-koi > .in .f2 { --d: -6s; animation-duration: 15s; }
+.bb-koi > span { text-shadow: 0 0 3px #DFF2EE, 0 0 3px #DFF2EE, 0 0 5px #DFF2EE; }
+@keyframes bbSwim { from { transform: translateX(100%); } to { transform: translateX(-40px); } }
+
+/* 牌桌、等待房间里头像旁边冒出来的 */
+.bubble.bubble.themed { padding: 0; background: none; box-shadow: none; overflow: visible; }
+.bubble.bubble.themed::after { content: none; }
+.bubble .bb { font-size: 13px; padding-top: 6px; padding-bottom: 6px; max-width: inherit; }
+.bubble .bb > span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pod-info .bubble .bb { --ra: 4px 14px 14px 14px; --rb: 3px 13px 13px 13px; --rc: 2px 10px 10px 10px; }
+.pod-right .pod-info .bubble .bb { --ra: 14px 4px 14px 14px; --rb: 13px 3px 13px 13px; --rc: 10px 2px 10px 10px; }
+/* 大鹅、小圆点走动时，外面不要多出横向滚动 */
+.chat-list, .lchat-list { overflow-x: hidden; }
+/* 狼人杀 */
+.lmsg.themed { background: none; padding: 0; border: 0; }
+.lmsg.themed .lm-head { margin-bottom: 3px; }
+/* 省电：只有最新的几条会动，往上的停住 */
+:is(.msg, .lmsg):nth-last-child(n+6) .bb :is(*, *::before, *::after), :is(.msg, .lmsg):nth-last-child(n+6) .bb *::before { animation-play-state: paused !important; }
+/* 商店 */
+.st-chat { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.fit-chat { display: flex; justify-content: center; min-height: 0; margin: 2px 0 10px; }
+@media (prefers-reduced-motion: reduce) { .bb *, .bb *::before { animation: none !important; } }

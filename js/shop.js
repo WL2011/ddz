@@ -3,13 +3,14 @@ import { S, $app, esc, ICON, fmt, bean, enterCls, toast, rpc, modal, cardHtml, c
 import { FRAMES, SERIES, frameHtml } from './frames.js';
 import { NAMES, nameFx } from './names.js';
 import { SKINS } from './skins.js';
+import { BUBBLES, bubHtml } from './bubbles.js';
 import { BOOMS, playBoom, posterBoom } from './booms.js';
 import { THROW, throwAt, titleTag } from './extras.js';
 
-const KINDS = { frame: '头像框', name: '名字', skin: '牌面', boom: '炸弹特效', toss: '扔的东西' };
-const NOTE = { frame: '戴在头像上，两边游戏和排行榜都看得到', name: '两边游戏和排行榜上，你的名字都会变', skin: '你的手牌、出的牌和牌背都会换，别人也看得到', boom: '你打出炸弹、王炸时，全桌都看得到', toss: '在斗地主里点别人头像就扔，从打开的里面随机挑' };
-const OF = { frame: (k) => FRAMES[k], name: (k) => NAMES[k], skin: (k) => SKINS[k], boom: (k) => BOOMS[k], toss: (k) => THROW[k] };
-const LOOK = { frame: 'f', name: 'n', skin: 's', boom: 'b' };
+const KINDS = { frame: '头像框', name: '名字', skin: '牌面', chat: '聊天气泡', boom: '炸弹特效', toss: '扔的东西' };
+const NOTE = { frame: '戴在头像上，两边游戏和排行榜都看得到', name: '两边游戏和排行榜上，你的名字都会变', skin: '你的手牌、出的牌和牌背都会换，别人也看得到', chat: '两个游戏里，你说的话都装在这个气泡里，别人也看得到', boom: '你打出炸弹、王炸时，全桌都看得到', toss: '在斗地主里点别人头像就扔，从打开的里面随机挑' };
+const OF = { frame: (k) => FRAMES[k], name: (k) => NAMES[k], skin: (k) => SKINS[k], chat: (k) => BUBBLES[k], boom: (k) => BOOMS[k], toss: (k) => THROW[k] };
+const LOOK = { frame: 'f', name: 'n', skin: 's', chat: 'c', boom: 'b' };
 const HAND = [53, 45, 38, 31, 18];
 let data = null, tab = 'frame', trying = {};
 
@@ -55,17 +56,18 @@ async function load() {
     return;
   }
   data = d;
-  trying = { frame: d.look.f, name: d.look.n, skin: d.look.s, boom: d.look.b };
+  trying = { frame: d.look.f, name: d.look.n, skin: d.look.s, chat: d.look.c, boom: d.look.b };
   document.querySelectorAll('.js-beans').forEach((el) => countUp(el, d.beans));
   fit(); list();
 }
 
 // ---------- 试穿 ----------
 function fit() {
-  const names = ['frame', 'name', 'skin', 'boom'].filter((k) => trying[k]).map((k) => OF[k](trying[k])?.name).filter(Boolean);
+  const names = ['frame', 'name', 'skin', 'chat', 'boom'].filter((k) => trying[k]).map((k) => OF[k](trying[k])?.name).filter(Boolean);
   document.getElementById('fit').innerHTML = `
     <div class="fit-top"><span class="fit-ava" data-head="shop-me">${ava(me(), 'xl')}</span>
       <div class="fit-name nbig"><b>${nameFx(S.name, trying.name, S.isAdmin) || esc(S.name)}</b>${titleTag(S.wallet?.title_tag)}</div></div>
+    ${trying.chat ? `<div class="fit-chat">${bubHtml(trying.chat, '打得不错！')}</div>` : ''}
     <div class="fit-hand"${trying.skin ? ` data-skin="${trying.skin}"` : ''}>${HAND.map((c, i) => cardHtml(c, '', `--i:${i}`)).join('')}<div class="card back" style="--i:5"></div></div>
     <p class="fit-now">${names.length ? `正在试：${names.join('、')}` : '点右边的东西，先试再买'}</p>
     <button class="btn sm" data-boom ${trying.boom ? '' : 'disabled'}>${trying.boom ? `放一个「${esc(BOOMS[trying.boom]?.name || '')}」` : '还没选炸弹特效'}</button>`;
@@ -80,6 +82,7 @@ const stage = (it) => {
   if (it.kind === 'frame') return `<span class="avatar st-ava framed"><span class="ini">${esc(S.name.slice(0, 1))}</span>${frameHtml(it.k)}</span>`;
   if (it.kind === 'name') return `<span class="st-name"><span class="nbig">${nameFx(S.name, it.k, S.isAdmin)}</span><small><span class="avatar xs">${esc(S.name.slice(0, 1))}</span>${nameFx(S.name, it.k, S.isAdmin)}</small></span>`;
   if (it.kind === 'skin') return `<div class="st-cards" data-skin="${it.k}">${cardHtml(45, '', '--i:0')}${cardHtml(30, '', '--i:1')}<div class="card back" style="--i:2"></div></div>`;
+  if (it.kind === 'chat') return `<span class="st-chat">${bubHtml(it.k, '快点出啊，花儿都谢了')}</span>`;
   if (it.kind === 'boom') return `<div class="st-boom" data-poster="${it.k}"></div>`;
   return `<span class="st-toss">${THROW[it.k].fly}</span>`;
 };
@@ -107,7 +110,7 @@ function list() {
   if (tab === 'toss') its = [...['egg', 'tomato'].map((k) => ({ kind: 'toss', k, own: true, free: true })), ...its];
   const groups = tab !== 'frame' ? [['', its]] : Object.keys(SERIES).map((s) => [s, its.filter((x) => FRAMES[x.k].series === s)]);
   const box = document.getElementById('shopList');
-  box.innerHTML = groups.map(([s, l]) => (l.length ? `${s ? `<h3 class="serif">${SERIES[s]}</h3>` : ''}<div class="shop-grid">${l.map(item).join('')}</div>` : '')).join('');
+  box.innerHTML = groups.map(([s, l]) => (l.length ? `${s ? `<h3 class="serif">${SERIES[s]}</h3>` : ''}<div class="shop-grid">${l.map(item).join('')}</div>` : '')).join('') || '<div class="empty">这一类还没上架</div>';
   box.querySelectorAll('[data-poster]').forEach((el) => posterBoom(el.dataset.poster, el, { live: false }));
 }
 const redraw = () => { fit(); list(); refreshMe(); };

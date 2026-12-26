@@ -290,6 +290,7 @@ create table if not exists public.ddz_messages (
   created_at timestamptz not null default now()
 );
 alter table public.ddz_messages add column if not exists photo boolean not null default false;
+alter table public.ddz_messages add column if not exists bub text; -- 发的时候戴着哪个聊天气泡
 create index if not exists messages_room_idx on public.ddz_messages(room_id, id);
 
 -- 照片内容单独放，实时推送只带消息本身，不带大图
@@ -414,7 +415,7 @@ $$;
 
 
 -- ========== 欢乐豆商店 ==========
--- 五类：frame 头像框、name 名字效果、skin 牌面、boom 炸弹特效、toss 扔的东西。名字和画面在前端，这里只管价格和谁买了什么
+-- 六类：frame 头像框、name 名字效果、skin 牌面、chat 聊天气泡、boom 炸弹特效、toss 扔的东西。名字和画面在前端，这里只管价格和谁买了什么
 create table if not exists public.hub_owned (
   user_id uuid not null,
   item text not null,                       -- 「类:名」，比如 frame:pixel
@@ -428,6 +429,7 @@ create table if not exists public.hub_looks (  -- 现在戴着什么
   toss_off text[] not null default '{}'     -- 有、但是不想扔的东西
 );
 alter table public.hub_looks add column if not exists nick text; -- 名字效果
+alter table public.hub_looks add column if not exists chat text; -- 聊天气泡
 alter table public.hub_owned enable row level security;
 alter table public.hub_looks enable row level security;
 revoke all on public.hub_owned, public.hub_looks from anon, authenticated;
@@ -451,7 +453,10 @@ language sql immutable as $$
     ('name', 'sunset', 100000, 53), ('name', 'shine', 120000, 54), ('name', 'mark', 150000, 55), ('name', 'sea', 180000, 56),
     ('name', 'neon-pink', 200000, 57), ('name', 'neon-cyan', 200000, 58), ('name', 'neon-blue', 200000, 59), ('name', 'neon-green', 200000, 60),
     ('name', 'neon-grape', 200000, 61), ('name', 'neon-orange', 200000, 62), ('name', 'rainbow', 250000, 63), ('name', 'soda', 300000, 64),
-    ('name', 'spark', 400000, 65), ('name', 'goose', 1500000, 66)
+    ('name', 'spark', 400000, 65), ('name', 'goose', 1500000, 66),
+    ('chat', 'block', 10000, 67), ('chat', 'line', 40000, 68), ('chat', 'cloud', 150000, 69), ('chat', 'sea', 180000, 70),
+    ('chat', 'soda', 200000, 71), ('chat', 'flow', 300000, 72), ('chat', 'snow', 400000, 73), ('chat', 'star', 500000, 74),
+    ('chat', 'dusk', 600000, 75), ('chat', 'cat', 800000, 76), ('chat', 'goose', 1500000, 77), ('chat', 'koi', 1800000, 78)
   ) x(kind, k, price, ord)
 $$;
 create or replace function public._hub_owns(u uuid, p_kind text, p_k text) returns boolean
@@ -463,7 +468,7 @@ create or replace function public._hub_look(u uuid) returns jsonb
 language sql stable security definer set search_path = public as $$
   select jsonb_strip_nulls(jsonb_build_object('f', case when _hub_owns(u, 'frame', frame) then frame end,
     's', case when _hub_owns(u, 'skin', skin) then skin end, 'b', case when _hub_owns(u, 'boom', boom) then boom end,
-    'n', case when _hub_owns(u, 'name', nick) then nick end))
+    'n', case when _hub_owns(u, 'name', nick) then nick end, 'c', case when _hub_owns(u, 'chat', chat) then chat end))
   from hub_looks where user_id = u
 $$;
 -- 现在会扔哪些东西：鸡蛋、番茄人人都有
@@ -1888,7 +1893,7 @@ begin
   if not _hub_is_admin() and (select count(*) from ddz_messages where user_id = uid and created_at > now() - interval '10 seconds') >= 5 then
     raise exception '发太快了，歇一会儿';
   end if;
-  insert into ddz_messages(room_id, user_id, name, text, spectator) values (p_room, uid, nm, t, spec) returning * into m;
+  insert into ddz_messages(room_id, user_id, name, text, spectator, bub) values (p_room, uid, nm, t, spec, _hub_look(uid)->>'c') returning * into m;
   -- 每个房间只保留最近 200 条
   delete from ddz_messages where room_id = p_room
     and id < (select id from ddz_messages where room_id = p_room order by id desc offset 199 limit 1);
@@ -1997,11 +2002,12 @@ create or replace function public.hub_wear(p_kind text, p_k text) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare uid uuid := _hub_uid();
 begin
-  if p_kind is null or p_kind not in ('frame', 'skin', 'boom', 'name') then raise exception '这个不能戴'; end if;
+  if p_kind is null or p_kind not in ('frame', 'skin', 'boom', 'name', 'chat') then raise exception '这个不能戴'; end if;
   if p_k is not null and not _hub_owns(uid, p_kind, p_k) then raise exception '你还没有这件东西'; end if;
   insert into hub_looks(user_id) values (uid) on conflict do nothing;
   update hub_looks set frame = case when p_kind = 'frame' then p_k else frame end, skin = case when p_kind = 'skin' then p_k else skin end,
-    boom = case when p_kind = 'boom' then p_k else boom end, nick = case when p_kind = 'name' then p_k else nick end where user_id = uid;
+    boom = case when p_kind = 'boom' then p_k else boom end, nick = case when p_kind = 'name' then p_k else nick end,
+    chat = case when p_kind = 'chat' then p_k else chat end where user_id = uid;
   perform _hub_bump(uid);
   return coalesce(_hub_look(uid), '{}'::jsonb);
 end $$;
@@ -2696,6 +2702,7 @@ create table if not exists public.lls_messages (
   text text not null,
   created_at timestamptz not null default now()
 );
+alter table public.lls_messages add column if not exists bub text;
 create index if not exists lls_messages_room_idx on public.lls_messages(room_id, id);
 
 alter table public.lls_rooms enable row level security;
@@ -3299,7 +3306,7 @@ begin
   if not _hub_is_admin() and (select count(*) from lls_messages where user_id = uid and created_at > now() - interval '10 seconds') >= 5 then
     raise exception '发太快了，歇一会儿';
   end if;
-  insert into lls_messages(room_id, user_id, name, channel, day, text) values (p_room, uid, nm, ch, r.day, t) returning * into m;
+  insert into lls_messages(room_id, user_id, name, channel, day, text, bub) values (p_room, uid, nm, ch, r.day, t, _hub_look(uid)->>'c') returning * into m;
   delete from lls_messages where room_id = p_room and id < (select id from lls_messages where room_id = p_room order by id desc offset 300 limit 1);
   return to_jsonb(m);
 end $$;

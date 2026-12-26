@@ -5,6 +5,7 @@ import {
 } from './app.js';
 import { createVoice } from './voice.js';
 import { titleTag, checkAchievements } from './extras.js';
+import { BUBBLES, bubHtml } from './bubbles.js';
 
 export const ROLES = {
   wolf: { name: '狼人', icon: '🐺', team: 'wolf', desc: '每晚和狼队友一起刀一个人。白天藏好身份，别被投出去。' },
@@ -691,9 +692,9 @@ function renderChat() {
   const list = document.getElementById('lchatList');
   if (!list) return;
   list.innerHTML = L.chat.length ? L.chat.map((m) => `
-    <div class="lmsg${m.user_id === S.uid ? ' me' : ''} ch-${m.channel}">
+    <div class="lmsg${m.user_id === S.uid ? ' me' : ''} ch-${m.channel}${BUBBLES[m.bub] ? ' themed' : ''}">
       <div class="lm-head">${CH[m.channel] || ''}<b>${esc(m.name)}</b><time>${ago(m.created_at)}</time></div>
-      <div class="lm-text">${esc(m.text)}</div>
+      ${bubHtml(m.bub, m.text) || `<div class="lm-text">${esc(m.text)}</div>`}
     </div>`).join('') : '<div class="muted small lchat-empty">还没有人说话</div>';
   list.scrollTop = list.scrollHeight;
   const input = document.getElementById('lchatInput');

@@ -4,6 +4,7 @@ import * as R from './rules.js';
 import * as LLS from './lls.js';
 import { frameHtml } from './frames.js';
 import { nameFx } from './names.js';
+import { bubHtml } from './bubbles.js';
 import { showShop } from './shop.js';
 import * as X from './extras.js';
 import './skins.js';
@@ -1487,7 +1488,7 @@ function msgHtml(m) {
       ${ava({ name: m.name, is_admin: isAdminUid(m.user_id), look: S.st?.players?.find((p) => p.user_id === m.user_id)?.look }, 'xs')}
       <div class="msg-body">
         <div class="msg-meta">${mine ? '' : `<b>${nameHtml(m.name, isAdminUid(m.user_id))}</b>${isAdminUid(m.user_id) ? adminTag(true) : ''}${m.spectator ? '<span class="chip spec">观战</span>' : ''}`}<time>${hhmm(m.created_at)}</time></div>
-        ${m.photo ? `<button type="button" class="msg-photo" data-photo="${m.id}" title="再看一次"><span>照片</span></button>` : `<div class="msg-text">${esc(m.text)}</div>`}
+        ${m.photo ? `<button type="button" class="msg-photo" data-photo="${m.id}" title="再看一次"><span>照片</span></button>` : bubHtml(m.bub, m.text) || `<div class="msg-text">${esc(m.text)}</div>`}
       </div>
     </div>`;
 }
@@ -1511,7 +1512,7 @@ function addMsgs(list, live) {
   for (const m of fresh) {
     if (now - new Date(m.created_at).getTime() > 30000) continue;
     if (m.photo) showPhoto(m);
-    else S.bubbles[m.user_id] = { text: m.text, until: now + 4500, id: m.id };
+    else S.bubbles[m.user_id] = { text: m.text, until: now + 4500, id: m.id, bub: m.bub };
     if (m.user_id !== S.uid && !S.chat.open) S.chat.unread++;
   }
   updateBadge();
@@ -1655,7 +1656,8 @@ async function stagePhoto(m, src) {
 function bubbleFor(uid) {
   const b = S.bubbles[uid];
   if (!b || b.until < Date.now()) return '';
-  return `<div class="bubble" data-b="${b.id}">${esc(b.text)}</div>`;
+  const dressed = bubHtml(b.bub, b.text);
+  return `<div class="bubble${dressed ? ' themed' : ''}" data-b="${b.id}">${dressed || esc(b.text)}</div>`;
 }
 
 // ---------- 牌面 ----------

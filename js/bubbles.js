@@ -1,0 +1,26 @@
+// 聊天气泡：商店里买的，聊天窗口、牌桌上冒出来的话、狼人杀都用。摆放和动画在 bubbles.css
+// 动画只动位置、大小和透明度，这样不用每帧重画，省电
+import { esc } from './app.js';
+const u = (w, h, b) => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w * 2}" height="${h * 2}">${b}</svg>`)}")`;
+const dot = (x, y, r, c) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${c}"/>`;
+const fish = (c)=>`<svg viewBox="0 0 64 28"><path d="M22 7L30 1L33 8ZM22 21L30 27L33 20Z" fill="${c}" opacity=".55"/><path d="M42 14C50 6 58 4 62 5C58 10 58 18 62 23C58 24 50 22 42 14Z" fill="${c}" opacity=".75"/><path d="M3 14C8 5 24 3 48 14C24 25 8 23 3 14Z" fill="#FFFDF8"/><path d="M13 7.500C18 5.500 23 5.800 26 6.800C26 11 20 13 14 12ZM29 20.500C31 15 37 11 44 12.500L48 14C42 17 36 19.500 29 20.500Z" fill="${c}"/>${dot(8.5,10.5,1.3,'#222')}${dot(8.5,17.5,1.3,'#222')}</svg>`;
+const goose = '<svg viewBox="0 0 40 40"><g stroke="#37342E" stroke-width="2.600" stroke-linejoin="round" stroke-linecap="round"><path d="M16 33v5h3M22 33v5h3" fill="none" stroke="#E08F70"/><path d="M4 21c4 0 6 2 11 1 5 0 8-3 8-9 0-5 3-8 7-8s6 4 5 8c-2 4-4 6-4 10 0 7-6 11-13 11S5 30 4 21Z" fill="#fff"/><path d="M35 9l5 2.500-5 2.500Z" fill="#E08F70"/></g><circle cx="30.500" cy="10" r="1.500" fill="#37342E"/></svg>';
+const many = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join('');
+export const BUBBLES = {
+  block: { name: '叠色', desc: '两块颜色错开叠着', art: ()=>'<i class="in"></i>' },
+  line: { name: '细线', desc: '两道线，小圆点沿着边走', art: ()=>'<i class="d"></i><u></u>' },
+  cloud: { name: '小云', desc: '一朵云，底下滴答下小雨', art: ()=>`<i class="d top"><svg viewBox="0 0 52 14"><path d="M1 14.800C2 8 9 5 14 8C17 1 28-1 33 6C39 3 47 6 50 14.800Z" fill="#fff"/><path d="M1 13.600C2 8 9 5 14 8C17 1 28-1 33 6C39 3 47 6 50 13.600" fill="none" stroke="#37342E" stroke-width="1.600" stroke-linecap="round"/></svg></i><i class="d rain">${many(6,i=>`<i style="left:${4+i*18}%;--d:-${(i*.53%1.4).toFixed(2)}s"></i>`)}</i>` },
+  sea: { name: '海浪', desc: '底下两层浪慢慢晃', art: ()=>'<i class="in"><i></i><i></i></i>' },
+  soda: { name: '汽水', desc: '咕嘟咕嘟往上冒泡', art: ()=>`<i class="in">${many(8,i=>`<i style="left:${6+i*12}%;width:${[7,4,6,5,8,4,6,5][i]}px;height:${[7,4,6,5,8,4,6,5][i]}px;--d:-${(i*1.37%3.6).toFixed(2)}s"></i>`)}</i>` },
+  flow: { name: '流彩', desc: '边框的颜色一直在流', art: ()=>'<i class="in"></i>' },
+  snow: { name: '初雪', desc: '顶上积着雪，里面还在下', art: ()=>`<i class="in">${many(9,i=>`<i style="left:${4+i*11}%;width:${[3,4,2.5,3.5,3,4,2.5,3,3.5][i]}px;height:${[3,4,2.5,3.5,3,4,2.5,3,3.5][i]}px;--d:-${(i*1.9%5).toFixed(2)}s"></i>`)}</i><i class="d cap"></i>` },
+  star: { name: '星空', desc: '星星在闪，偶尔有流星', art: ()=>`<i class="in">${many(9,i=>`<i style="left:${[8,22,37,52,66,79,91,30,73][i]}%;top:${[22,70,14,82,26,74,46,44,8][i]}%;width:${[2,2.5,1.6,2,2.6,1.6,2,1.4,1.8][i]}px;height:${[2,2.5,1.6,2,2.6,1.6,2,1.4,1.8][i]}px;--d:-${(i*.83%3).toFixed(2)}s"></i>`)}<b></b></i><i class="d m"><svg viewBox="0 0 24 24"><path d="M15 2A10.500 10.500 0 1 0 22 16A9 9 0 0 1 15 2Z" fill="#FFE9A8" stroke="#3A3478" stroke-width="1.400" stroke-linejoin="round"/></svg></i>` },
+  dusk: { name: '晚霞', desc: '太阳快落到海里，水面反着光', art: ()=>'<i class="in"><s></s><em></em><u style="width:20px;bottom:7px;right:16px"></u><u style="width:13px;bottom:3px;right:20px;--d:-1.2s"></u></i>' },
+  cat: { name: '黑猫', desc: '趴在边上偷看你打字，尾巴一甩一甩', art: ()=>'<i class="d tl"><svg viewBox="0 0 16 26"><path d="M1 24C10 24 14 16 11 9C10 6 12 3 14 3" fill="none" stroke="#37342E" stroke-width="4.500" stroke-linecap="round"/></svg></i><i class="d c"><svg viewBox="0 0 38 25"><path d="M4 25C2 17 3 11 5 8L4 1L12 5C16 3.500 22 3.500 26 5L34 1L33 8C35 11 36 17 34 25Z" fill="#37342E"/><path d="M17.800 18.500h2.400l-1.200 1.500Z" fill="#E58D6E"/></svg><em class="eye"><svg viewBox="9 10 20 8"><circle cx="13" cy="14" r="3.400" fill="#FFE9A8"/><circle cx="25" cy="14" r="3.400" fill="#FFE9A8"/><circle cx="13.300" cy="14.600" r="1.700" fill="#141413"/><circle cx="25.300" cy="14.600" r="1.700" fill="#141413"/></svg></em></i><i class="d p"><svg viewBox="0 0 42 8"><rect x="4" y="0" width="10" height="7.500" rx="3.700" fill="#37342E"/><rect x="28" y="0" width="10" height="7.500" rx="3.700" fill="#37342E"/></svg></i>' },
+  goose: { name: '遛大鹅', desc: '大鹅在你说的话上走来走去', art: ()=>`<i class="d w">${goose}</i>` },
+  koi: { name: '锦鲤', desc: '两条鱼从字底下慢慢游过去', art: ()=>`<i class="in"><i class="f" style="top:3px">${fish('#F0502B')}</i><i class="f f2" style="bottom:3px">${fish('#2B3440')}</i></i>` },
+};
+document.head.append(Object.assign(document.createElement('style'), { textContent: `.bb{--w1:${u(60,18,'<path d="M0 6q7.500-6 15 0t15 0t15 0t15 0V18H0Z" fill="#9FD3EF"/>')};--w2:${u(60,18,'<path d="M0 6q7.500-6 15 0t15 0t15 0t15 0V18H0Z" fill="#5BAEDD"/>')};--cap:${u(64,13,'<path d="M0 0H64V7C60 7 59 11 55 11S50 7 46 7S40 13 35 13S29 7 25 7S20 10 16 10S10 7 7 7S3 8 0 7Z" fill="#fff"/><path d="M0 7C3 8 4 7 7 7S12 10 16 10S21 7 25 7S30 13 35 13S42 7 46 7S51 11 55 11S60 7 64 7" fill="none" stroke="#B9CCE2" stroke-width="1"/>')}}` }));
+
+// k 是消息上记着的气泡名；没有、或者不认识就返回空，外面照原样显示
+export const bubHtml = (k, text) => (BUBBLES[k] ? `<div class="bb bb-${k}" style="--t:-${(performance.now() / 1000).toFixed(2)}s">${BUBBLES[k].art()}<span>${esc(text)}</span></div>` : '');
