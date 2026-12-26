@@ -1932,10 +1932,10 @@ begin
 end $$;
 
 -- ========== 欢乐豆 ==========
--- 每日签到领多少：资产的 1%，取最接近的整数（1000、5000、10000、50000、100000……），最少 1000
+-- 每日签到领多少：资产的 1%，取最接近的整数（1000、5000、10000、20000、30000、50000、100000……），最少 1000
 create or replace function public._hub_daily(b int) returns int
 language sql immutable as $$
-  select v from unnest(array[1000, 5000, 10000, 50000, 100000, 500000, 1000000, 5000000, 10000000, 50000000]) v order by abs(v - b / 100.0), v desc limit 1
+  select v from unnest(array[1000, 5000, 10000, 20000, 30000, 50000, 100000, 500000, 1000000, 5000000, 10000000, 50000000]) v order by abs(v - b / 100.0), v desc limit 1
 $$;
 revoke execute on function public._hub_daily(int) from public, anon, authenticated;
 drop function if exists public.hub_my_wallet();
