@@ -1676,7 +1676,7 @@ const wildCls = (c) => (S.st?.room.wild && R.rank(c) === S.st.room.wild ? ' wild
 const miniCards = (cards, anim = false, ordered = null) =>
   `<div class="mini-cards${anim ? ' pop' : ''}">${(ordered || R.sortCards(cards)).map((c, i) => cardHtml(c, 'mini' + wildCls(c), `--i:${i}`)).join('')}</div>`;
 
-// 特殊牌按读法排：AK47 → A K 4 7，6767 → 6 7 6 7，67 / 78 → 小的在前
+// 特殊牌按读法排：AK47 → A K 4 7，6767 → 6 7 6 7，67 → 小的在前
 function playOrder(a) {
   const cs = R.sortCards(a.cards);
   if (a.t === 'ak47') {
@@ -1726,15 +1726,14 @@ function roleTag(p) {
   return p.seat === r.landlord_seat ? '<span class="role lord">地主</span>' : '<span class="role farmer">农民</span>';
 }
 
-// ---------- 67 / 78 搞笑特效 ----------
-// 判断刚出的牌是不是自定义的 67 或 78 对子
+// ---------- 67 / AK47 搞笑特效 ----------
+// 判断刚出的牌是不是要放特效的特殊牌
 function specialPair(a) {
   if (!a || !a.cards || a.v) return null;
   if (a.t === 'ak47') return 'ak47';
   if (a.t === 'b67') return '67x' + (a.cards.length / 2);
   if (a.t !== 'pair' || a.cards.length !== 2) return null;
-  const rs = a.cards.map(R.rank).sort((x, y) => x - y).join('');
-  return rs === '67' ? '67' : rs === '78' ? '78' : null;
+  return a.cards.map(R.rank).sort((x, y) => x - y).join('') === '67' ? '67' : null;
 }
 
 // 卡通 AK47 侧面剪影（枪口朝右），muzzle 是枪口火焰
@@ -1763,7 +1762,7 @@ function boomFx(p, my) {
   if (r) playBoom(p.look.b, { x: r.left + r.width / 2, y: r.top + r.height / 2, big: p.last_action.t === 'rocket' });
 }
 let fxTimer;
-const FX_TIME = { '67': 2600, '78': 3400, '67x2': 2900, '67x3': 3400, '67x4': 4200, ak47: 3600 };
+const FX_TIME = { '67': 2600, '67x2': 2900, '67x3': 3400, '67x4': 4200, ak47: 3600 };
 function funnyFx({ kind, name }) {
   document.querySelector('.fx')?.remove();
   clearTimeout(fxTimer);
@@ -1804,20 +1803,6 @@ function funnyFx({ kind, name }) {
     document.body.classList.remove('fx-burst');
     void document.body.offsetWidth;
     document.body.classList.add('fx-burst');
-  } else {
-    // 78：数学课代表，黑板上写 78 + 13 = 91
-    const formula = '78 + 13 = 91';
-    const chars = [...formula].map((ch, i) =>
-      `<span class="${ch === ' ' ? 'sp' : ''}" style="--i:${i}">${ch === ' ' ? '&nbsp;' : ch}</span>`).join('');
-    el.innerHTML = `
-      <div class="fx-rain late nums">${flyers(['78'], 18)}</div>
-      <div class="fx-board">
-        <div class="fx-chalk">${chars}</div>
-        <svg class="fx-check" viewBox="0 0 60 50" aria-hidden="true"><path d="M5 27 L22 43 L55 6" /></svg>
-        <div class="fx-tray"><i></i><i></i></div>
-      </div>
-      <div class="fx-sub nerd">🤓 满分！</div>
-      <div class="fx-who">${esc(name)} 打出了 78！</div>`;
   }
   document.body.appendChild(el);
   document.body.classList.remove('fx-shake', 'hard');

@@ -114,6 +114,9 @@ create table if not exists public.hub_achievements (
 alter table public.hub_stats enable row level security;
 alter table public.hub_achievements enable row level security;
 revoke all on public.hub_stats, public.hub_achievements from anon, authenticated;
+-- 78 和它的成就去掉了
+update public.hub_stats set title = null where title = 'se78';
+delete from public.hub_achievements where key = 'se78';
 
 -- 当前是哪个账号（所有地方都用它认人，不要直接用 auth.uid()）
 create or replace function public._hub_me() returns uuid
@@ -228,7 +231,7 @@ create table if not exists public.ddz_rooms (
   last_play jsonb,
   multiplier int not null default 1,
   bean_rate int not null default 100,         -- 每分多少欢乐豆；娱乐模式里 0 = 这个房间不算豆
-  allow_special boolean not null default true, -- 是否允许 67、78、6767、AK47 等特殊牌
+  allow_special boolean not null default true, -- 是否允许 67、6767、AK47 等特殊牌
   result jsonb,
   message text,
   created_at timestamptz not null default now(),
@@ -363,7 +366,6 @@ language sql immutable as $$
     ('rocket',  '王炸专业户',    '普通模式打出 10 次王炸',     'rocket', 10, 3, 9),
     ('six7',    '67 传人',       '普通模式打出 67 次 67',      'six7', 67, 3, 10),
     ('six7max', '终极 SIX SEVEN','普通模式打出一次 67676767',  'six7max', 1, 4, 11),
-    ('se78',    '数学课代表',    '普通模式打出 10 次 78',      'se78', 10, 1, 12),
     ('ak',      '枪王',          '普通模式打出 20 次 AK47',    'ak', 20, 2, 13),
     ('spring',  '春风得意',      '让对手 3 次春天',            'spring', 3, 2, 14),
     ('sprung',  '春天受害者',    '被春天 3 次',                'sprung', 3, 1, 15),
@@ -543,9 +545,9 @@ begin
     return null;
   end if;
 
-  -- 自定义：一张 6 + 一张 7（6.5）、一张 7 + 一张 8（7.5）算对子
-  if t = 'pair' and rn in (6.5, 7.5) then
-    if total = 2 and cnt[floor(rn)::int] = 1 and cnt[floor(rn)::int + 1] = 1 then
+  -- 自定义：一张 6 + 一张 7（6.5）算对子
+  if t = 'pair' and rn = 6.5 then
+    if total = 2 and cnt[6] = 1 and cnt[7] = 1 then
       return jsonb_build_object('t', 'pair', 'r', rn, 'n', 1, 'len', 2);
     end if;
     return null;
@@ -637,9 +639,9 @@ begin
   -- 四张王压两张王
   if a->>'t' = 'rocket' then return (a->>'len')::int > (b->>'len')::int; end if;
   if pa > 0 then return false; end if;
-  -- 自定义：67 可以压 67，78 可以压 78
+  -- 自定义：67 可以压 67
   if a->>'t' = 'pair' and b->>'t' = 'pair' and (a->>'r')::numeric = (b->>'r')::numeric
-     and (a->>'r')::numeric in (6.5, 7.5) then return true; end if;
+     and (a->>'r')::numeric = 6.5 then return true; end if;
   return a->>'t' = b->>'t' and (a->>'n')::int = (b->>'n')::int
      and (a->>'len')::int = (b->>'len')::int and (a->>'r')::numeric > (b->>'r')::numeric;
 end $$;
@@ -1177,7 +1179,7 @@ begin
     p_claim := jsonb_strip_nulls(jsonb_build_object(
       'bomb', case when _ddz_power(p) > 0 then 1 end, 'rocket', case when p->>'t' = 'rocket' then 1 end,
       'six7', case when six then 1 end, 'six7max', case when p->>'t' = 'b67' and p->>'r' = '4' then 1 end,
-      'se78', case when p->>'t' = 'pair' and p->>'r' = '7.5' then 1 end, 'ak', case when p->>'t' = 'ak47' then 1 end));
+      'ak', case when p->>'t' = 'ak47' then 1 end));
     if p_claim <> '{}'::jsonb then perform _hub_stat(uid, p_claim); end if;
   end if;
 

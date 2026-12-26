@@ -130,7 +130,6 @@ export function classify(cards, decks, special = true, rev = false, wild = null)
 
   // 自定义：一张 6 + 一张 7、一张 7 + 一张 8 也算对子，大小夹在两个对子之间
   if (special && L === 2 && c[6] === 1 && c[7] === 1) add('pair', 6.5);
-  if (special && L === 2 && c[7] === 1 && c[8] === 1) add('pair', 7.5);
 
   const seq = (t, w, minN, per) => {
     if (L % per) return;
@@ -285,7 +284,7 @@ export function beats(a, b, rev = false) {
   if (a.t === 'b67') return true;                                     // 同级的 676767 / 67676767 互压
   if (a.t === 'rocket') return a.len > b.len;          // 四张王压两张王
   if (a.t !== b.t || a.n !== b.n || a.len !== b.len) return false;
-  // 自定义：67 可以压 67，78 可以压 78
+  // 自定义：67 可以压 67
   if (a.t === 'pair' && a.r === b.r && a.r % 1 !== 0) return true;
   return a.r > b.r;
 }
@@ -344,10 +343,9 @@ export function hints(hand, last, decks, special = true, rev = false, wild = nul
 
   const t = last.t;
   if (t === 'pair') {
-    // 普通对子 + 自定义的 67、78 对子，按"不拆牌优先、再从小到大"排序
+    // 普通对子 + 自定义的 67 对子，按"不拆牌优先、再从小到大"排序
     const list = pick(2, last.r).map((r) => ({ v: r, split: cnt(r) >= 4 ? 2 : cnt(r) > 2 ? 1 : 0, cards: by[r].slice(0, 2) }));
     if (special && last.r <= 6.5 && cnt(6) && cnt(7)) list.push({ v: 6.5, split: cnt(6) > 1 || cnt(7) > 1 ? 1 : 0, cards: [by[6][0], by[7][0]] });
-    if (special && last.r <= 7.5 && cnt(7) && cnt(8)) list.push({ v: 7.5, split: cnt(7) > 1 || cnt(8) > 1 ? 1 : 0, cards: [by[7][0], by[8][0]] });
     list.sort((a, b) => a.split - b.split || a.v - b.v);
     res.push(...list.map((x) => x.cards));
   } else if (t === 'single' || t === 'triple') {

@@ -952,46 +952,6 @@ details.adv[open] summary { margin-bottom: 12px; color: var(--text); }
 }
 body.fx-shake #app { animation: fxShake .55s ease; }
 
-/* 78：黑板 78 + 13 = 91 */
-@keyframes chalkIn { 0% { opacity: 0; transform: translateY(6px) scale(.6) rotate(-8deg); filter: blur(3px); } 60% { opacity: 1; filter: blur(0); } 100% { opacity: 1; transform: none; } }
-@keyframes drawCheck { to { stroke-dashoffset: 0; } }
-@keyframes boardIn { 0% { transform: translateY(40px) scale(.7) rotate(-4deg); opacity: 0; } 60% { transform: translateY(-6px) scale(1.03) rotate(1deg); opacity: 1; } 100% { transform: none; opacity: 1; } }
-.fx-78 { animation-duration: 3.4s; }
-.fx-board {
-  position: relative; display: flex; align-items: center; gap: clamp(8px, 2vw, 18px);
-  padding: clamp(16px, 4vw, 34px) clamp(14px, 4vw, 46px) clamp(24px, 5vw, 40px); max-width: calc(100vw - 20px);
-  border-radius: 14px; border: clamp(8px, 1.6vw, 14px) solid #8B5A2B;
-  background: radial-gradient(ellipse at 30% 20%, #2E5543 0%, #22433A 55%, #1A352D 100%);
-  box-shadow: inset 0 0 0 2px #6E4520, inset 0 0 40px rgba(0, 0, 0, .35), 0 24px 60px rgba(0, 0, 0, .45);
-  animation: boardIn .55s var(--spring) both;
-}
-.fx-chalk {
-  display: flex; white-space: nowrap;
-  font: 700 clamp(30px, 8vw, 96px)/1 "Chalkboard SE", "Comic Sans MS", "Marker Felt", "Kaiti SC", cursive;
-  color: #F4F1E6; text-shadow: 0 0 2px rgba(255, 255, 255, .6), 1px 1px 0 rgba(255, 255, 255, .15), -1px 0 0 rgba(255, 255, 255, .12);
-}
-.fx-chalk span { display: inline-block; opacity: 0; animation: chalkIn .22s ease-out both; animation-delay: calc(.35s + var(--i) * .11s); }
-.fx-chalk span:nth-last-child(-n+2) { color: #FFE27A; }
-.fx-check { width: clamp(32px, 8vw, 86px); height: auto; overflow: visible; flex-shrink: 0; }
-.fx-check path {
-  fill: none; stroke: #FF4D4D; stroke-width: 7; stroke-linecap: round; stroke-linejoin: round;
-  stroke-dasharray: 90; stroke-dashoffset: 90; animation: drawCheck .45s ease-out 1.85s forwards;
-  filter: drop-shadow(0 0 6px rgba(255, 77, 77, .5));
-}
-.fx-tray { position: absolute; left: 12%; right: 12%; bottom: -6px; height: 8px; border-radius: 3px; background: #6E4520; }
-.fx-tray i { position: absolute; top: -6px; width: 26px; height: 7px; border-radius: 4px; background: #F4F1E6; }
-.fx-tray i:first-child { left: 18%; transform: rotate(-4deg); }
-.fx-tray i:last-child { left: 62%; width: 18px; background: #FFE27A; }
-.fx-sub.nerd { background: linear-gradient(90deg, #FF4D4D, #FF9F43); animation-delay: 2.15s; }
-.fx-78 .fx-who { animation-delay: 2.3s; }
-.fx-rain.late i { animation-delay: calc(2s + var(--d)); }
-.fx-rain.nums i {
-  font: 900 40px/1 "Chalkboard SE", "Comic Sans MS", "Marker Felt", var(--sans);
-  background: linear-gradient(180deg, #FFE27A 0%, #FF9F43 50%, #FF4D6D 100%);
-  -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent;
-  -webkit-text-stroke: 1.5px #fff; filter: drop-shadow(0 3px 0 rgba(0, 0, 0, .2));
-}
-
 /* 67 家族分级：6767 / 676767 / 67676767 */
 @keyframes fxFlash { 0%, 100% { opacity: 0; } 10%, 30%, 50% { opacity: .55; } 20%, 40% { opacity: .1; } }
 @keyframes fxHue { from { filter: hue-rotate(0deg) drop-shadow(0 8px 0 rgba(0, 0, 0, .25)); } to { filter: hue-rotate(360deg) drop-shadow(0 8px 0 rgba(0, 0, 0, .25)); } }
