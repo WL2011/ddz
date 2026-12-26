@@ -1927,6 +1927,12 @@ begin
 end $$;
 
 -- ========== 欢乐豆 ==========
+-- 每日签到领多少：资产的 1%，取最接近的整数（1000、5000、10000、50000、100000……），最少 1000
+create or replace function public._hub_daily(b int) returns int
+language sql immutable as $$
+  select v from unnest(array[1000, 5000, 10000, 50000, 100000, 500000, 1000000, 5000000, 10000000, 50000000]) v order by abs(v - b / 100.0), v desc limit 1
+$$;
+revoke execute on function public._hub_daily(int) from public, anon, authenticated;
 drop function if exists public.hub_my_wallet();
 create or replace function public.hub_my_wallet(p_name text default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
@@ -1939,21 +1945,22 @@ begin
   if v_reset then update hub_wallets set name_reset = false where user_id = uid; end if;
   return (select jsonb_build_object('beans', beans,
             'can_claim', last_claim is distinct from (now() at time zone 'Asia/Shanghai')::date,
-            'name_reset', coalesce(v_reset, false), 'name', name, 'names_locked', public._hub_name_locked(uid),
+            'daily', _hub_daily(beans), 'name_reset', coalesce(v_reset, false), 'name', name, 'names_locked', public._hub_name_locked(uid),
             'look', coalesce(_hub_look(uid), '{}'::jsonb), 'toss', _hub_toss(uid))
           from hub_wallets where user_id = uid);
 end $$;
 
 create or replace function public.hub_claim_beans() returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare uid uuid := _hub_uid(); today date := (now() at time zone 'Asia/Shanghai')::date; b int;
+declare uid uuid := _hub_uid(); today date := (now() at time zone 'Asia/Shanghai')::date; b int; v_add int;
 begin
   perform _hub_wallet(uid);
-  update hub_wallets set beans = beans + 500, last_claim = today, updated_at = now()
+  select _hub_daily(beans) into v_add from hub_wallets where user_id = uid for update;
+  update hub_wallets set beans = beans + v_add, last_claim = today, updated_at = now()
   where user_id = uid and last_claim is distinct from today
   returning beans into b;
   if b is null then raise exception '今天已经领过了，明天再来吧'; end if;
-  return jsonb_build_object('beans', b, 'added', 500);
+  return jsonb_build_object('beans', b, 'added', v_add);
 end $$;
 
 

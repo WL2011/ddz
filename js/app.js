@@ -699,7 +699,7 @@ function showHub() {
             </div>
           </div>
           <div class="wallet-actions">
-            <button class="btn primary sm" id="claim" ${S.wallet && !S.wallet.can_claim ? 'disabled' : ''}>${S.wallet && !S.wallet.can_claim ? '今日已领取' : '每日领取 +500'}</button>
+            <button class="btn primary sm" id="claim" ${S.wallet && !S.wallet.can_claim ? 'disabled' : ''}>${S.wallet && !S.wallet.can_claim ? '今日已领取' : claimText()}</button>
             <a class="btn sm" href="#/shop">商店</a>
             <button class="btn sm" id="achBtn">成就</button>
           </div>
@@ -908,7 +908,7 @@ async function loadWallet() {
   if (data.name_reset && data.name) toast(`你的名字已被管理员重置为「${data.name}」`);
   document.querySelectorAll('.js-beans').forEach((el) => countUp(el, data.beans));
   const c = document.getElementById('claim');
-  if (c) { c.disabled = !data.can_claim; c.textContent = data.can_claim ? '每日领取 +500' : '今日已领取'; }
+  if (c) { c.disabled = !data.can_claim; c.textContent = data.can_claim ? claimText() : '今日已领取'; }
 }
 
 async function loadRank() {
@@ -927,12 +927,13 @@ async function loadRank() {
     </div>`).join('');
 }
 
+const claimText = () => (S.wallet ? `每日领取 +${fmt(S.wallet.daily ?? 500)}` : '每日领取'); // 资产的 1%，由数据库算
 async function claimBeans(e) {
   const btn = e.currentTarget;
   btn.disabled = true;
   try {
     const r = await rpc('hub_claim_beans');
-    S.wallet = { beans: r.beans, can_claim: false };
+    S.wallet = { ...S.wallet, beans: r.beans, can_claim: false };
     document.querySelectorAll('.js-beans').forEach((el) => countUp(el, r.beans));
     btn.textContent = '今日已领取';
     const icon = document.querySelector('.wallet-icon');
@@ -946,7 +947,7 @@ async function claimBeans(e) {
         setTimeout(() => b.remove(), 1000);
       }
     }
-    toast(`领取成功，+500 欢乐豆`);
+    toast(`领取成功，+${fmt(r.added)} 欢乐豆`);
     loadRank();
   } catch {
     btn.disabled = false;
