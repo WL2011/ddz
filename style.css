@@ -1195,7 +1195,8 @@ textarea#annText { height: 84px; padding: 10px 12px; resize: vertical; line-heig
 .ach-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(188px, 1fr)); gap: 10px; overflow-y: auto; margin: 0 -6px; padding: 2px 6px 4px; }
 .ach-item { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-2); }
 .ach-item.got { background: var(--surface); border-color: var(--border-2); }
-.ach-list .ach-item:not(.got) .title-tag { background: var(--bg-3); color: var(--muted); animation: none; }
+.ach-list .ach-item:not(.got) .title-tag:not(.t4) { background: var(--bg-3); color: var(--muted); }
+.ach-list .ach-item:not(.got) .title-tag.t4::before { animation-play-state: paused; } /* 彩色的没拿到也是彩底白字，只是不流动 */
 .ach-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 26px; }
 .ach-top .btn.sm { height: 26px; padding: 0 10px; font-size: 12px; }
 .ach-on { font-size: 12px; font-weight: 600; color: var(--accent); }
