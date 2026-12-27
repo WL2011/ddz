@@ -67,7 +67,7 @@ export const FRAMES = {
   koi: { name: '锦鲤池', desc: '三条锦鲤绕着你游，一圈又一圈', series: 'pal', under: () => POND + LILY(28, 80, .85) + LILY(160, 79, .7) + LILY(270, 81, .75), art: () => KOIS },
   geese: { name: '遛鹅', desc: '大鹅带着三只小鹅绕圈散步，最后一只总是跟不上', series: 'pal', art: () => GEESE },
 };
-export const SERIES = { block: '色块', line: '细线', pal: '小家伙', live: '动感' };
+export const SERIES = { block: '色块', line: '细线', live: '动感', pal: '小家伙' };
 export const frameHtml = (key) => {
   const f = FRAMES[key];
   if (!f) return '';
