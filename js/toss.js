@@ -1,4 +1,5 @@
 // 商店里买的、能扔的东西。fly 是飞在空中的样子（40×40），hit 是砸中以后（120×130，头像中心在 60,58 左右），bits 是溅开的碎片颜色
+import { KOI, koiSvg, curl } from './koi.js';
 const INK = '#37342E';
 const at = (r, d, x = 60, y = 58) => { const a = ((d - 90) * Math.PI) / 180; return [+(x + r * Math.cos(a)).toFixed(1), +(y + r * Math.sin(a)).toFixed(1)]; };
 const splat = (R, waves) => `M${Array.from({ length: 120 }, (_, i) => at(waves.reduce((s, [amp, n, ph]) => s + amp * Math.sin(((i * 3 * n + ph) * Math.PI) / 180), R), i * 3)).join('L')}Z`;
@@ -18,6 +19,9 @@ const CAKE = '<path d="M5 20L33 14C35 17 35.500 20 35 23V32C35 34 34 35 32 35H8C
 const CACTUS = '<path d="M15.500 28V11a4.500 4.500 0 0 1 9 0V28Z" fill="#8DB088"/><path d="M15.500 21H12a4 4 0 0 1-4-4v-2.500a2 2 0 0 1 4 0V16.500h3.500M24.500 23H28a4 4 0 0 0 4-4v-3.500a2 2 0 0 0-4 0V18.500h-3.500" fill="#8DB088"/><path d="M20 11v2M20 17v2M20 23v2" fill="none"/><path d="M11 27.500h18L27 37H13Z" fill="#E08F70"/><circle cx="20" cy="5.500" r="2.600" fill="#F2B8B0"/>';
 const GOOSE = '<path d="M4 20C8 19 11 22 16 21.500C22 21 25 18 26 11C26.500 6 30 3.500 33 5C36 6.500 36 9.500 34.500 12.500C32.500 16.500 32.500 19 32 23C31 30 26 33 18 33C9 33 5 28 4 20Z" fill="#fff"/><path d="M35 7l5 2.500-5 2z" fill="#E98A5B"/><path d="M12 25c3.500 4 9.500 4 13 0" fill="none"/><circle cx="31.700" cy="9" r="1.300" fill="#37342E" stroke="none"/><path d="M15 33v5h3M22 32.500v5.500h3" fill="none" stroke="#E98A5B"/>';
 
+// 跳起来的锦鲤，身子弯成一道弧
+const CARP = (r, deg, span, w, cx, cy, ew) => koiSvg(curl(r, deg, span, cx, cy), w, KOI.red, INK, ew);
+
 export const TOSS = {
   slipper: { name: '拖鞋', desc: '啪的一声，脸上一个印', bits: ['#A7BDD4', '#E08F70', '#A7BDD4', '#fff', '#E08F70', '#A7BDD4'], fly: fly(SLIPPER),
     hit: hit(`<g opacity=".88" stroke="none" fill="#D96A5A" transform="translate(60 60) rotate(18) scale(1.750) translate(-20 -20)"><path d="M20 3C27 3 30 9 29 17C28 23 28 25 28.500 29C29 34 25 37.500 20 37.500S11 34 11.500 29C12 25 12 23 11 17C10 9 13 3 20 3Z"/><path d="M14 13h12M13.500 17.500h13M14 22h12M14 28h12M15 32h10" stroke="#F0B3A6" stroke-width="1.600"/></g>${rays(10, 47, 56)}${word('啪！', 92, 26, 14)}`) },
@@ -35,4 +39,6 @@ export const TOSS = {
     hit: hit(`${put(60, 50, 1.95, -10, CACTUS)}<g fill="none" stroke-width="2.200">${[[20, 50, -70], [24, 76, -100], [98, 48, 70], [98, 78, 105], [38, 100, 200], [80, 102, 165]].map(([x, y, r]) => `<path d="M0 0v-10" transform="translate(${x} ${y}) rotate(${r})"/>`).join('')}</g>${word('哎哟', 90, 22, 12, '#5E8A5A', 21)}`) },
   goose: { name: '大鹅', desc: '扔过去一只真的鹅，它会自己动嘴', bits: ['#fff', '#fff', '#E9E4D8', '#fff', '#E98A5B', '#fff', '#E9E4D8', '#fff'], fly: fly(GOOSE),
     hit: hit(`<g class="peck">${put(56, 52, 2.3, 8, GOOSE)}</g><g fill="#fff" stroke-width="2"><path d="M16 88c6-8 14-8 18-3-5 5-12 6-18 3Z"/><path d="M92 96c-2-8 3-14 9-14 1 7-3 12-9 14Z"/><path d="M12 34c2-7 8-9 13-7-1 6-7 9-13 7Z"/></g>${word('嘎！', 98, 24, 14)}`) },
+  koi: { name: '锦鲤', desc: '活蹦乱跳，溅你一脸水，听说会走运', bits: ['#8FD0CC', '#CFEFEA', '#F0502B', '#8FD0CC', '#CFEFEA', '#8FD0CC', '#F2A33A', '#CFEFEA'], fly: fly(CARP(12.5, 72, 108, 4.7, 21.5, 25.5, 1.6)),
+    hit: hit(`<path d="${splat(42, [[6, 8, 10], [3, 5, 60]])}" fill="#A9DDD6"/><path d="${splat(27, [[3.500, 6, 40]])}" fill="#D6F1EC" stroke="none"/><g class="flop">${CARP(31, 74, 118, 12.5, 60, 74, 2.6)}</g>${drop(16, 34, 1.3, -45, '#A9DDD6')}${drop(104, 40, 1.2, 50, '#A9DDD6')}${drop(28, 104, 1.1, 215, '#A9DDD6')}${drop(92, 104, 1.3, 145, '#A9DDD6')}${drop(36, 16, .9, -20, '#D6F1EC')}${word('好运！', 88, 29, 10, '#E0411F', 22)}`) },
 };

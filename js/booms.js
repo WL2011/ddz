@@ -2,6 +2,7 @@
 // 每个特效都是「给一个时间，画出那一帧」：牌桌上播放、商店里的静止图、商店里循环播放，用的是同一份画。
 // 全部平涂：墨线加几种哑光颜色，不用渐变和发光
 
+import { KOI, koiParts, swim } from './koi.js';
 const INK = '#37342E', PAPER = '#FAF9F5', CREAM = '#EDE7DA', WHITE = '#FFFFFF';
 const TERRA = '#D97757', PEACH = '#E08F70', SAGE = '#A9BFA6', BLUE = '#A7BDD4', BLUSH = '#F0CDBD';
 const TAU = Math.PI * 2;
@@ -267,53 +268,65 @@ function geese(c, t, e) {
   });
 }
 
-// ---------- 小家伙：恐龙来了 ----------
-// 脚底中间是原点，脸朝右
-const D_BODY = P('M-25 1C-27 -5 -27 -12 -26 -17C-40 -15 -52 -20 -62 -34C-66 -38 -70 -34 -69 -29C-66 -12 -50 1 -31 1ZM-25 1H-9V-5H2V1H20V-5C26 -20 24 -42 15 -56L-20 -58C-32 -44 -33 -22 -25 1Z');
-const D_HEAD = P('M-22 -52C-28 -66 -27 -88 -14 -97C-2 -104 20 -104 32 -97C41 -92 43 -80 40 -73C39 -70 37 -69 34 -69H10C10 -60 8 -54 2 -50Z');
-const D_JAW = P('M6 -70H35C36 -62 28 -57 18 -57C10 -57 5 -60 3 -64Z'), D_BELLY = P('M14 -44C22 -32 22 -14 14 -4C2 -4 -2 -14 -1 -26C0 -36 6 -44 14 -44Z');
-const D_SPIKES = [[-20, -96, -.5], [-29, -78, -1.1], [-31, -58, -1.35], [-32, -39, -1.4], [-41, -23, -.7], [-56, -27, -.6]], SPIKE = P('M-6 3L0 -9L6 3Z');
-function flame(c, x0, y0, x1, y1, u, p, t) {
-  const L = Math.hypot(x1 - x0, y1 - y0) * p, a = Math.atan2(y1 - y0, x1 - x0), f = Math.floor(t / 85);
-  c.save(); c.translate(x0, y0); c.rotate(a);
-  [[1.16, 1, TERRA], [.94, .66, PEACH], [.66, .34, PAPER]].forEach(([len, fat, col], j) => {
-    const r = rng(f * 7 + j), q = new Path2D(), n = 7, up = [], dn = [];
-    for (let i = 0; i <= n; i++) { const g = i / n, wide = (2 + 11 * Math.sin(Math.min(1, g * 1.12) * Math.PI * .62)) * fat * u, pt = L * len * g; up.push([pt, -wide * (i % 2 ? .72 : 1.1 + r() * .22)]); dn.push([pt, wide * (i % 2 ? 1.1 + r() * .22 : .72)]); }
-    q.moveTo(0, 0); up.forEach(([a1, b1]) => q.lineTo(a1, b1)); q.lineTo(L * len + 6 * u * fat, 0); dn.reverse().forEach(([a1, b1]) => q.lineTo(a1, b1)); q.closePath();
-    fill(c, q, col); if (!j) line(c, q, .55 * u);
+// ---------- 锦鲤：鱼跃龙门 ----------
+function koi(c, x, y, s, rot, ph, color, amp = 5, len = 42) {
+  const k = koiParts(swim(len, amp, ph), 7.6);
+  put(c, x, y, s, rot, () => {
+    c.translate(len * .5, 0);
+    c.globalAlpha *= .6; k.fins.forEach((d) => fill(c, P(d), color));
+    c.globalAlpha /= .75; fill(c, P(k.tail), color); c.globalAlpha /= .8;
+    const body = P(k.body); fill(c, body, '#FFFDF8'); line(c, body, .8, color);
+    k.spots.forEach((d) => fill(c, P(d), color));
+    k.eyes.forEach(([a, b]) => { c.fillStyle = INK; c.beginPath(); c.arc(a, b, 1.3, 0, TAU); c.fill(); });
   });
-  c.restore();
 }
-function dino(c, t, e) {
-  const { x, y, u, k, box } = e, s = .6 * u * k, floor = box.y + box.h, side = x > box.x + box.w * .45 ? 1 : -1;
-  const up = back(seg(t, 0, 380)) - inBack(seg(t, 2230, 2600));
-  const hop = [520, 820].reduce((m, at) => m + Math.sin(seg(t, at - 190, at) * Math.PI) * 11, 0), land = [520, 820].reduce((m, at) => m + (t >= at ? (1 - out3(seg(t, at, at + 200))) * .14 : 0), 0);
-  const roar = back(seg(t, 960, 1120)) * (1 - io(seg(t, 1760, 1900))), proud = seg(t, 1900, 1980) * (1 - seg(t, 2300, 2400));
-  const dx = x - side * Math.min(34 * u, box.w * .27), dy = floor + 110 * s * (1 - up) - hop * s, ink = Math.max(2, .55 * u) / s;
-  const tilt = -.13 * io(seg(t, 860, 980)) * (1 - seg(t, 980, 1090)) + .07 * roar - .06 * proud;
-  c.save(); c.beginPath(); c.rect(0, 0, e.w, floor); c.clip();
-  [520, 820].forEach((at) => { // 踩出来的灰
-    const q = seg(t, at, at + 380); if (!q || q >= 1) return;
-    for (let i = 0; i < 6; i++) { const d = (i - 2.5) * mix(11, 20, out3(q)) * s, r = (i % 2 ? 6 : 8) * s * Math.sin(q * Math.PI); shape(c, DISC, dx + d, floor - r * .5, r, 0, e.night ? '#3A4763' : '#E3DDCE'); }
+const DROP = P('M0 -1.200C.6 -.2 .8 .2 .8 .600A.8 .8 0 0 1 -.8 .600C-.8 .2 -.6 -.2 0 -1.200Z'), PAD = P('M0 0L.8 -.6A1 1 0 1 0 .96 .28Z');
+function splash(c, t, at, x, y, u, big, m) { // 水花：几滴往上蹦，再落下来
+  const q = seg(t, at, at + 620);
+  if (!q || q >= 1) return;
+  for (let i = 0; i < 12; i++) {
+    const v = (i - 5.5) / 5.5, h = (1 - Math.abs(v) * .55) * (i % 2 ? 1 : .7), dx = v * 24 * u * q * big, dy = (-4 * 19 * h * q * (1 - q) + 3 * q) * u * big;
+    shape(c, DROP, x + dx, y + dy, (i % 3 ? 1.5 : 2.3) * u * big * (1 - in3(q)), v * .9 + (q > .5 ? Math.PI : 0), i % 2 ? m.deep : m.pale);
+  }
+}
+function pond(c, t, e) {
+  const { u, k, night, big, box } = e, z = u * k, far = reach(e) * 1.18;
+  // 牌靠近桌边时，池塘中心往桌子里挪，鱼群才不会被切掉
+  const inside = (v, from, len, pad) => (len < pad * 2 ? from + len / 2 : clamp(v, from + pad, from + len - pad)), x = inside(e.x, box.x, box.w, 48 * z), y = inside(e.y, box.y, box.h, 30 * z);
+  const m = night ? { water: '#235B66', deep: '#5FB3B4', pale: '#BFE9E4', ring: '#8FD3CE', pad: '#4E8C68' } : { water: '#BFE6E0', deep: '#6DBFC0', pale: '#E9F8F5', ring: '#FFFFFF', pad: '#7DB58C' };
+  const full = out3(seg(t, 0, 480)), dry = far * io(seg(t, 1980, 2480));
+  const fishes = e.m.fish ||= Array.from({ length: big ? 9 : 6 }, (_, i, n = big ? 9 : 6) => ({ a: (i / n) * TAU + e.rand() * .4, r: mix(26, 44, e.rand()), v: mix(1.5, 2.1, e.rand()), s: mix(.34, .46, e.rand()), c: [KOI.red, KOI.black, KOI.gold][i % 3], p: e.rand() * 6 }));
+  const pads = e.m.pads ||= [[-44, -13, 5.5, .4], [41, 15, 6.5, 2.1], [30, -20, 4, 4], [-31, 19, 4.5, 5.2]];
+  onTable(c, e, () => {
+    if (dry >= far) return;
+    c.globalAlpha = .7; // 透一点，底下的牌还看得见
+    shape(c, COOKIE, x, y, far * full, t / 1500, m.water);
+    c.globalAlpha = 1;
+    for (const at of [0, 230, 460, 1290, 1430, 1890, 2010, 2130]) { // 波纹
+      const q = seg(t, at, at + 900), side = at < 1000 ? 0 : at < 1800 ? -27 * z : 27 * z;
+      if (!q || q >= 1) continue;
+      c.globalAlpha = (1 - q) * .9; c.strokeStyle = m.ring; c.lineWidth = .8 * u * (1.2 - q);
+      const r = mix(3, at < 1000 ? 58 : 30, out3(q)) * z; c.beginPath(); c.ellipse(x + side, y + (side ? 9 * z : 0), r, r * .62, 0, 0, TAU); c.stroke();
+    }
+    c.globalAlpha = 1;
+    pads.forEach(([dx, dy, r, a]) => { const q = back(seg(t, 260, 520)); shape(c, PAD, x + dx * u, y + dy * u + Math.sin(t / 420 + a) * .6 * u, r * u * q, a + Math.sin(t / 700 + a) * .12, m.pad); });
+    const inn = out3(seg(t, 180, 760));
+    for (const f of fishes) { // 一群鱼绕圈游
+      const a = f.a + (f.v * t) / 1000, r = f.r * mix(2.3, 1, inn) * z;
+      koi(c, x + Math.cos(a) * r, y + Math.sin(a) * r * .56, f.s * z, Math.atan2(Math.cos(a) * .56, -Math.sin(a)), t / 90 + f.p, f.c);
+    }
+    if (dry) { c.globalCompositeOperation = 'destination-out'; shape(c, COOKIE, x, y, dry, -t / 1500, '#000'); c.globalCompositeOperation = 'source-over'; }
   });
-  c.save(); c.translate(dx, dy); c.scale(side * s * (1 + land), s * (1 - land)); c.rotate(tilt);
-  if (e.night) { line(c, D_BODY, ink * 2.600, CREAM); line(c, D_HEAD, ink * 2.600, CREAM); }
-  D_SPIKES.forEach(([a, b, r]) => put(c, a, b, 1.15, r, () => { fill(c, SPIKE, TERRA); line(c, SPIKE, ink); }));
-  line(c, D_BODY, ink * 2); fill(c, D_BODY, SAGE); fill(c, D_BELLY, '#D5DFD2');
-  c.save(); c.translate(8, -66); c.rotate(.52 * roar); c.translate(-8, 66); fill(c, D_JAW, '#8FAA8B'); line(c, D_JAW, ink); c.restore();
-  if (roar > .1) { c.fillStyle = '#7A3A2E'; c.beginPath(); c.moveTo(5, -70); c.lineTo(34, -70); c.lineTo(30, -70 + 13 * roar); c.lineTo(8, -63); c.fill(); }
-  line(c, D_HEAD, ink * 2); fill(c, D_HEAD, SAGE);
-  c.fillStyle = PAPER; c.strokeStyle = INK; c.lineWidth = ink * .7; for (const a of [15, 22, 29]) { c.beginPath(); c.moveTo(a, -69); c.lineTo(a + 3, -64); c.lineTo(a + 6, -69); c.closePath(); c.fill(); c.stroke(); }
-  c.lineWidth = ink; c.lineCap = 'round';
-  const flap = Math.sin(t / 50) * 3 * roar; // 小短手
-  c.beginPath(); c.moveTo(12, -45); c.quadraticCurveTo(22, -45 + flap, 25, -40 + flap * 1.6); c.moveTo(17, -34); c.quadraticCurveTo(24, -33 - flap, 27, -29 - flap * 1.6); c.stroke();
-  if (proud > .5 || roar > .5) { c.beginPath(); c.moveTo(7, -84); c.quadraticCurveTo(12, proud > .5 ? -90 : -80, 17, -84); c.stroke(); } else { c.fillStyle = PAPER; c.beginPath(); c.arc(12, -85, 5.200, 0, TAU); c.fill(); c.stroke(); c.fillStyle = INK; c.beginPath(); c.arc(14, -84.500, 2.400, 0, TAU); c.fill(); }
-  c.fillStyle = INK; c.beginPath(); c.arc(35, -89, 1.300, 0, TAU); c.fill();
-  if (proud > .5) { c.fillStyle = BLUSH; c.beginPath(); c.ellipse(5, -76, 5, 3, 0, 0, TAU); c.fill(); }
-  c.restore(); c.restore();
-  if (roar > .05) flame(c, dx + side * 30 * s, dy - 66 * s, x + side * 7 * u, y, u * k * Math.min(1, roar), clamp(roar), t);
-  const w = back(seg(t, 990, 1130)) * (1 - inBack(seg(t, 1700, 1850)));
-  if (w > .02) word(c, '嗷——！', dx + side * 4 * s, Math.max(9 * u, dy - 122 * s), 11 * u * k * w, -.06 * side, TERRA);
+  // 大红鲤从左边跃出水面，翻过那手牌，落到右边
+  splash(c, t, 1270, x - 27 * z, y + 8 * z, u, .8 * k, m);
+  const q = seg(t, 1270, 1900);
+  if (q && q < 1) {
+    const px = mix(-29, 29, q), py = 10 - 4 * 33 * q * (1 - q), rot = Math.atan2(-4 * 33 * (1 - 2 * q), 58);
+    koi(c, x + px * z, y + py * z, .84 * z * Math.min(1, seg(q, 0, .12) * .5 + .5, (1 - q) * 5 + .4), rot, 2 - q * 5, KOI.red, 9);
+  }
+  splash(c, t, 1880, x + 27 * z, y + 8 * z, u, 1.15 * k, m);
+  const w = back(seg(t, 1430, 1590)) * (1 - inBack(seg(t, 2230, 2420)));
+  if (w > .02) word(c, '鱼跃龙门！', x, y + 19 * z, 8.4 * z * w, -.04, '#E0411F');
 }
 
 export const BOOMS = {
@@ -323,7 +336,7 @@ export const BOOMS = {
   ripple: { name: '涟漪', desc: '一圈圈细线铺开，秒针扫一圈收走', ms: 1490, still: 520, hits: [[60, .35, 'wave']], draw: ripple },
   paw: { name: '猫一巴掌', desc: '一只大黑爪伸进来，瞄准，啪', ms: 1900, still: 640, hits: [[560, 1.1]], draw: paw, at: .62 },
   geese: { name: '大鹅冲锋', desc: '一群鹅嘎嘎叫着冲过去，还有一只掉队的', ms: 2050, still: 760, hits: [[480, .6], [700, .7], [920, .6]], draw: geese, at: .6 },
-  dino: { name: '恐龙来了', desc: '从桌子底下冒出来，跺两脚，喷一口火', ms: 2600, still: 1400, hits: [[520, 1], [820, 1.1], [1130, .5]], draw: dino, at: .58 },
+  koi: { name: '鱼跃龙门', desc: '牌桌变成池塘，一群锦鲤绕圈，最大的那条跃过你的牌', ms: 2500, still: 1600, hits: [[120, .35, 'wave'], [1290, .5], [1890, .9]], draw: pond, at: .58 },
 };
 
 // ---------- 桌上的东西跟着蹦一下 ----------

@@ -1,4 +1,5 @@
 // 头像框：色块、细线、小家伙三种风格。画布 200×200，头像是正中间半径 62 的圆
+import { KOI, koiSvg, curl } from './koi.js';
 const at = (r, d) => { const a = ((d - 90) * Math.PI) / 180; return [+(100 + r * Math.cos(a)).toFixed(2), +(100 + r * Math.sin(a)).toFixed(2)]; }; // 0 度朝上，顺时针
 const arc = (r, a, b) => `M${at(r, a)}A${r} ${r} 0 ${b - a > 180 ? 1 : 0} 1 ${at(r, b)}`;
 const cos = (d) => Math.cos((d * Math.PI) / 180);
@@ -43,6 +44,10 @@ const EQ = Array.from({ length: 44 }, (_, i) => { // 一圈跳动的彩条，长
   const r = (n) => ((Math.sin((i + 1) * n) * 43758.5453) % 1 + 1) % 1, a = (i * 360) / 44;
   return `<g transform="translate(100 100) rotate(${a.toFixed(2)}) translate(0 -66) scale(1 -1)"><rect class="eqb" x="-2.600" width="5.200" height="${(20 + r(12.9898) * 12).toFixed(1)}" rx="2.600" fill="hsl(${Math.round(a + 340) % 360} 66% 63%)" style="--d:${(.45 + r(78.233) * .5).toFixed(2)}s;--w:-${(r(37.719) * 2).toFixed(2)}s"/></g>`;
 }).join('');
+// 锦鲤池：水一层、鱼一层，各自整层转，省电
+const POND = `<circle cx="100" cy="100" r="75" fill="none" stroke="#A9DDD6" stroke-width="25"/><circle cx="100" cy="100" r="86" fill="none" stroke="#7CC7C6" stroke-width="4"/>${[[67, 26, 34, 2.2], [76, 40, 45, 2.2], [82, 22, 52, 1.8]].map(([r, a, b, w]) => `<circle cx="100" cy="100" r="${r}" fill="none" stroke="#fff" stroke-width="${w}" stroke-linecap="round" stroke-dasharray="${a} ${b}" opacity=".85"/>`).join('')}`;
+const LILY = (deg, r, s) => { const [x, y] = at(r, deg); return `<g transform="translate(${x} ${y}) rotate(${deg}) scale(${s})"><path d="M0 0L9-6A11 11 0 1 0 10.500 3Z" fill="#6FAE84"/><path d="M0 0L-7-5M0 0L-8 3M0 0L0 9" stroke="#A8D3A9" stroke-width="1.400" stroke-linecap="round" fill="none"/></g>`; };
+const KOIS = [[84, KOI.red, 76.5], [204, KOI.black, 76], [324, KOI.gold, 77]].map(([d, c, r]) => koiSvg(curl(r, d, 50), 8.8, c)).join('');
 export const FRAMES = {
   cookie: { name: '曲奇', desc: '一圈软软的波浪边', series: 'block', art: () => shape(wavy((d) => 80 + 5 * cos(d * 10)), '#A9BFA6', 40) },
   clover: { name: '四叶', desc: '四片叶子，转得很慢', series: 'block', art: () => shape(wavy((d) => 78 + 11 * cos(d * 4)), '#A7BDD4', 50) },
@@ -59,6 +64,7 @@ export const FRAMES = {
   cat: { name: '打盹猫', desc: '睡着了，偶尔睁一只眼看看你', series: 'pal', art: () => CAT },
   ripple: { name: '涟漪', desc: '像往水里丢了颗石子，一圈一圈荡开', series: 'live', art: () => ['#4FB6D8', '#7C9BE8', '#5FC9B5'].map((c, i) => `<circle class="rpl" style="--w:-${(i * 1.2).toFixed(1)}s" cx="100" cy="100" r="64" fill="none" stroke="${c}" stroke-width="5"/>`).join('') + '<circle cx="100" cy="100" r="64.500" fill="none" stroke="#5BB9DB" stroke-width="4"/>' },
   eq: { name: '音浪', desc: '一圈彩条跟着节奏跳，停不下来', series: 'live', art: () => EQ },
+  koi: { name: '锦鲤池', desc: '三条锦鲤绕着你游，一圈又一圈', series: 'live', under: () => POND + LILY(28, 80, .85) + LILY(160, 79, .7) + LILY(270, 81, .75), art: () => KOIS },
   geese: { name: '遛鹅', desc: '大鹅带着三只小鹅绕圈散步，最后一只总是跟不上', series: 'pal', art: () => GEESE },
 };
 export const SERIES = { block: '色块', line: '细线', pal: '小家伙', live: '动感' };
@@ -67,5 +73,6 @@ export const frameHtml = (key) => {
   if (!f) return '';
   // --t 让动画接着全站的时间走，牌桌重画时不会从头开始；--now 是今天过了多少秒，给「秒针」用
   const d = new Date(), now = d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds() + d.getMilliseconds() / 1000;
-  return `<svg class="fr f-${key}" viewBox="0 0 200 200" aria-hidden="true" style="--t:-${(performance.now() / 1000).toFixed(2)}s${key === 'tick' ? `;--now:-${now.toFixed(2)}s` : ''}">${f.art()}</svg>`;
+  const t = `--t:-${(performance.now() / 1000).toFixed(2)}s`, under = f.under ? `<svg class="fr f-${key}-u" viewBox="0 0 200 200" aria-hidden="true" style="${t}">${f.under()}</svg>` : '';
+  return `${under}<svg class="fr f-${key}" viewBox="0 0 200 200" aria-hidden="true" style="${t}${key === 'tick' ? `;--now:-${now.toFixed(2)}s` : ''}">${f.art()}</svg>`;
 };

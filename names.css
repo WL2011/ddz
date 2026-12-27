@@ -8,6 +8,7 @@ html[data-theme="night"], html[data-game="lls"] { --n-ink: #F3EDDF; --n-hot: #F0
 /* 鹅站在字上面，不能被省略号那一层裁掉 */
 .nmt:has(.n-goose), .rn:has(.n-goose), .seat-name:has(.n-goose), .ls-name:has(.n-goose), .ls-name > span:has(.n-goose), .lc-name:has(.n-goose), .uc-name:has(.n-goose) { overflow-x: clip; overflow-y: visible; }
 .nmt:has(.n-spark), .rn:has(.n-spark), .seat-name:has(.n-spark), .ls-name:has(.n-spark), .ls-name > span:has(.n-spark), .lc-name:has(.n-spark), .uc-name:has(.n-spark) { overflow-x: clip; overflow-y: visible; }
+.nmt:has(.n-koi), .rn:has(.n-koi), .seat-name:has(.n-koi), .ls-name:has(.n-koi), .ls-name > span:has(.n-koi), .lc-name:has(.n-koi), .uc-name:has(.n-koi) { overflow-x: clip; overflow-y: visible; }
 .nmt:has(.n-soda), .rn:has(.n-soda), .seat-name:has(.n-soda), .ls-name:has(.n-soda), .ls-name > span:has(.n-soda), .lc-name:has(.n-soda), .uc-name:has(.n-soda) { overflow-x: clip; overflow-y: visible; }
 .nmt:has(.n-neon), .rn:has(.n-neon), .seat-name:has(.n-neon), .ls-name:has(.n-neon), .ls-name > span:has(.n-neon), .lc-name:has(.n-neon), .uc-name:has(.n-neon) { overflow-x: clip; overflow-y: visible; }
 
@@ -52,6 +53,20 @@ html:is([data-theme="night"], [data-game="lls"]) .t-grape { --c1: #BFA0FF; --c2:
 @keyframes nTurn { 0%, 44%, 98%, 100% { transform: none; } 48%, 94% { transform: scaleX(-1); } }
 .n-goose g { transform-origin: 50% 100%; animation: nWaddle .36s infinite alternate ease-in-out; }
 @keyframes nWaddle { from { transform: rotate(-6deg); } to { transform: rotate(6deg) translateY(-1px); } }
+
+/* 锦鲤戏水：鱼在字底下来回游，字一个接一个浮起来、变红 */
+.n-koi { --kc: #1C6A73; --kh: #E0411F; color: var(--kc); }
+html:is([data-theme="night"], [data-game="lls"]) .n-koi { --kc: #A5E6DF; --kh: #FF8A66; }
+.n-koi > span { position: relative; z-index: 1; display: inline-block; white-space: pre; animation: nBob 8s ease-in-out infinite; animation-delay: calc(var(--t) + var(--i) / var(--c) * 3.3s); }
+.n-koi > span::after { content: attr(data-x); position: absolute; left: 0; top: 0; color: var(--kh); -webkit-text-fill-color: var(--kh); opacity: 0; pointer-events: none; animation: nBlush 8s ease-in-out infinite; animation-delay: calc(var(--t) + var(--i) / var(--c) * 3.3s); }
+@keyframes nBob { 0%, 16%, 100% { transform: none; } 6% { transform: translateY(-.16em); } 11% { transform: translateY(.03em); } }
+@keyframes nBlush { 0%, 24%, 100% { opacity: 0; } 5%, 12% { opacity: 1; } }
+.n-koi .kw { position: absolute; left: 0; right: 0; bottom: -.34em; height: .56em; font-style: normal; pointer-events: none; animation: nKoi 8s linear infinite; animation-delay: var(--t); }
+.n-koi .kw > i { position: absolute; left: 0; top: 0; width: 1.38em; height: .56em; animation: nTurn 8s linear infinite; animation-delay: var(--t); }
+.n-koi svg { display: block; width: 100%; height: 100%; overflow: visible; animation: nSway .9s ease-in-out infinite alternate; animation-delay: var(--t); }
+.nbig .n-koi .kw { bottom: -.4em; }
+@keyframes nKoi { 0%, 94%, 100% { transform: translateX(-.6em); } 44%, 48% { transform: translateX(calc(100% - .8em)); } }
+@keyframes nSway { from { transform: rotate(-5deg); } to { transform: rotate(5deg); } }
 
 /* ---------- 流彩：颜色画在字上，一直往前流 ----------
    字里的颜色每动一下都要重画，所以用 steps 限成一秒 30 次（流光有亮边，60 次），一次只挪一两个像素 */
@@ -126,6 +141,7 @@ html:is([data-theme="night"], [data-game="lls"]) .n-neon { color: var(--nl); tex
 html:not([data-theme="night"], [data-game="lls"]) .adm.n-mark { --admin-1: #A8321A; --admin-2: #E0622C; }
 /* 大鹅：每个字会被踩扁，彩色要画在每个字自己身上，一个接一个流过去 */
 .adm.n-goose > span { background: linear-gradient(90deg, var(--admin-1), var(--admin-2), var(--admin-1), var(--admin-2)) 0 50% / 600% 100%; -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; animation: nSquash 7s infinite, nFlow 3s steps(90) infinite; animation-delay: calc(var(--t) + var(--i) / var(--c) * 2.9s), calc(var(--t) - var(--i) * .3s); }
+.adm.n-koi > span { background: linear-gradient(90deg, var(--admin-1), var(--admin-2), var(--admin-1), var(--admin-2)) 0 50% / 600% 100%; -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; animation: nBob 8s ease-in-out infinite, nFlow 3s steps(90) infinite; animation-delay: calc(var(--t) + var(--i) / var(--c) * 3.3s), calc(var(--t) - var(--i) * .3s); }
 @keyframes nFlow { to { background-position: 80% 50%; } }
 
 /* 商店里：上面大字，下面是平时看到的大小 */

@@ -36,10 +36,14 @@ html[data-theme="night"] .f-overlap path + path { mix-blend-mode: normal; opacit
 @keyframes frPeek { 0%, 100% { opacity: 0; } 82% { opacity: 1; } 93% { opacity: 0; } }
 @keyframes frShut { 0%, 100% { opacity: 1; } 82% { opacity: 0; } 93% { opacity: 1; } }
 @keyframes frWalk { 0%, 100% { transform: rotate(-5deg); } 50% { transform: rotate(5deg) translateY(-1.500px); } }
-@media (prefers-reduced-motion: reduce) { .fr * { animation: none !important; } }
+.f-koi { animation: frSpin 11s linear infinite; animation-delay: var(--t); }
+.f-koi-u { animation: frSpin 48s linear infinite reverse; animation-delay: var(--t); }
+@media (prefers-reduced-motion: reduce) { .fr, .fr * { animation: none !important; } }
 
 /* ========== 扔的东西 ========== */
 .peck { transform-origin: 50px 80px; animation: peck .34s ease-in-out 4; }
+.flop { transform-origin: 60px 58px; animation: flop .3s ease-in-out 5; }
+@keyframes flop { 0%, 100% { transform: none; } 30% { transform: translateY(-5px) rotate(-9deg); } 70% { transform: rotate(8deg); } }
 @keyframes peck { 0%, 100% { transform: rotate(-8deg); } 50% { transform: rotate(20deg); } }
 
 /* ========== 商店页 ========== */

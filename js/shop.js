@@ -56,7 +56,7 @@ async function load() {
     return;
   }
   data = d;
-  trying = { frame: d.look.f, name: d.look.n, skin: d.look.s, chat: d.look.c, boom: d.look.b };
+  trying = { frame: d.look.f, name: d.look.n, skin: d.look.s, chat: d.look.c, boom: BOOMS[d.look.b] ? d.look.b : null };
   document.querySelectorAll('.js-beans').forEach((el) => countUp(el, d.beans));
   fit(); list();
 }
