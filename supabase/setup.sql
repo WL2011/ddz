@@ -452,22 +452,22 @@ create or replace function public._hub_shop_list() returns table(kind text, k te
 language sql immutable as $$
   select x.kind, x.k, x.price, x.ord from (values
     ('frame', 'cookie', 5000, 1), ('frame', 'clover', 8000, 2), ('frame', 'sun', 12000, 3), ('frame', 'overlap', 20000, 4), ('frame', 'offset', 30000, 5),
-    ('frame', 'gap', 40000, 6), ('frame', 'quote', 55000, 7), ('frame', 'tick', 80000, 8), ('frame', 'sprout', 150000, 9), ('frame', 'ripple', 200000, 10),
-    ('frame', 'rain', 250000, 11), ('frame', 'eq', 300000, 12), ('frame', 'phones', 400000, 13), ('frame', 'cat', 800000, 14), ('frame', 'geese', 2000000, 15),
-    ('frame', 'koi', 2300000, 16), ('skin', 'block', 8000, 17), ('skin', 'overlap', 20000, 18), ('skin', 'line', 35000, 19), ('skin', 'type', 60000, 20),
-    ('skin', 'doodle', 300000, 21), ('skin', 'flow', 500000, 22), ('skin', 'holo', 600000, 23), ('skin', 'star', 700000, 24), ('skin', 'snow', 800000, 25),
-    ('skin', 'cat', 900000, 26), ('skin', 'dusk', 1200000, 27), ('skin', 'goose', 2200000, 28), ('skin', 'koi', 2500000, 29), ('boom', 'confetti', 10000, 30),
-    ('boom', 'blocks', 25000, 31), ('boom', 'scribble', 40000, 32), ('boom', 'ripple', 70000, 33), ('boom', 'paw', 400000, 34), ('boom', 'geese', 1000000, 35),
-    ('boom', 'koi', 1200000, 36), ('toss', 'slipper', 3000, 37), ('toss', 'duck', 6000, 38), ('toss', 'fish', 8000, 39), ('toss', 'poop', 12000, 40),
-    ('toss', 'balloon', 20000, 41), ('toss', 'cake', 30000, 42), ('toss', 'cactus', 50000, 43), ('toss', 'goose', 500000, 44), ('toss', 'koi', 600000, 45),
-    ('name', 'tone-coral', 10000, 46), ('name', 'tone-sea', 10000, 47), ('name', 'tone-pine', 10000, 48), ('name', 'tone-berry', 10000, 49), ('name', 'tone-grape', 10000, 50),
-    ('name', 'tone-ink', 10000, 51), ('name', 'wave', 30000, 52), ('name', 'off', 50000, 53), ('name', 'hollow', 80000, 54), ('name', 'sunset', 100000, 55),
-    ('name', 'shine', 120000, 56), ('name', 'mark', 150000, 57), ('name', 'sea', 180000, 58), ('name', 'neon-pink', 200000, 59), ('name', 'neon-cyan', 200000, 60),
-    ('name', 'neon-blue', 200000, 61), ('name', 'neon-green', 200000, 62), ('name', 'neon-grape', 200000, 63), ('name', 'neon-orange', 200000, 64), ('name', 'rainbow', 250000, 65),
-    ('name', 'soda', 300000, 66), ('name', 'spark', 400000, 67), ('name', 'goose', 1500000, 68), ('name', 'koi', 1800000, 69), ('chat', 'block', 10000, 70),
-    ('chat', 'line', 40000, 71), ('chat', 'cloud', 150000, 72), ('chat', 'sea', 180000, 73), ('chat', 'soda', 200000, 74), ('chat', 'flow', 300000, 75),
-    ('chat', 'snow', 400000, 76), ('chat', 'star', 500000, 77), ('chat', 'dusk', 600000, 78), ('chat', 'cat', 800000, 79), ('chat', 'goose', 1500000, 80),
-    ('chat', 'koi', 1800000, 81)
+    ('frame', 'gap', 40000, 6), ('frame', 'quote', 55000, 7), ('frame', 'tick', 80000, 8), ('frame', 'aurora', 120000, 9), ('frame', 'sprout', 150000, 10),
+    ('frame', 'soda', 160000, 11), ('frame', 'ripple', 200000, 12), ('frame', 'rain', 250000, 13), ('frame', 'eq', 300000, 14), ('frame', 'phones', 400000, 15),
+    ('frame', 'cat', 800000, 16), ('frame', 'geese', 2000000, 17), ('frame', 'koi', 2300000, 18), ('skin', 'block', 8000, 19), ('skin', 'overlap', 20000, 20),
+    ('skin', 'line', 35000, 21), ('skin', 'type', 60000, 22), ('skin', 'doodle', 300000, 23), ('skin', 'flow', 500000, 24), ('skin', 'holo', 600000, 25),
+    ('skin', 'star', 700000, 26), ('skin', 'snow', 800000, 27), ('skin', 'cat', 900000, 28), ('skin', 'dusk', 1200000, 29), ('skin', 'goose', 2200000, 30),
+    ('skin', 'koi', 2500000, 31), ('boom', 'confetti', 10000, 32), ('boom', 'blocks', 25000, 33), ('boom', 'scribble', 40000, 34), ('boom', 'ripple', 70000, 35),
+    ('boom', 'paw', 400000, 36), ('boom', 'geese', 1000000, 37), ('boom', 'koi', 1200000, 38), ('toss', 'slipper', 3000, 39), ('toss', 'duck', 6000, 40),
+    ('toss', 'fish', 8000, 41), ('toss', 'poop', 12000, 42), ('toss', 'balloon', 20000, 43), ('toss', 'cake', 30000, 44), ('toss', 'cactus', 50000, 45),
+    ('toss', 'goose', 500000, 46), ('toss', 'koi', 600000, 47), ('name', 'tone-coral', 10000, 48), ('name', 'tone-sea', 10000, 49), ('name', 'tone-pine', 10000, 50),
+    ('name', 'tone-berry', 10000, 51), ('name', 'tone-grape', 10000, 52), ('name', 'tone-ink', 10000, 53), ('name', 'wave', 30000, 54), ('name', 'off', 50000, 55),
+    ('name', 'hollow', 80000, 56), ('name', 'sunset', 100000, 57), ('name', 'shine', 120000, 58), ('name', 'mark', 150000, 59), ('name', 'sea', 180000, 60),
+    ('name', 'neon-pink', 200000, 61), ('name', 'neon-cyan', 200000, 62), ('name', 'neon-blue', 200000, 63), ('name', 'neon-green', 200000, 64), ('name', 'neon-grape', 200000, 65),
+    ('name', 'neon-orange', 200000, 66), ('name', 'rainbow', 250000, 67), ('name', 'soda', 300000, 68), ('name', 'spark', 400000, 69), ('name', 'goose', 1500000, 70),
+    ('name', 'koi', 1800000, 71), ('chat', 'block', 10000, 72), ('chat', 'line', 40000, 73), ('chat', 'cloud', 150000, 74), ('chat', 'sea', 180000, 75),
+    ('chat', 'soda', 200000, 76), ('chat', 'flow', 300000, 77), ('chat', 'snow', 400000, 78), ('chat', 'star', 500000, 79), ('chat', 'dusk', 600000, 80),
+    ('chat', 'cat', 800000, 81), ('chat', 'goose', 1500000, 82), ('chat', 'koi', 1800000, 83)
   ) x(kind, k, price, ord)
 $$;
 create or replace function public._hub_owns(u uuid, p_kind text, p_k text) returns boolean
