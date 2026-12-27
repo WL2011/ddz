@@ -64,7 +64,7 @@ export const FRAMES = {
   cat: { name: '打盹猫', desc: '睡着了，偶尔睁一只眼看看你', series: 'pal', art: () => CAT },
   ripple: { name: '涟漪', desc: '像往水里丢了颗石子，一圈一圈荡开', series: 'live', art: () => ['#4FB6D8', '#7C9BE8', '#5FC9B5'].map((c, i) => `<circle class="rpl" style="--w:-${(i * 1.2).toFixed(1)}s" cx="100" cy="100" r="64" fill="none" stroke="${c}" stroke-width="5"/>`).join('') + '<circle cx="100" cy="100" r="64.500" fill="none" stroke="#5BB9DB" stroke-width="4"/>' },
   eq: { name: '音浪', desc: '一圈彩条跟着节奏跳，停不下来', series: 'live', art: () => EQ },
-  koi: { name: '锦鲤池', desc: '三条锦鲤绕着你游，一圈又一圈', series: 'live', under: () => POND + LILY(28, 80, .85) + LILY(160, 79, .7) + LILY(270, 81, .75), art: () => KOIS },
+  koi: { name: '锦鲤池', desc: '三条锦鲤绕着你游，一圈又一圈', series: 'pal', under: () => POND + LILY(28, 80, .85) + LILY(160, 79, .7) + LILY(270, 81, .75), art: () => KOIS },
   geese: { name: '遛鹅', desc: '大鹅带着三只小鹅绕圈散步，最后一只总是跟不上', series: 'pal', art: () => GEESE },
 };
 export const SERIES = { block: '色块', line: '细线', pal: '小家伙', live: '动感' };
