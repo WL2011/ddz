@@ -780,11 +780,11 @@ language sql stable security definer set search_path = public as $$
 $$;
 
 -- 这一局实际每分多少豆，0 = 不算豆。没有机器人就是房主设的数；
--- 三人房里 2 个真人 + 1 个机器人也算豆，每分最多 1000；其他有机器人的局不算
+-- 三人房和娱乐模式里，2 个真人 + 1 个机器人也算豆，每分最多 1000（娱乐模式要房主开了「算」）；其他有机器人的局不算
 create or replace function public._ddz_rate_for(r public.ddz_rooms, people int, bots int) returns int
 language sql immutable as $$
   select case when bots <= 0 then coalesce(r.bean_rate, 100)
-    when r.max_players = 3 and r.decks <> 14 and people = 2 and bots = 1 then least(coalesce(r.bean_rate, 100), 1000)
+    when (r.max_players = 3 or r.decks = 14) and people = 2 and bots = 1 then least(coalesce(r.bean_rate, 100), 1000)
     else 0 end
 $$;
 create or replace function public._ddz_rate(r public.ddz_rooms) returns int
@@ -882,7 +882,7 @@ begin
     where p.room_id = rid;
 
   -- 欢乐豆：每分 bean_rate 豆（房主设置），最多输光；娱乐模式不算豆时 bean_rate 是 0
-  -- 有机器人的局不算成就；只有「三人房、2 个真人 + 1 个机器人」算豆，机器人自己没有豆
+  -- 有机器人的局不算成就；只有三人房和娱乐模式的「2 个真人 + 1 个机器人」算豆，机器人自己没有豆
   r.bean_rate := _ddz_rate(r);
   for pl in select user_id, seat, name from ddz_players where room_id = rid and not bot and (not bots or r.bean_rate > 0) loop
     d := coalesce((deltas->>(pl.seat::text))::int, 0) * r.bean_rate;

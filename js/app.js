@@ -1303,8 +1303,10 @@ function bindRate() {
 // 这一局实际每分多少豆：数据库按真人和机器人的人数算好；没有这个字段说明数据库还没更新，有机器人就不算豆
 const nowRate = () => S.st.rate ?? (hasBot() ? 0 : S.st.room.bean_rate ?? 100);
 function botNote() {
-  const swap = '有真人进来时，机器人会让位。';
+  const swap = isFun(S.st.room) ? '房间坐满后再有真人进来，机器人会让位。' : '有真人进来时，机器人会让位。';
+  if (noBeans(S.st.room)) return `有机器人的局不算成就。${swap}`;
   if (nowRate()) return `机器人补位的这局算欢乐豆，每分最多 1,000 豆，不算成就。${swap}`;
+  if (S.st.rate === 0 && isFun(S.st.room)) return `有机器人时，正好 2 个真人 + 1 个机器人才算欢乐豆（每分最多 1,000 豆）。都不算成就。${swap}`;
   if (S.st.rate === 0 && S.st.room.max_players === 3) return `凑够 2 个真人就算欢乐豆（每分最多 1,000 豆）；只有 1 个真人时不算，豆不够也能玩。都不算成就。${swap}`;
   return `有机器人的局不算欢乐豆，也不算成就，豆不够也能玩。${swap}`;
 }
@@ -1351,7 +1353,7 @@ function renderWaiting() {
         </div>
         ${isFun(room) ? `<div class="rate-card"><p>每局随机抽一种玩法，开局揭晓${X.modesHelp()}</p>
           <div class="sp-line">${beansControl(room)}</div>
-          <p class="muted small">${noBeans(room) ? '输赢只记房间里的分，豆不够也能玩' : `不翻倍，每局结算时 1 分 = ${fmt(room.bean_rate)} 个欢乐豆 · 入场至少要有 ${fmt(room.bean_rate * 3)} 豆`}</p></div>` : `<div class="rate-card">
+          <p class="muted small">${noBeans(room) ? '输赢只记房间里的分，豆不够也能玩' : !nowRate() ? '有机器人，现在的人数不算欢乐豆，豆不够也能玩' : `不翻倍，每局结算时 1 分 = ${fmt(shownRate)} 个欢乐豆${shownRate < room.bean_rate ? '（有机器人，封顶）' : ''} · 入场至少要有 ${fmt(shownRate * 3)} 豆`}</p></div>` : `<div class="rate-card">
           ${rateControl(room.bean_rate)}
           <p class="muted small">${isHost() ? '房主可以修改，' : ''}每局结算时 1 分 = ${fmt(shownRate)} 个欢乐豆${shownRate < room.bean_rate ? '（有机器人，封顶）' : ''} · 入场至少要有 ${fmt(shownRate * 3)} 豆</p>
           <div class="sp-line">${specialControl(room.allow_special)}</div>
