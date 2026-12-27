@@ -39,6 +39,11 @@ html[data-theme="night"] .f-overlap path + path { mix-blend-mode: normal; opacit
 .f-koi { animation: frSpin 11s linear infinite; animation-delay: var(--t); }
 .f-koi-u { animation: frSpin 48s linear infinite reverse; animation-delay: var(--t); }
 .fr-spin { animation: frSpin var(--s) linear infinite; animation-delay: var(--t); }
+.fr-band { --a: 66%; --z: 70.5%; border-radius: 50%; -webkit-mask: radial-gradient(closest-side, transparent var(--a), #000 calc(var(--a) + 1.200%), #000 var(--z), transparent calc(var(--z) + 1.200%)); mask: radial-gradient(closest-side, transparent var(--a), #000 calc(var(--a) + 1.200%), #000 var(--z), transparent calc(var(--z) + 1.200%)); }
+.b-flow { background: conic-gradient(#F0709E, #F2A62B, #5FC9B5, #5B9FF0, #A37BE8, #F0709E); }
+.b-holo { background: conic-gradient(#B79BFF, #84D6FF, #9FF0C8, #FFE68A, #FFA8C8, #B79BFF, #84D6FF, #9FF0C8, #FFE68A, #FFA8C8, #B79BFF); }
+.b-glint { background: conic-gradient(transparent 0 4%, rgb(255 255 255 / .95) 8%, transparent 12% 30%, rgb(255 255 255 / .7) 33%, transparent 36% 54%, rgb(255 255 255 / .95) 58%, transparent 62% 80%, rgb(255 255 255 / .7) 83%, transparent 86%); }
+.b-chase { --a: 69%; --z: 75%; background: conic-gradient(rgb(240 86 127 / 0), #F0567F 150deg, transparent 150.5deg 180deg, rgb(62 155 232 / 0) 180deg, #3E9BE8 330deg, transparent 330.5deg); }
 .fr-soda { border-radius: 50%; background: linear-gradient(#A6E6F2, #4FB3DE); -webkit-mask: radial-gradient(closest-side, transparent 63%, #000 64%, #000 72.500%, transparent 73.500%); mask: radial-gradient(closest-side, transparent 63%, #000 64%, #000 72.500%, transparent 73.500%); }
 .fr-fizz { opacity: 0; animation: frFizz var(--s) linear infinite; animation-delay: calc(var(--t) + var(--w)); }
 @keyframes frFizz { 0% { transform: rotate(calc(var(--k) * 178deg)) scale(.92); opacity: 0; } 12%, 85% { opacity: 1; } 100% { transform: rotate(calc(var(--k) * 8deg)) scale(1.06); opacity: 0; } }

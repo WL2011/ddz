@@ -52,6 +52,12 @@ const KOIS = [[84, KOI.red, 76.5], [204, KOI.black, 76], [324, KOI.gold, 77]].ma
 const layer = (cls, sty, body) => (t) => `<svg class="fr ${cls}" viewBox="0 0 200 200" aria-hidden="true" style="${t};${sty}">${body}</svg>`;
 const AURORA = [['#5FD9B0', .75, 18, 3, 0], ['#5BB7F0', .6, 25, 4, 40], ['#A583F0', .55, 33, 3, 90]].map(([c, o, sec, n, ph], i) => layer('fr-spin', `--s:${sec}s${i % 2 ? ';animation-direction:reverse' : ''}`, `<path fill-rule="evenodd" fill="${c}" fill-opacity="${o}" d="${wavy((d) => 78 + 10 * cos(d * n + ph) + 4 * cos(d * (n + 2)))}"/>`));
 const FIZZ = [[1, 3.2, 0, 8], [1, 3.2, .8, 5.5], [1, 3.2, 1.6, 9.5], [1, 3.2, 2.4, 6.5], [-1, 3.6, .4, 9], [-1, 3.6, 1.3, 6], [-1, 3.6, 2.2, 7], [-1, 3.6, 3.1, 5]].map(([side, sec, w, r]) => layer('fr-fizz', `--k:${side};--s:${sec}s;--w:-${w}s`, `<circle cx="100" cy="16" r="${r}" fill="#EAFBFF" fill-opacity=".85" stroke="#4FB3DE" stroke-width="2"/><circle cx="${100 - r * .3}" cy="${16 - r * .3}" r="${r * .25}" fill="#fff"/>`));
+const spin = (sec, body, back = false) => layer('fr-spin', `--s:${sec}s${back ? ';animation-direction:reverse' : ''}`, body);
+const band = (cls, sec, back = false) => (t) => `<i class="fr fr-band fr-spin ${cls}" style="${t};--s:${sec}s${back ? ';animation-direction:reverse' : ''}"></i>`; // 渐变色的细圈，颜色在 shop.css
+const MOON = spin(16, `<g fill="none" stroke="#9DABC6" stroke-width="2.200" stroke-dasharray="1.500 7.500" stroke-linecap="round"><path d="${arc(76, 14, 167)}"/><path d="${arc(76, 194, 347)}"/></g><g transform="translate(100 24)"><circle r="8" fill="#FFB92E"/>${Array.from({ length: 8 }, (_, i) => `<path d="M0-11V-14" transform="rotate(${i * 45})" stroke="#FFB92E" stroke-width="2.600" stroke-linecap="round"/>`).join('')}</g><path transform="translate(100 176) rotate(180)" d="M3-9.500A9.500 9.500 0 1 0 9.500 3A7.800 7.800 0 0 1 3-9.500Z" fill="#8C9BE0"/>`);
+const ORBIT = [['#F0709E', 0, 7], ['#F2A62B', 60, 9], ['#4FA9E8', 120, 11]].map(([c, r, sec], i) => { const [x, y] = at(91, 90 + r); return spin(sec, `<ellipse cx="100" cy="100" rx="91" ry="70" fill="none" stroke="${c}" stroke-width="3" transform="rotate(${r} 100 100)"/><circle cx="${x}" cy="${y}" r="5" fill="${c}"/>`, i % 2); });
+const WAVES = [['#2F8FD0', 9, 72, 3.6], ['#5FC1E0', 12, 78, 3], ['#A5DDEB', 15, 84, 2.4]].map(([c, sec, r, w], i) => spin(sec, `<path fill="none" stroke="${c}" stroke-width="${w}" stroke-linejoin="round" d="M${Array.from({ length: 180 }, (_, k) => at(r + 3.2 * cos(k * 18), k * 2)).join('L')}Z"/>`, i % 2));
+const TIPS = spin(2.8, [[150, '#F0567F'], [330, '#3E9BE8']].map(([d, c]) => { const [x, y] = at(72.5, d); return `<circle cx="${x}" cy="${y}" r="5" fill="${c}"/>`; }).join(''));
 export const FRAMES = {
   cookie: { name: '曲奇', desc: '一圈软软的波浪边', series: 'block', art: () => shape(wavy((d) => 80 + 5 * cos(d * 10)), '#A9BFA6', 40) },
   clover: { name: '四叶', desc: '四片叶子，转得很慢', series: 'block', art: () => shape(wavy((d) => 78 + 11 * cos(d * 4)), '#A7BDD4', 50) },
@@ -67,6 +73,12 @@ export const FRAMES = {
   phones: { name: '耳机', desc: '听歌呢，别吵', series: 'pal', art: () => PHONES },
   cat: { name: '打盹猫', desc: '睡着了，偶尔睁一只眼看看你', series: 'pal', art: () => CAT },
   ripple: { name: '涟漪', desc: '像往水里丢了颗石子，一圈一圈荡开', series: 'live', art: () => ['#4FB6D8', '#7C9BE8', '#5FC9B5'].map((c, i) => `<circle class="rpl" style="--w:-${(i * 1.2).toFixed(1)}s" cx="100" cy="100" r="64" fill="none" stroke="${c}" stroke-width="5"/>`).join('') + '<circle cx="100" cy="100" r="64.500" fill="none" stroke="#5BB9DB" stroke-width="4"/>' },
+  flow: { name: '流彩', desc: '一条细细的彩线绕着流', series: 'live', layers: [band('b-flow', 4)] },
+  holo: { name: '镭射', desc: '细细一圈，反光绕着跑', series: 'live', layers: [band('b-holo', 14), band('b-glint', 3.5)] },
+  chase: { name: '追逐', desc: '两道光你追我赶，永远差一点', series: 'live', layers: [band('b-chase', 2.8), TIPS] },
+  wave: { name: '浪花', desc: '三条波浪线，一高一低地晃', series: 'live', layers: WAVES },
+  orbit: { name: '环绕', desc: '三条细线，像电子绕着原子', series: 'live', layers: ORBIT },
+  moon: { name: '日月', desc: '太阳在一边，月亮在另一边，绕着你慢慢转', series: 'live', layers: [MOON] },
   aurora: { name: '极光', desc: '几条光带叠在一起，慢慢飘', series: 'live', layers: AURORA },
   soda: { name: '汽水', desc: '泡泡从底下贴着头像往上冒，到顶就破', series: 'live', layers: [(t) => `<i class="fr fr-soda" style="${t}"></i>`, ...FIZZ] },
   eq: { name: '音浪', desc: '一圈彩条跟着节奏跳，停不下来', series: 'live', art: () => EQ },
