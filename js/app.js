@@ -1300,7 +1300,14 @@ function bindRate() {
   });
 }
 
-const BOT_NOTE = '有机器人的局不算欢乐豆，也不算成就';
+// 这一局实际每分多少豆：数据库按真人和机器人的人数算好；没有这个字段说明数据库还没更新，有机器人就不算豆
+const nowRate = () => S.st.rate ?? (hasBot() ? 0 : S.st.room.bean_rate ?? 100);
+function botNote() {
+  const swap = '有真人进来时，机器人会让位。';
+  if (nowRate()) return `机器人补位的这局算欢乐豆，每分最多 1,000 豆，不算成就。${swap}`;
+  if (S.st.rate === 0 && S.st.room.max_players === 3) return `凑够 2 个真人就算欢乐豆（每分最多 1,000 豆）；只有 1 个真人时不算，豆不够也能玩。都不算成就。${swap}`;
+  return `有机器人的局不算欢乐豆，也不算成就，豆不够也能玩。${swap}`;
+}
 function bindBots() {
   $app.querySelectorAll('[data-addbot]').forEach((b) => { b.onclick = () => act('ddz_add_bot', {}); });
   $app.querySelectorAll('[data-delbot]').forEach((b) => { b.onclick = () => act('ddz_remove_bot', { p_user: b.dataset.delbot }); });
@@ -1308,6 +1315,7 @@ function bindBots() {
 
 function renderWaiting() {
   const { room, players } = S.st;
+  const shownRate = nowRate() || (room.bean_rate ?? 100);
   const n = players.length;
   const seats = [];
   for (let s = 0; s < room.max_players; s++) {
@@ -1345,11 +1353,11 @@ function renderWaiting() {
           <div class="sp-line">${beansControl(room)}</div>
           <p class="muted small">${noBeans(room) ? '输赢只记房间里的分，豆不够也能玩' : `不翻倍，每局结算时 1 分 = ${fmt(room.bean_rate)} 个欢乐豆 · 入场至少要有 ${fmt(room.bean_rate * 3)} 豆`}</p></div>` : `<div class="rate-card">
           ${rateControl(room.bean_rate)}
-          <p class="muted small">${isHost() ? '房主可以修改，' : ''}每局结算时 1 分 = ${fmt(room.bean_rate ?? 100)} 个欢乐豆 · 入场至少要有 ${fmt((room.bean_rate ?? 100) * 3)} 豆</p>
+          <p class="muted small">${isHost() ? '房主可以修改，' : ''}每局结算时 1 分 = ${fmt(shownRate)} 个欢乐豆${shownRate < room.bean_rate ? '（有机器人，封顶）' : ''} · 入场至少要有 ${fmt(shownRate * 3)} 豆</p>
           <div class="sp-line">${specialControl(room.allow_special)}</div>
         </div>`}
         <div class="seats">${seats.join('')}</div>
-        ${hasBot() ? `<p class="muted small bot-note">${BOT_NOTE}，豆不够也能玩。有真人进来时，机器人会让位。</p>` : ''}
+        ${hasBot() ? `<p class="muted small bot-note">${botNote()}</p>` : ''}
         <div class="room-actions">
           ${S.watching
             ? `<div class="waiting-pill">${ICON.eye}你正在观战</div>
@@ -2086,7 +2094,7 @@ function renderTable() {
     if (result) {
       const left = result.hands?.[p.seat] || [];
       const d = result.beans?.[p.seat] ?? (result.delta?.[p.seat] ?? 0) * (room.bean_rate ?? 100);
-      play = `<div class="delta">${freeGame ? scoreDelta(result, p.seat) : beanDelta(d, 16)}</div>` + (left.length ? miniCards(left) : '<div class="say">出完了</div>');
+      play = `<div class="delta">${freeGame || p.bot ? scoreDelta(result, p.seat) : beanDelta(d, 16)}</div>` + (left.length ? miniCards(left) : '<div class="say">出完了</div>');
     }
     const warn = p.card_count > 0 && p.card_count <= 2 && room.status === 'playing';
     const pos = idx === 0 ? '上家' : idx === k - 1 ? '下家' : '';
@@ -2191,7 +2199,7 @@ function renderTable() {
 
   $app.innerHTML = `
     <div class="page game ${room.status}${enterCls('table:' + room.id)}">
-      ${roomNav(`<span class="mult-chip">底分 <b>${room.bid || '-'}</b><i></i><b>${room.multiplier}</b> 倍${room.multiplier >= MAX_MULT ? '（封顶）' : ''}${noBeans(room) || hasBot() ? '' : `<i class="mc-rate"></i><span class="mc-rate"><b>${fmt(room.bean_rate ?? 100)}</b> 豆/分</span>`}</span>`)}
+      ${roomNav(`<span class="mult-chip">底分 <b>${room.bid || '-'}</b><i></i><b>${room.multiplier}</b> 倍${room.multiplier >= MAX_MULT ? '（封顶）' : ''}${!nowRate() ? '' : `<i class="mc-rate"></i><span class="mc-rate"><b>${fmt(nowRate())}</b> 豆/分</span>`}</span>`)}
       ${room.message ? `<div class="notice">${esc(room.message)}</div>` : ''}
       <div class="board n${k}">
         <div class="b-top">

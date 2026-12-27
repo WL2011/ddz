@@ -779,6 +779,19 @@ language sql stable security definer set search_path = public as $$
   limit 1
 $$;
 
+-- 这一局实际每分多少豆，0 = 不算豆。没有机器人就是房主设的数；
+-- 三人房里 2 个真人 + 1 个机器人也算豆，每分最多 1000；其他有机器人的局不算
+create or replace function public._ddz_rate_for(r public.ddz_rooms, people int, bots int) returns int
+language sql immutable as $$
+  select case when bots <= 0 then coalesce(r.bean_rate, 100)
+    when r.max_players = 3 and r.decks <> 14 and people = 2 and bots = 1 then least(coalesce(r.bean_rate, 100), 1000)
+    else 0 end
+$$;
+create or replace function public._ddz_rate(r public.ddz_rooms) returns int
+language sql stable security definer set search_path = public as $$
+  select _ddz_rate_for(r, (count(*) filter (where not bot))::int, (count(*) filter (where bot))::int) from ddz_players where room_id = r.id
+$$;
+
 -- 中途退出判负，按现在的底分和倍数赔几分：
 -- 农民连队友的一起赔给地主；地主赔给每个农民；还在叫分就赔给每个人。都是「总人数 - 1」份
 -- 暗地主局少一份（暗地主不算农民）；暗地主自己退出也按农民算，免得从数字看出身份
@@ -797,8 +810,7 @@ declare uid uuid := _hub_uid(); r ddz_rooms;
 begin
   if p_room is null or _ddz_in_game(uid) is distinct from p_room then return null; end if;
   select * into r from ddz_rooms where id = p_room;
-  if _ddz_has_bot(p_room) then return 0; end if;
-  return least((select beans from hub_wallets where user_id = uid), _ddz_quit_units(r) * r.bean_rate);
+  return least((select beans from hub_wallets where user_id = uid), _ddz_quit_units(r) * _ddz_rate(r));
 end $$;
 
 -- 结算中途退出的人，返回给其他人看的说明。最多扣光；对手照样拿全额，和正常结算一样
@@ -811,11 +823,12 @@ begin
   farmer := r.status = 'playing' and me.seat <> r.landlord_seat;
   units := _ddz_quit_units(r);
   share := case when farmer then units else greatest(r.bid, 1) * least(64, r.multiplier) end; -- 收钱的人每人得几分
-  if _ddz_has_bot(rid) then r.bean_rate := 0; end if;
+  r.bean_rate := _ddz_rate(r);
   if r.fun = 'mole' then select mole into ml from ddz_room_secrets where room_id = rid; end if;
   for pl in select * from ddz_players where room_id = rid and user_id <> uid order by seat loop
     if (case when farmer then pl.seat <> r.landlord_seat else pl.seat is not distinct from ml end) then continue; end if;
     update ddz_players set score = score + share where room_id = rid and user_id = pl.user_id;
+    if pl.bot then continue; end if; -- 机器人没有欢乐豆，它那份不给谁
     k := k + 1; who := pl.name;
     if r.bean_rate > 0 then
       perform _hub_wallet(pl.user_id, pl.name);
@@ -827,8 +840,8 @@ begin
   select beans into b from hub_wallets where user_id = uid for update;
   lost := least(b, units * r.bean_rate);
   update hub_wallets set beans = b - lost, updated_at = now() where user_id = uid;
-  perform _hub_stat(uid, '{"lstreak": 1}'::jsonb || case when b > 0 and b = lost then '{"broke": 1}'::jsonb else '{}'::jsonb end, array['streak']);
-  return me.name || ' 中途退出判负，' || case when farmer then '连队友的一起赔，' else '' end || '扣 ' || to_char(lost, 'FM999,999,999') || ' 豆，' || case when k = 1 then who || ' 得 ' else case when ml is null then '其他人' else '农民' end || '每人得 ' end || to_char(share * r.bean_rate, 'FM999,999,999') || ' 豆';
+  if not _ddz_has_bot(rid) then perform _hub_stat(uid, '{"lstreak": 1}'::jsonb || case when b > 0 and b = lost then '{"broke": 1}'::jsonb else '{}'::jsonb end, array['streak']); end if;
+  return me.name || ' 中途退出判负，' || case when farmer then '连队友的一起赔，' else '' end || '扣 ' || to_char(lost, 'FM999,999,999') || ' 豆' || case when k = 0 then '' else '，' || case when k = 1 then who || ' 得 ' else case when ml is null then '其他人' else '农民' end || '每人得 ' end || to_char(share * r.bean_rate, 'FM999,999,999') || ' 豆' end;
 end $$;
 
 create or replace function public._ddz_leave_all(uid uuid) returns void
@@ -869,15 +882,16 @@ begin
     where p.room_id = rid;
 
   -- 欢乐豆：每分 bean_rate 豆（房主设置），最多输光；娱乐模式不算豆时 bean_rate 是 0
-  -- 有机器人的局不动豆，也不算成就，免得拿机器人刷
-  if bots then r.bean_rate := 0; end if;
-  for pl in select user_id, seat, name from ddz_players where room_id = rid and not bots loop
+  -- 有机器人的局不算成就；只有「三人房、2 个真人 + 1 个机器人」算豆，机器人自己没有豆
+  r.bean_rate := _ddz_rate(r);
+  for pl in select user_id, seat, name from ddz_players where room_id = rid and not bot and (not bots or r.bean_rate > 0) loop
     d := coalesce((deltas->>(pl.seat::text))::int, 0) * r.bean_rate;
     perform _hub_wallet(pl.user_id, pl.name);
     select beans into oldb from hub_wallets where user_id = pl.user_id for update;
     newb := greatest(0, oldb + d);
     update hub_wallets set beans = newb, updated_at = now() where user_id = pl.user_id;
     bd := bd || jsonb_build_object(pl.seat::text, newb - oldb);
+    if bots then continue; end if;
     -- 成就
     won := lwin = (pl.seat = r.landlord_seat or pl.seat is not distinct from ml);
     st := case when won then '{"win": 1, "streak": 1}'::jsonb else '{"lstreak": 1}'::jsonb end;
@@ -894,7 +908,7 @@ begin
   update ddz_rooms set status = 'finished', turn_seat = null, multiplier = mult,
     result = jsonb_build_object('winner', case when lwin then 'landlord' else 'farmers' end,
       'winner_seat', winner, 'spring', spring, 'multiplier', mult, 'unit', unit, 'bean_rate', r.bean_rate,
-      'delta', deltas, 'beans', bd, 'bots', bots, 'mole', ml, 'hands', coalesce(reveal, '{}'::jsonb)),
+      'delta', deltas, 'beans', bd, 'bots', bots and r.bean_rate = 0, 'mole', ml, 'hands', coalesce(reveal, '{}'::jsonb)),
     ver = ver + 1, updated_at = now()
   where id = rid;
 end $$;
@@ -934,8 +948,9 @@ begin
   end if;
   select * into r from ddz_rooms where id = p_room;
   select count(*), count(*) filter (where bot) into n, nb from ddz_players where room_id = p_room;
-  -- 坐下以后还有机器人的话，这局不算豆，不用看够不够
-  if r.id is not null and nb - (case when n >= r.max_players then 1 else 0 end) <= 0 and coalesce((select beans from hub_wallets where user_id = uid), 10000) < _ddz_stake(r.bean_rate) then
+  -- 按坐下以后的真人、机器人数看这局算不算豆，不算就不用看够不够
+  if r.id is not null then r.bean_rate := _ddz_rate_for(r, n - nb + 1, nb - case when n >= r.max_players then 1 else 0 end); end if;
+  if r.id is not null and coalesce((select beans from hub_wallets where user_id = uid), 10000) < _ddz_stake(r.bean_rate) then
     raise exception '欢乐豆不够，这个房间至少需要 % 豆', _ddz_stake(r.bean_rate);
   end if;
   if _ddz_in_game(uid) is not null then raise exception '你还有一局斗地主没打完'; end if;
@@ -1034,9 +1049,10 @@ begin
   if n < r.min_players or n > r.max_players then
     raise exception '需要 % - % 名玩家才能开始', r.min_players, r.max_players;
   end if;
+  r.bean_rate := _ddz_rate(r);
   select string_agg(p.name, '、') into poor from ddz_players p left join hub_wallets w using (user_id)
-    where p.room_id = p_room and coalesce(w.beans, 0) < _ddz_stake(r.bean_rate);
-  if poor is not null and not _ddz_has_bot(p_room) then raise exception '欢乐豆不够这局的门槛（% 豆）：%', _ddz_stake(r.bean_rate), poor; end if;
+    where p.room_id = p_room and not p.bot and coalesce(w.beans, 0) < _ddz_stake(r.bean_rate);
+  if poor is not null then raise exception '欢乐豆不够这局的门槛（% 豆）：%', _ddz_stake(r.bean_rate), poor; end if;
   with o as (select user_id, (row_number() over (order by seat) - 1)::int as s from ddz_players where room_id = p_room)
   update ddz_players p set seat = o.s from o where p.room_id = p_room and p.user_id = o.user_id;
   perform _ddz_deal(p_room);
@@ -1517,11 +1533,7 @@ begin
     for i in 3..17 loop
       if c[i] >= 2 or (i <= 15 and c[i] = 1 and w > 0) or (i = wr and w >= 2) then r := i; need := z; need[i] := 2; return next; end if;
     end loop;
-    if sp then
-      for i in 6..7 loop
-        if c[i] > 0 and c[i + 1] > 0 then r := i + .5; need := z; need[i] := 1; need[i + 1] := 1; return next; end if;
-      end loop;
-    end if;
+    if sp and c[6] > 0 and c[7] > 0 then r := 6.5; need := z; need[6] := 1; need[7] := 1; return next; end if; -- 67
   end if;
   if lt is null or lt in ('triple1', 'triple2', 'plane1', 'plane2', 'four2', 'four22') then
     select array_agg(q order by (case when c[q] = 1 then 0 when c[q] = 2 then 4 when c[q] = 3 then 7 else 14 end) + (case when rev then 20 - q else q end) * .45)
@@ -1842,6 +1854,7 @@ declare uid uuid := _hub_uid();
 begin
   return jsonb_build_object(
     'room', (select to_jsonb(r) from ddz_rooms r where r.id = p_room),
+    'rate', (select _ddz_rate(r) from ddz_rooms r where r.id = p_room), -- 这局实际每分多少豆
     'all_hands', case when see_all or exists (select 1 from ddz_rooms where id = p_room and fun = 'open' and status in ('bidding', 'playing')) then
       coalesce((select jsonb_object_agg(p.seat::text, to_jsonb(h.cards))
                 from ddz_players p join ddz_hands h on h.room_id = p.room_id and h.user_id = p.user_id
@@ -3423,7 +3436,7 @@ end $$;
 -- 前端可调用的函数；内部函数不允许前端直接调用
 grant execute on all functions in schema public to anon, authenticated;
 revoke execute on function public._hub_stat(uuid, jsonb, text[]), public._ddz_next(uuid, int, int), public._ddz_deal(uuid), public._ddz_abort(uuid, text), public._ddz_leave(uuid, uuid),
-  public._ddz_leave_all(uuid), public._ddz_finish(uuid, int), public._ddz_touch(uuid), public._ddz_in_game(uuid), public._ddz_give(uuid, uuid, uuid, int), public._hub_my_ban(), public._ddz_quit_settle(uuid, uuid), public._ddz_quit_units(public.ddz_rooms),
+  public._ddz_leave_all(uuid), public._ddz_finish(uuid, int), public._ddz_touch(uuid), public._ddz_in_game(uuid), public._ddz_give(uuid, uuid, uuid, int), public._hub_my_ban(), public._ddz_quit_settle(uuid, uuid), public._ddz_quit_units(public.ddz_rooms), public._ddz_rate(public.ddz_rooms), public._ddz_rate_for(public.ddz_rooms, int, int),
   public._hub_hash(text), public.hub_set_access_key(text), public.hub_add_admin(uuid), public._hub_wallet(uuid, text), public._hub_req_ip(),
   public._lls_touch(uuid), public._lls_log(uuid, jsonb), public._lls_set_phase(uuid, text, int), public._lls_night(uuid),
   public._lls_day(uuid), public._lls_finish(uuid, text), public._lls_after_deaths(uuid, text),
