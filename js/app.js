@@ -1210,7 +1210,7 @@ function bindNav() {
   document.getElementById('rename').onclick = openAccount;
 }
 
-const RATES = [10, 50, 100, 200, 500, 1000, 10000];
+const RATES = [10, 50, 100, 200, 500, 1000, 10000, 50000], MAX_RATE = 50000;
 function rateControl(rate, compact = false) {
   rate = rate ?? 100;
   if (!isHost()) return `<div class="rate-view">${bean(16)}每分 <b>${fmt(rate)}</b> 豆</div>`;
@@ -1251,11 +1251,11 @@ function beansControl(room, compact = false) {
       </div>
     </div>${off ? '' : rateControl(room.bean_rate, compact)}`;
 }
-function askRate(cur) {
+function askRate(cur, max = MAX_RATE) {
   return modal(`
     <h3 class="serif">自定义每分欢乐豆</h3>
-    <p class="muted">每局结算时，1 分换多少个欢乐豆（1 - 10000）</p>
-    <input id="rateInput" type="number" min="1" max="10000" step="1" value="${cur ?? 100}" inputmode="numeric">
+    <p class="muted">每局结算时，1 分换多少个欢乐豆（1 - ${fmt(max)}）</p>
+    <input id="rateInput" type="number" min="1" max="${max}" step="1" value="${cur ?? 100}" inputmode="numeric">
     <div class="modal-row">
       <button class="btn ghost" data-x="no">取消</button>
       <button class="btn primary" data-x="ok">确定</button>
@@ -1264,7 +1264,7 @@ function askRate(cur) {
     setTimeout(() => { input.focus(); input.select(); }, 50);
     const ok = () => {
       const v = Math.floor(Number(input.value));
-      if (!(v >= 1 && v <= 10000)) { input.classList.remove('shake'); void input.offsetWidth; input.classList.add('shake'); return; }
+      if (!(v >= 1 && v <= max)) { input.classList.remove('shake'); void input.offsetWidth; input.classList.add('shake'); return; }
       done(v);
     };
     w.querySelector('[data-x=ok]').onclick = ok;

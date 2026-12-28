@@ -7,6 +7,8 @@ import { createVoice } from './voice.js';
 import { titleTag, checkAchievements } from './extras.js';
 import { BUBBLES, bubHtml } from './bubbles.js';
 
+const MAX_RATE = 10000; // 狼人杀每局最多赌多少豆（斗地主的上限另算）
+
 export const ROLES = {
   wolf: { name: '狼人', icon: '🐺', team: 'wolf', desc: '每晚和狼队友一起刀一个人。白天藏好身份，别被投出去。' },
   villager: { name: '村民', icon: '🧑‍🌾', team: 'good', desc: '没有技能，靠发言和投票找出狼人。' },
@@ -356,7 +358,7 @@ function renderWaiting() {
   const rate = room.bean_rate;
   const rateCtl = isHost()
     ? `<div class="rate"><span class="rate-label">${bean(16)}每局</span><div class="rate-opts">
-        ${RATES.map((v) => `<button class="${v === rate ? 'on' : ''}" data-rate="${v}">${fmt(v)}</button>`).join('')}
+        ${RATES.filter((v) => v <= MAX_RATE).map((v) => `<button class="${v === rate ? 'on' : ''}" data-rate="${v}">${fmt(v)}</button>`).join('')}
         <button class="${RATES.includes(rate) ? '' : 'on'}" data-rate="custom">${RATES.includes(rate) ? '自定义' : fmt(rate)}</button>
       </div><span class="rate-label">豆</span></div>`
     : `<div class="rate-view">${bean(16)}每局输赢 <b>${fmt(rate)}</b> 豆</div>`;
@@ -418,7 +420,7 @@ function renderWaiting() {
   $app.querySelectorAll('[data-rate]').forEach((b) => {
     b.onclick = async () => {
       let v = b.dataset.rate;
-      if (v === 'custom') { v = await askRate(rate); if (!v) return; }
+      if (v === 'custom') { v = await askRate(rate, MAX_RATE); if (!v) return; }
       roomAct('lls_set_options', { p_size: null, p_rate: +v, p_roles: null });
     };
   });

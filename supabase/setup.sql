@@ -1029,7 +1029,7 @@ begin
   if r.host <> _hub_uid() then raise exception '只有房主可以设置'; end if;
   if r.status in ('bidding', 'playing') then raise exception '对局进行中，不能修改'; end if;
   -- 娱乐模式可以设成 0：不算欢乐豆
-  if p_rate is null or p_rate < (case when r.decks = 14 then 0 else 1 end) or p_rate > 10000 then raise exception '每分欢乐豆需要在 1 到 10000 之间'; end if;
+  if p_rate is null or p_rate < (case when r.decks = 14 then 0 else 1 end) or p_rate > 50000 then raise exception '每分欢乐豆需要在 1 到 50000 之间'; end if;
   update ddz_rooms set bean_rate = p_rate, ver = ver + 1, updated_at = now() where id = p_room;
 end $$;
 
@@ -2569,7 +2569,7 @@ begin
   if v is null and p_col in ('name', 'text', 'beans', 'bean_rate', 'score') then return jsonb_build_object('error', '不能为空'); end if;
   begin
     if p_col = 'beans' and v::int < 0 then return jsonb_build_object('error', '欢乐豆不能是负数'); end if;
-    if p_col = 'bean_rate' and (v::int < 1 or v::int > 10000) then return jsonb_build_object('error', '每分欢乐豆需要在 1 到 10000 之间'); end if;
+    if p_col = 'bean_rate' and (v::int < 1 or v::int > 50000) then return jsonb_build_object('error', '每分欢乐豆需要在 1 到 50000 之间'); end if;
     if p_table = 'ddz_players' then
       execute format('update ddz_players set %I = $1::%s where room_id = $2::uuid and user_id = $3::uuid', p_col, typ)
         using v, split_part(p_key, ':', 1), split_part(p_key, ':', 2);
