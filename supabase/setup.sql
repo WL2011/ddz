@@ -159,7 +159,7 @@ begin
   if b.id is null then return null; end if;
   return '你已被封禁' || coalesce('，原因：' || nullif(b.reason, ''), '')
     || case when b.until is null then '（永久）'
-            else '，解封时间：' || to_char(b.until at time zone 'Asia/Shanghai', 'MM-DD HH24:MI') end;
+            else '，解封时间：' || to_char(b.until at time zone 'America/Los_Angeles', 'MM-DD HH24:MI') end;
 end $$;
 
 create or replace function public._hub_allowed() returns boolean
@@ -1973,14 +1973,16 @@ begin
 end $$;
 
 -- ========== 欢乐豆 ==========
--- 每日签到领多少：资产的 10%，周六、周日 20%（按北京时间），取最接近的整数档，最少 1000
+-- 签到按洛杉矶时间算。以前按北京时间记日期，会比洛杉矶早一天：记成「明天」的改回今天，不然明天会领不了
+update public.hub_wallets set last_claim = (now() at time zone 'America/Los_Angeles')::date where last_claim > (now() at time zone 'America/Los_Angeles')::date;
+-- 每日签到领多少：资产的 5%，周六、周日 10%，取最接近的整数档，最少 1000
 drop function if exists public._hub_daily(int);
-create or replace function public._hub_weekend(d date default (now() at time zone 'Asia/Shanghai')::date) returns boolean
+create or replace function public._hub_weekend(d date default (now() at time zone 'America/Los_Angeles')::date) returns boolean
 language sql stable as $$ select extract(isodow from d) >= 6 $$;
-create or replace function public._hub_daily(b int, d date default (now() at time zone 'Asia/Shanghai')::date) returns int
+create or replace function public._hub_daily(b int, d date default (now() at time zone 'America/Los_Angeles')::date) returns int
 language sql stable as $$
   select v from unnest(array[1000, 5000, 10000, 20000, 30000, 50000, 100000, 200000, 300000, 500000, 1000000, 2000000, 3000000, 5000000, 10000000, 20000000, 30000000, 50000000]) v
-  order by abs(v - b * case when public._hub_weekend(d) then 0.2 else 0.1 end), v desc limit 1
+  order by abs(v - b * case when public._hub_weekend(d) then 0.1 else 0.05 end), v desc limit 1
 $$;
 drop function if exists public.hub_my_wallet();
 create or replace function public.hub_my_wallet(p_name text default null) returns jsonb
@@ -2002,7 +2004,7 @@ begin
   end if;
   return (select jsonb_build_object('beans', beans,
             'relief', v_relief, 'relief_next', case when beans < 10000 then greatest(relief_at, case when beans + v_spent >= 10000 then v_last end) + interval '7 days' end,
-            'can_claim', last_claim is distinct from (now() at time zone 'Asia/Shanghai')::date,
+            'can_claim', last_claim is distinct from (now() at time zone 'America/Los_Angeles')::date,
             'daily', _hub_daily(beans), 'weekend', _hub_weekend(), 'name_reset', coalesce(v_reset, false), 'name', name, 'names_locked', public._hub_name_locked(uid),
             'look', coalesce(_hub_look(uid), '{}'::jsonb), 'toss', _hub_toss(uid))
           from hub_wallets where user_id = uid);
@@ -2010,7 +2012,7 @@ end $$;
 
 create or replace function public.hub_claim_beans() returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare uid uuid := _hub_uid(); today date := (now() at time zone 'Asia/Shanghai')::date; b int; v_add int;
+declare uid uuid := _hub_uid(); today date := (now() at time zone 'America/Los_Angeles')::date; b int; v_add int;
 begin
   perform _hub_wallet(uid);
   select _hub_daily(beans) into v_add from hub_wallets where user_id = uid for update;

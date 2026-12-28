@@ -940,7 +940,7 @@ function reliefText() {
   const d = new Date(t);
   return `救济金 ${d.getMonth() + 1} 月 ${d.getDate()} 日 ${hhmm(t)} 后可以再领`;
 }
-const claimText = () => (S.wallet ? `${S.wallet.weekend ? '周末' : '每日'}领取 +${fmt(S.wallet.daily ?? 500)}` : '每日领取'); // 资产的 10%，周末 20%，由数据库算
+const claimText = () => (S.wallet ? `${S.wallet.weekend ? '周末' : '每日'}领取 +${fmt(S.wallet.daily ?? 500)}` : '每日领取'); // 资产的 5%，周末 10%，由数据库算
 async function claimBeans(e) {
   const btn = e.currentTarget;
   btn.disabled = true;
