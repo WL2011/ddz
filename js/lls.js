@@ -210,6 +210,7 @@ export async function enterRoom(id, watch = false) {
     return;
   }
   if (S.roomId !== id) return;
+  if (!S.wallet) loadWallet(); // 在房间里刷新网页：没经过大厅，自己的打扮还没读
   L.watching = watch;
   L.voice?.destroy();
   L.voice = createVoice({ sb: S.sb, room: id, uid: S.uid, getAudience, onUpdate: voiceUi });

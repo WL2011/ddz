@@ -1,5 +1,5 @@
 // 成就和称号、扔鸡蛋番茄、玩法介绍、娱乐模式的技能牌和暗地主
-import { S, esc, toast, rpc, modal, fmt, cardHtml, miniCards, bySeat, me, loadRoom, FUN_ART, funStage, skinAttr } from './app.js';
+import { S, esc, toast, rpc, modal, fmt, cardHtml, miniCards, bySeat, me, loadRoom, FUN_ART, funStage, skinAttr, loadWallet } from './app.js';
 import * as R from './rules.js';
 import { TOSS } from './toss.js';
 
@@ -87,9 +87,10 @@ export const throwTip = (p) => (p.user_id === S.uid ? '' : ' title="点一下，
 let lastThrow = 0;
 const lastFrom = {};
 // 点别人的头像就扔，从自己有的、打开的里面随机
-function sendThrow(to) {
+async function sendThrow(to) {
   if (Date.now() - lastThrow < 120) return; // 只挡住误触的连击
   lastThrow = Date.now();
+  if (!S.wallet) await loadWallet(); // 刚刷新还没读到自己选了哪些，读完再扔，别乱扔默认的
   const mine = (S.wallet?.toss || []).filter((x) => THROW[x]), all = mine.length ? mine : ['egg', 'tomato'], k = all[Math.floor(Math.random() * all.length)];
   S.channel?.send({ type: 'broadcast', event: 'throw', payload: { k, to, by: S.uid } });
   throwFx(k, S.uid, to);

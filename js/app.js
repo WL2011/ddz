@@ -1080,6 +1080,7 @@ async function enterRoom(id, watch = false) {
     return;
   }
   if (S.roomId !== id) return;
+  if (!S.wallet) loadWallet(); // 在房间里刷新网页：没经过大厅，自己的打扮和要扔的东西还没读
   S.watching = watch;
   if (watch) S.ping = setInterval(() => S.sb.rpc('ddz_spectate_room', { p_room: id, p_name: S.name }), 20000);
   mountChat();
