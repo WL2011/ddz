@@ -485,6 +485,7 @@ button.gate-foot { border: 0; background: none; font-family: inherit; cursor: po
 .rate-opts button:hover { color: var(--text); }
 .rate-opts button:active { transform: scale(.95); }
 .rate-opts button.on { background: var(--accent); color: var(--on-accent); box-shadow: 0 2px 6px rgba(var(--accent-rgb), .3); }
+@media (max-width: 440px) { .rate-opts button { padding: 0 7px; } }
 .rate-view { display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border-radius: 99px; background: #FFF6E5; border: 1px solid #F3DDB0; color: #8A5A14; font-size: 14px; }
 .rate-view b { font-variant-numeric: tabular-nums; }
 .rate.compact { padding: 6px 8px; gap: 6px; box-shadow: none; background: var(--bg-2); }

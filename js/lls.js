@@ -1,13 +1,13 @@
 // 狼人杀：大厅、等待房间、对局、聊天。暗牌局，结束前不公开任何身份。
 import {
   S, $app, esc, initial, ava, enterCls, ICON, fmt, bean, beans, adminTag, nameHtml, toast, rpc, confirmBox,
-  userChip, openAccount, loadWallet, isBanErr, showBanned, ago, RATES, askRate,
+  userChip, openAccount, loadWallet, isBanErr, showBanned, ago, askRate,
 } from './app.js';
 import { createVoice } from './voice.js';
 import { titleTag, checkAchievements } from './extras.js';
 import { BUBBLES, bubHtml } from './bubbles.js';
 
-const MAX_RATE = 10000; // 狼人杀每局最多赌多少豆（斗地主的上限另算）
+const RATES = [10, 50, 100, 200, 500, 1000, 10000], MAX_RATE = 10000; // 狼人杀每局赌多少豆（斗地主的是每分，另算）
 
 export const ROLES = {
   wolf: { name: '狼人', icon: '🐺', team: 'wolf', desc: '每晚和狼队友一起刀一个人。白天藏好身份，别被投出去。' },
@@ -358,7 +358,7 @@ function renderWaiting() {
   const rate = room.bean_rate;
   const rateCtl = isHost()
     ? `<div class="rate"><span class="rate-label">${bean(16)}每局</span><div class="rate-opts">
-        ${RATES.filter((v) => v <= MAX_RATE).map((v) => `<button class="${v === rate ? 'on' : ''}" data-rate="${v}">${fmt(v)}</button>`).join('')}
+        ${RATES.map((v) => `<button class="${v === rate ? 'on' : ''}" data-rate="${v}">${fmt(v)}</button>`).join('')}
         <button class="${RATES.includes(rate) ? '' : 'on'}" data-rate="custom">${RATES.includes(rate) ? '自定义' : fmt(rate)}</button>
       </div><span class="rate-label">豆</span></div>`
     : `<div class="rate-view">${bean(16)}每局输赢 <b>${fmt(rate)}</b> 豆</div>`;

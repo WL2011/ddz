@@ -1210,7 +1210,7 @@ function bindNav() {
   document.getElementById('rename').onclick = openAccount;
 }
 
-const RATES = [10, 50, 100, 200, 500, 1000, 10000, 50000], MAX_RATE = 50000;
+const RATES = [500, 1000, 10000, 50000], MAX_RATE = 50000;
 function rateControl(rate, compact = false) {
   rate = rate ?? 100;
   if (!isHost()) return `<div class="rate-view">${bean(16)}每分 <b>${fmt(rate)}</b> 豆</div>`;
@@ -1288,7 +1288,7 @@ function bindRate() {
     b.onclick = async () => {
       const on = b.dataset.beans === '1';
       if (on === !noBeans(S.st.room)) return;
-      if (await act('ddz_set_bean_rate', { p_rate: on ? 100 : 0 })) toast(on ? '下一局开始算欢乐豆，每分 100 豆' : '已改成不算欢乐豆');
+      if (await act('ddz_set_bean_rate', { p_rate: on ? 500 : 0 })) toast(on ? '下一局开始算欢乐豆，每分 500 豆' : '已改成不算欢乐豆');
     };
   });
   $app.querySelectorAll('[data-special]').forEach((b) => {
@@ -3240,6 +3240,6 @@ main().catch((e) => {
 // 给狼人杀模块用的公共工具
 export {
   refreshMe, S, $app, esc, initial, enterCls, ICON, fmt, bean, beans, adminTag, nameHtml, countUp, toast, rpc, modal, confirmBox,
-  userChip, themeBtn, openAccount, loadWallet, isBanErr, showBanned, cleanup, ago, RATES, askRate,
+  userChip, themeBtn, openAccount, loadWallet, isBanErr, showBanned, cleanup, ago, askRate,
   cardHtml, miniCards, bySeat, me, loadRoom, FUN_ART, funStage, ava, skinAttr,
 };

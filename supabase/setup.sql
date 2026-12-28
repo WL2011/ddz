@@ -230,7 +230,7 @@ create table if not exists public.ddz_rooms (
   bottom int[],
   last_play jsonb,
   multiplier int not null default 1,
-  bean_rate int not null default 100,         -- 每分多少欢乐豆；娱乐模式里 0 = 这个房间不算豆
+  bean_rate int not null default 500,         -- 每分多少欢乐豆；娱乐模式里 0 = 这个房间不算豆
   allow_special boolean not null default true, -- 是否允许 67、6767、AK47 等特殊牌
   result jsonb,
   message text,
@@ -238,6 +238,7 @@ create table if not exists public.ddz_rooms (
   updated_at timestamptz not null default now()
 );
 
+alter table public.ddz_rooms alter column bean_rate set default 500;
 alter table public.ddz_rooms add column if not exists fun text; -- 娱乐模式这一局的玩法，见 _ddz_deal
 alter table public.ddz_rooms add column if not exists wild int; -- 「万能牌」这一局哪个点数是万能牌
 alter table public.ddz_rooms add column if not exists fx jsonb; -- 「技能牌」「赢家送礼」最近一次谁对谁做了什么，只用来放动画
@@ -933,7 +934,7 @@ begin
   insert into ddz_rooms(name, host, decks, min_players, max_players, allow_special, bean_rate)
   values (coalesce(nullif(left(btrim(coalesce(p_room_name, '')), 20), ''), nm || '的房间'), uid,
           case when fun then 14 when multi then 2 else 1 end, case when multi then 4 else 3 end, case when multi or fun then 6 else 3 end,
-          fun or coalesce(p_special, true), case when fun then 0 else 100 end)
+          fun or coalesce(p_special, true), case when fun then 0 else 500 end)
   returning id into rid;
   insert into ddz_players(room_id, user_id, seat, name) values (rid, uid, 0, nm);
   return rid;
