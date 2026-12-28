@@ -940,7 +940,7 @@ function reliefText() {
   const d = new Date(t);
   return `救济金 ${d.getMonth() + 1} 月 ${d.getDate()} 日 ${hhmm(t)} 后可以再领`;
 }
-const claimText = () => (S.wallet ? `每日领取 +${fmt(S.wallet.daily ?? 500)}` : '每日领取'); // 资产的 1%，由数据库算
+const claimText = () => (S.wallet ? `${S.wallet.weekend ? '周末' : '每日'}领取 +${fmt(S.wallet.daily ?? 500)}` : '每日领取'); // 资产的 10%，周末 20%，由数据库算
 async function claimBeans(e) {
   const btn = e.currentTarget;
   btn.disabled = true;
@@ -2678,8 +2678,8 @@ async function adminOverview(main) {
 // ---------- 数据管理（不用写 SQL） ----------
 const DATA_TABLES = {
   hub_wallets: {
-    label: '玩家欢乐豆', desc: '每个玩家的欢乐豆余额。点带 ✎ 的格子就能直接修改。',
-    del: ['删除', '删除钱包', '这个玩家的欢乐豆账户会被删除，下次进入网站会重新拿到 10,000（开着「禁止注册新号」时进不来）。'],
+    label: '玩家欢乐豆', desc: '每个玩家的账号和欢乐豆余额。点带 ✎ 的格子就能直接修改；「删除」会删掉整个账号。',
+    del: ['删除', '删除账号', '会删掉整个账号：欢乐豆、买过的东西、成就和访问授权，正在打的斗地主会取消，不能撤销。对方要重新输访问密钥才能进来，从新账号开始（开着「禁止注册新号」时进不来）。'],
     cols: [
       { k: 'name', t: '名字', edit: 'text' }, { k: 'beans', t: '欢乐豆', edit: 'int', fmt: 'beans' },
       { k: 'last_claim', t: '上次每日领取', edit: 'date' }, { k: 'updated_at', t: '最近变动', fmt: 'ago' }, { k: 'key', t: 'UID', fmt: 'uid' },

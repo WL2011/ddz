@@ -1973,12 +1973,15 @@ begin
 end $$;
 
 -- ========== 欢乐豆 ==========
--- 每日签到领多少：资产的 1%，取最接近的整数（1000、5000、10000、20000、30000、50000、100000……），最少 1000
-create or replace function public._hub_daily(b int) returns int
-language sql immutable as $$
-  select v from unnest(array[1000, 5000, 10000, 20000, 30000, 50000, 100000, 500000, 1000000, 5000000, 10000000, 50000000]) v order by abs(v - b / 100.0), v desc limit 1
+-- 每日签到领多少：资产的 10%，周六、周日 20%（按北京时间），取最接近的整数档，最少 1000
+drop function if exists public._hub_daily(int);
+create or replace function public._hub_weekend(d date default (now() at time zone 'Asia/Shanghai')::date) returns boolean
+language sql stable as $$ select extract(isodow from d) >= 6 $$;
+create or replace function public._hub_daily(b int, d date default (now() at time zone 'Asia/Shanghai')::date) returns int
+language sql stable as $$
+  select v from unnest(array[1000, 5000, 10000, 20000, 30000, 50000, 100000, 200000, 300000, 500000, 1000000, 2000000, 3000000, 5000000, 10000000, 20000000, 30000000, 50000000]) v
+  order by abs(v - b * case when public._hub_weekend(d) then 0.2 else 0.1 end), v desc limit 1
 $$;
-revoke execute on function public._hub_daily(int) from public, anon, authenticated;
 drop function if exists public.hub_my_wallet();
 create or replace function public.hub_my_wallet(p_name text default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
@@ -2000,7 +2003,7 @@ begin
   return (select jsonb_build_object('beans', beans,
             'relief', v_relief, 'relief_next', case when beans < 10000 then greatest(relief_at, case when beans + v_spent >= 10000 then v_last end) + interval '7 days' end,
             'can_claim', last_claim is distinct from (now() at time zone 'Asia/Shanghai')::date,
-            'daily', _hub_daily(beans), 'name_reset', coalesce(v_reset, false), 'name', name, 'names_locked', public._hub_name_locked(uid),
+            'daily', _hub_daily(beans), 'weekend', _hub_weekend(), 'name_reset', coalesce(v_reset, false), 'name', name, 'names_locked', public._hub_name_locked(uid),
             'look', coalesce(_hub_look(uid), '{}'::jsonb), 'toss', _hub_toss(uid))
           from hub_wallets where user_id = uid);
 end $$;
@@ -2011,7 +2014,7 @@ declare uid uuid := _hub_uid(); today date := (now() at time zone 'Asia/Shanghai
 begin
   perform _hub_wallet(uid);
   select _hub_daily(beans) into v_add from hub_wallets where user_id = uid for update;
-  update hub_wallets set beans = beans + v_add, last_claim = today, updated_at = now()
+  update hub_wallets set beans = least(beans::bigint + v_add, greatest(beans, 2000000000)), last_claim = today, updated_at = now() -- 整数最多存 21 亿多，别领爆了
   where user_id = uid and last_claim is distinct from today
   returning beans into b;
   if b is null then raise exception '今天已经领过了，明天再来吧'; end if;
@@ -2618,13 +2621,36 @@ begin
   return jsonb_build_object('ok', true);
 end $$;
 
+-- 删掉整个账号：钱包、买过的东西、成就、同步过的设备、访问授权。封禁记录留着，免得删号等于解封
+create or replace function public._hub_delete_account(u uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare nm text := coalesce((select name from hub_wallets where user_id = u), '玩家');
+begin
+  if exists (select 1 from hub_admins where user_id = u) then raise exception '「%」是管理员，不能删除', nm; end if;
+  -- 狼人杀少一个人就打不下去了
+  if exists (select 1 from lls_players p join lls_rooms r on r.id = p.room_id where p.user_id = u and r.status = 'playing' and r.updated_at > now() - interval '10 minutes') then
+    raise exception '「%」正在打狼人杀，等打完或者先解散房间再删', nm;
+  end if;
+  perform _ddz_leave_all(u);
+  delete from ddz_spectators where user_id = u;
+  perform _lls_leave_all(u);
+  delete from hub_links where user_id = u;
+  delete from hub_sync_codes where user_id = u;
+  delete from hub_owned where user_id = u;
+  delete from hub_looks where user_id = u;
+  delete from hub_achievements where user_id = u;
+  delete from hub_stats where user_id = u;
+  delete from hub_allowed_users where user_id = u;
+  delete from hub_wallets where user_id = u;
+end $$;
+
 create or replace function public.hub_admin_delete(p_table text, p_key text) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare n int := 0;
 begin
   if not _hub_is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
   begin
-    if p_table = 'hub_wallets' then delete from hub_wallets where user_id = p_key::uuid;
+    if p_table = 'hub_wallets' then perform _hub_delete_account(p_key::uuid); n := 1;
     elsif p_table = 'ddz_rooms' then delete from ddz_rooms where id = p_key::uuid;
     elsif p_table = 'ddz_players' then
       perform _ddz_leave(split_part(p_key, ':', 1)::uuid, split_part(p_key, ':', 2)::uuid); n := 1;
@@ -3476,7 +3502,7 @@ revoke execute on function public._ddz_do_bid(uuid, uuid, int), public._ddz_do_p
   public._ddz_bot_pick(public.ddz_rooms, public.ddz_players), public._ddz_bot_bid(public.ddz_rooms, public.ddz_players)
   from public, anon, authenticated;
 
-revoke execute on function public._hub_owns(uuid, text, text), public._hub_toss(uuid), public._hub_playing(uuid), public._hub_bump(uuid) from public, anon, authenticated;
+revoke execute on function public._hub_owns(uuid, text, text), public._hub_toss(uuid), public._hub_playing(uuid), public._hub_bump(uuid), public._hub_delete_account(uuid), public._hub_daily(int, date), public._hub_weekend(date) from public, anon, authenticated;
 
 -- 最后设置访问密钥和管理员（换成你自己的）：
 -- select public.hub_set_access_key('访问密钥');
