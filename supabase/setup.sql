@@ -185,6 +185,7 @@ do $$ begin
   end if;
 end $$;
 alter table public.hub_wallets add column if not exists name_reset boolean not null default false; -- 名字被管理员重置过，等本人下次上线同步
+alter table public.hub_wallets add column if not exists relief_at timestamptz; -- 上次领救济金的时间
 alter table public.hub_wallets enable row level security;
 revoke all on public.hub_wallets from anon, authenticated;
 
@@ -1981,14 +1982,23 @@ revoke execute on function public._hub_daily(int) from public, anon, authenticat
 drop function if exists public.hub_my_wallet();
 create or replace function public.hub_my_wallet(p_name text default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare uid uuid := _hub_uid(); v_reset boolean;
+declare uid uuid := _hub_uid(); v_reset boolean; v_relief int := 0; v_spent bigint; v_last timestamptz;
 begin
   perform _hub_wallet(uid, case when p_name is null or exists (select 1 from hub_wallets where user_id = uid and name is not null) then null else _hub_clean_name(p_name) end);
   update hub_allowed_users set ip = coalesce(_hub_req_ip(), ip), last_seen = now() where user_id = uid;
   -- 名字被管理员重置过：告诉本人新名字，之后可以自己再改
   select name_reset into v_reset from hub_wallets where user_id = uid;
   if v_reset then update hub_wallets set name_reset = false where user_id = uid; end if;
+  -- 救济金：亏到不足 10000 豆就发 50000，7 天最多一次；正在打算豆的局时先不发，打完再说。打开网站、回大厅、打完一局时网页都会调用这里。
+  -- 7 天内在商店花掉的豆也算他的，免得故意买东西花到不够来领
+  select coalesce(sum(price), 0), max(at) into v_spent, v_last from hub_owned where user_id = uid and at > now() - interval '7 days';
+  if not _hub_playing(uid) then
+    update hub_wallets set beans = beans + 50000, relief_at = now(), updated_at = now()
+      where user_id = uid and beans < 10000 and beans + v_spent < 10000 and (relief_at is null or relief_at <= now() - interval '7 days');
+    if found then v_relief := 50000; perform _hub_bump(uid); end if;
+  end if;
   return (select jsonb_build_object('beans', beans,
+            'relief', v_relief, 'relief_next', case when beans < 10000 then greatest(relief_at, case when beans + v_spent >= 10000 then v_last end) + interval '7 days' end,
             'can_claim', last_claim is distinct from (now() at time zone 'Asia/Shanghai')::date,
             'daily', _hub_daily(beans), 'name_reset', coalesce(v_reset, false), 'name', name, 'names_locked', public._hub_name_locked(uid),
             'look', coalesce(_hub_look(uid), '{}'::jsonb), 'toss', _hub_toss(uid))

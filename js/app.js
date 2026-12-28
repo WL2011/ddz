@@ -698,6 +698,7 @@ function showHub() {
             <div>
               <div class="wallet-label">我的欢乐豆</div>
               <div class="wallet-num serif js-beans" data-v="${S.wallet?.beans || 0}">${fmt(S.wallet?.beans)}</div>
+              <div class="wallet-relief" id="reliefNote">${reliefText()}</div>
             </div>
           </div>
           <div class="wallet-actions">
@@ -909,6 +910,9 @@ async function loadWallet() {
   if (data.name && data.name !== S.name) setMyName(data.name);
   if (data.name_reset && data.name) toast(`你的名字已被管理员重置为「${data.name}」`);
   document.querySelectorAll('.js-beans').forEach((el) => countUp(el, data.beans));
+  if (data.relief) toast(`豆不到 10,000，救济金到账 +${fmt(data.relief)} 豆（7 天一次）`);
+  const rl = document.getElementById('reliefNote');
+  if (rl) rl.textContent = reliefText();
   const c = document.getElementById('claim');
   if (c) { c.disabled = !data.can_claim; c.textContent = data.can_claim ? claimText() : '今日已领取'; }
 }
@@ -929,6 +933,13 @@ async function loadRank() {
     </div>`).join('');
 }
 
+// 豆不到 10,000、这周的救济金又领过了：写明什么时候能再领
+function reliefText() {
+  const t = S.wallet?.relief_next;
+  if (!t) return '';
+  const d = new Date(t);
+  return `救济金 ${d.getMonth() + 1} 月 ${d.getDate()} 日 ${hhmm(t)} 后可以再领`;
+}
 const claimText = () => (S.wallet ? `每日领取 +${fmt(S.wallet.daily ?? 500)}` : '每日领取'); // 资产的 1%，由数据库算
 async function claimBeans(e) {
   const btn = e.currentTarget;
@@ -2198,6 +2209,7 @@ function renderTable() {
       S.resultRound = room.round;
       if (win) setTimeout(confetti, 150);
       setTimeout(X.checkAchievements, 1200);
+      setTimeout(loadWallet, 1800); // 输到不足 10,000 豆的话，这时候发救济金
     }
     resultHtml = `
       <div class="result ${win ? 'win' : 'lose'}">

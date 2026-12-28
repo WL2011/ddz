@@ -339,6 +339,8 @@ button.gate-foot { border: 0; background: none; font-family: inherit; cursor: po
 .wallet-icon { width: 56px; height: 56px; border-radius: 16px; background: rgba(255, 255, 255, .7); display: flex; align-items: center; justify-content: center; position: relative; box-shadow: var(--shadow-sm); }
 .wallet-label { font-size: 13px; color: var(--muted); }
 .wallet-num { font-size: 30px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.wallet-relief { margin-top: 3px; font-size: 12px; color: var(--muted); }
+.wallet-relief:empty { display: none; }
 .wallet-actions { display: flex; gap: 8px; position: relative; z-index: 1; }
 .wallet-actions .btn { flex: 1; }
 
