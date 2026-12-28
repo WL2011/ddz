@@ -66,6 +66,7 @@ const ICON = {
   shield: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/></svg>',
   sun: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
   moon: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5Z"/></svg>',
+  flag: '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4M5 4.6c2.4-1.5 4.7-1.5 7 0s4.6 1.5 7 0v9c-2.4 1.5-4.7 1.5-7 0s-4.6-1.5-7 0"/></svg>',
   eye: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>',
   megaphone: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>',
   lock: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
@@ -1149,6 +1150,43 @@ async function leave() {
   location.hash = '#/ddz';
 }
 
+// ---------- 投降 ----------
+// 地主点了就算输；农民要所有真人队友都同意。S.st.giveup 没有就是不能投降（没在打、观战、数据库还没更新）
+function giveupButton() {
+  const g = S.st.giveup, my = me();
+  if (!g || !my || S.watching) return '';
+  const on = g.seats.includes(my.seat), n = g.seats.length;
+  const tip = on ? '你想投降，正在等队友同意' : n ? '队友想投降' : '投降';
+  return `<button class="giveup${on ? ' on' : n ? ' ask' : ''}" id="giveup" title="${tip}" aria-label="${tip}">${ICON.flag}${n ? `<span class="gu-n">${n}/${g.need}</span>` : ''}</button>`;
+}
+const seatNames = (ss) => ss.map((s) => bySeat(s)?.name || '').join('、');
+async function giveupDialog() {
+  const g = S.st.giveup, my = me(), room = S.st.room;
+  if (!g || !my) return;
+  if (g.seats.includes(my.seat)) {
+    if (await confirmBox('不投降了？', `还在等队友同意（${g.seats.length}/${g.need}）。撤回以后继续打。`, '撤回投降')) act('ddz_surrender', { p_on: false });
+    return;
+  }
+  const lord = my.seat === room.landlord_seat, mole = S.st.mole ?? null, n = S.st.players.length;
+  // 按现在的倍数算，不算春天；有暗地主时地主少赔两份
+  const units = Math.max(room.bid, 1) * Math.min(MAX_MULT, room.multiplier) * (lord ? (mole === null ? n - 1 : n - 3) : 1);
+  const cost = nowRate() ? `${lord ? '' : '每人'}扣 ${fmt(lord ? Math.min(units * nowRate(), my.beans ?? Infinity) : units * nowRate())} 豆` : '这局不算欢乐豆，不会扣豆';
+  const asked = g.seats.length ? `${seatNames(g.seats)} 想投降。` : '';
+  const text = lord ? `地主投降，这局就算农民赢。按现在的倍数${cost}。`
+    : my.seat === mole ? `${asked}农民都同意投降的话，你和地主就赢了。`
+    : `${asked}${g.need - g.seats.length > 1 ? '要所有农民都同意才会投降。' : '你同意后，这局马上算地主赢。'}投降后${nowRate() ? '按现在的倍数' : ''}${cost}。`;
+  if (await confirmBox(g.seats.length ? '同意投降？' : '投降？', text, g.seats.length ? '同意投降' : '投降', true)) act('ddz_surrender', { p_on: true });
+}
+// 队友刚提出投降：提醒一下
+function giveupNotice() {
+  const g = S.st.giveup, my = me(), key = g && my ? `${S.st.room.id}:${S.st.room.round}` : null;
+  const old = S.giveupSeen?.key === key ? S.giveupSeen.seats : [];
+  S.giveupSeen = { key, seats: g?.seats || [] };
+  if (!key) return;
+  const fresh = g.seats.filter((s) => s !== my.seat && !old.includes(s));
+  if (fresh.length && !g.seats.includes(my.seat)) toast(`${seatNames(fresh)} 想投降，点左边的小旗子可以同意`);
+}
+
 async function act(fn, args) {
   if (S.busy) return false;
   S.busy = true;
@@ -2141,13 +2179,14 @@ function renderTable() {
   }
 
   let resultHtml = '';
+  const giveup = result?.giveup ? `${result.giveup === 'landlord' ? '地主' : '农民'}投降 · ` : '';
   const resultInfo = result && `底分 ${room.bid} × ${multText(result.multiplier)} · ${result.bots ? '有机器人，不算欢乐豆' : rateText({ ...room, bean_rate: result.bean_rate ?? room.bean_rate })}`;
   if (result && S.watching) {
     resultHtml = `
       <div class="result win">
         <div class="result-emoji">🏆</div>
         <div class="result-title serif">${result.winner === 'landlord' ? '地主' : '农民'}获胜</div>
-        <div class="result-sub">${result.spring ? '<b>春天</b> · ' : ''}${resultInfo}</div>
+        <div class="result-sub">${giveup}${result.spring ? '<b>春天</b> · ' : ''}${resultInfo}</div>
         ${moleLine(result)}${lastHand(room, result)}
         <div class="waiting-pill">${ICON.eye}观战中 · 等待下一局</div>
       </div>`;
@@ -2164,7 +2203,7 @@ function renderTable() {
       <div class="result ${win ? 'win' : 'lose'}">
         <div class="result-emoji">${win ? '🎉' : '🍂'}</div>
         <div class="result-title serif">${win ? '你赢了' : '你输了'}</div>
-        <div class="result-sub">${result.winner === 'landlord' ? '地主' : '农民'}获胜${result.spring ? ' · <b>春天</b>' : ''} · ${resultInfo}</div>
+        <div class="result-sub">${giveup}${result.winner === 'landlord' ? '地主' : '农民'}获胜${result.spring ? ' · <b>春天</b>' : ''} · ${resultInfo}</div>
         <div class="result-delta">${freeGame ? scoreDelta(result, my.seat) : beanDelta(d, 26)}</div>
         ${moleLine(result)}${lastHand(room, result)}
         ${isFun(room) ? `<div class="result-rate fun">${beansControl(room, true)}</div>` : `<div class="result-rate">${rateControl(room.bean_rate, true)}</div>
@@ -2215,7 +2254,7 @@ function renderTable() {
         <div class="b-mine"><div class="my-act"${skinAttr(my)}>${myAct}</div></div>
       </div>
       <div class="my-area${myTurn && !result ? ' turn' : ''}">
-        <div class="controls">${controls}<span class="sel-info" id="selInfo"></span>
+        <div class="controls${S.st.giveup && !S.watching ? ' has-gu' : ''}">${giveupButton()}${controls}<span class="sel-info" id="selInfo"></span>
           <button class="chat-inline" data-chat-open title="聊天">${ICON.chat}<span class="chat-badge${S.chat?.unread ? ' on' : ''}">${S.chat?.unread || ''}</span></button>
         </div>
         <div class="hand" id="hand"${skinAttr(my)}></div>
@@ -2245,6 +2284,9 @@ function renderTable() {
   if (play) play.onclick = () => doPlay(last);
   const us = document.getElementById('useSkill');
   if (us) us.onclick = X.skillDialog;
+  const gu = document.getElementById('giveup');
+  if (gu) gu.onclick = giveupDialog;
+  giveupNotice();
   const gc = document.getElementById('giveCard');
   if (gc) gc.onclick = X.giftDialog;
   const jw = document.getElementById('joinWatch');

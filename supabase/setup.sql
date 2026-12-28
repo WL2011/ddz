@@ -312,6 +312,7 @@ alter table public.ddz_room_secrets add column if not exists pile int[]; -- 娱�
 alter table public.ddz_room_secrets add column if not exists mole int;      -- 「暗地主」的座位，只有他自己和地主知道
 alter table public.ddz_room_secrets add column if not exists skills jsonb;  -- 「技能牌」每个座位的技能 {"0": {"k": "peek", "used": false}}
 alter table public.ddz_room_secrets add column if not exists skip int;      -- 被「定身术」定住、下一次要跳过的座位
+alter table public.ddz_room_secrets add column if not exists giveup int[]; -- 想投降的农民座位，只告诉农民
 
 -- ========== 权限：所有人可读房间和玩家，手牌只能看自己的，写操作全部走函数 ==========
 alter table public.ddz_rooms enable row level security;
@@ -735,7 +736,7 @@ begin
   end if;
   insert into ddz_room_secrets(room_id, bottom, pile, skills)
   values (rid, deck[n * per + 1 : n * per + bcount], case when m = 'draw' then deck[n * per + bcount + 1 : total] end, sk)
-    on conflict (room_id) do update set bottom = excluded.bottom, pile = excluded.pile, skills = excluded.skills, mole = null, skip = null, seen = null;
+    on conflict (room_id) do update set bottom = excluded.bottom, pile = excluded.pile, skills = excluded.skills, mole = null, skip = null, seen = null, giveup = null;
   update ddz_players set card_count = per, plays = 0, last_action = null where room_id = rid;
   update ddz_rooms set status = 'bidding', round = round + 1, turn_seat = floor(random() * n)::int,
     bid = 0, bid_seat = null, bid_count = 0, landlord_seat = null, bottom = null, last_play = null,
@@ -854,7 +855,9 @@ begin
   end loop;
 end $$;
 
-create or replace function public._ddz_finish(rid uuid, winner int) returns void
+-- p_giveup：不是打完的，是地主（landlord）或农民（farmers）投降：按现在的倍数算，不算春天，赢的一方不算成就
+drop function if exists public._ddz_finish(uuid, int);
+create or replace function public._ddz_finish(rid uuid, winner int, p_giveup text default null) returns void
 language plpgsql security definer set search_path = public as $$
 declare
   r ddz_rooms; n int; lwin boolean; spring boolean; mult int; unit int; deltas jsonb; reveal jsonb;
@@ -869,6 +872,7 @@ begin
   else
     spring := (select plays from ddz_players where room_id = rid and seat = r.landlord_seat) = 1;
   end if;
+  spring := spring and p_giveup is null;
   mult := least(64, r.multiplier * case when spring and r.decks <> 14 then 2 else 1 end);  -- 最高 64 倍
   unit := greatest(r.bid, 1) * mult;
 
@@ -895,9 +899,11 @@ begin
     if bots then continue; end if;
     -- 成就
     won := lwin = (pl.seat = r.landlord_seat or pl.seat is not distinct from ml);
+    if won and p_giveup is not null then continue; end if;
     st := case when won then '{"win": 1, "streak": 1}'::jsonb else '{"lstreak": 1}'::jsonb end;
     if pl.seat = r.landlord_seat then st := st || jsonb_build_object(case when won then 'lord_win' else 'lord_lose' end, 1); end if;
-    if r.decks = 14 then st := st || '{"fun": 1}';
+    if p_giveup is not null then null;
+    elsif r.decks = 14 then st := st || '{"fun": 1}';
     elsif spring then st := st || jsonb_build_object(case when won then 'spring' else 'sprung' end, 1); end if;
     if won and pl.seat = ml then st := st || '{"mole_win": 1}'; end if;
     if won and mult >= 64 then st := st || '{"cap64": 1}'; end if;
@@ -908,7 +914,7 @@ begin
   delete from ddz_hands where room_id = rid;
   update ddz_rooms set status = 'finished', turn_seat = null, multiplier = mult,
     result = jsonb_build_object('winner', case when lwin then 'landlord' else 'farmers' end,
-      'winner_seat', winner, 'spring', spring, 'multiplier', mult, 'unit', unit, 'bean_rate', r.bean_rate,
+      'winner_seat', case when p_giveup is null then winner end, 'giveup', p_giveup, 'spring', spring, 'multiplier', mult, 'unit', unit, 'bean_rate', r.bean_rate,
       'delta', deltas, 'beans', bd, 'bots', bots and r.bean_rate = 0, 'mole', ml, 'hands', coalesce(reveal, '{}'::jsonb)),
     ver = ver + 1, updated_at = now()
   where id = rid;
@@ -1231,6 +1237,32 @@ begin
 end $$;
 create or replace function public.ddz_play_cards(p_room uuid, p_cards int[], p_claim jsonb) returns void
 language sql security definer set search_path = public as $$ select public._ddz_do_play(p_room, public._hub_uid(), p_cards, p_claim) $$;
+
+-- 投降：地主自己说了算；农民要所有真人队友都同意（机器人默认同意），可以反悔
+create or replace function public.ddz_surrender(p_room uuid, p_on boolean default true) returns void
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := _hub_uid(); r ddz_rooms; me int; ml int; v int[];
+begin
+  select * into r from ddz_rooms where id = p_room for update;
+  if not found or r.status <> 'playing' then raise exception '现在不能投降'; end if;
+  select seat into me from ddz_players where room_id = p_room and user_id = uid;
+  if me is null then raise exception '你不在这一局里'; end if;
+  if me = r.landlord_seat then
+    if not coalesce(p_on, true) then return; end if;
+    select mole into ml from ddz_room_secrets where room_id = p_room;
+    perform _ddz_finish(p_room, (select min(seat) from ddz_players where room_id = p_room and seat <> me and seat is distinct from ml), 'landlord');
+    return;
+  end if;
+  insert into ddz_room_secrets(room_id) values (p_room) on conflict do nothing;
+  update ddz_room_secrets set giveup = array_remove(coalesce(giveup, '{}'), me) || case when coalesce(p_on, true) then array[me] else '{}'::int[] end
+    where room_id = p_room returning giveup into v;
+  if not exists (select 1 from ddz_players where room_id = p_room and not bot and seat <> r.landlord_seat and seat <> all (v)) then
+    perform _ddz_finish(p_room, r.landlord_seat, 'farmers');
+  else
+    -- 只让大家刷新一下；不动 updated_at，免得靠反复点来拖时间
+    update ddz_rooms set ver = ver + 1 where id = p_room;
+  end if;
+end $$;
 
 -- 管理员的「自定义出牌」已经去掉
 drop function if exists public.ddz_admin_custom_play(uuid, text, text);
@@ -1848,6 +1880,12 @@ begin
                where p.room_id = p_room and p.user_id = uid and p.seat in (x.mole, r.landlord_seat)))),
     'skill', (select x.skills->(p.seat::text) from ddz_room_secrets x join ddz_players p on p.room_id = x.room_id and p.user_id = uid
               where x.room_id = p_room),
+    -- 投降：地主只看得到自己能投降；农民看得到哪些队友想投降、一共要几个人同意
+    'giveup', (select case when p.seat = r.landlord_seat then '{"seats": [], "need": 1}'::jsonb else jsonb_build_object(
+                 'seats', coalesce(to_jsonb(x.giveup), '[]'::jsonb),
+                 'need', (select count(*) from ddz_players q where q.room_id = p_room and not q.bot and q.seat <> r.landlord_seat)) end
+               from ddz_rooms r join ddz_players p on p.room_id = r.id and p.user_id = uid left join ddz_room_secrets x on x.room_id = r.id
+               where r.id = p_room and r.status = 'playing'),
     'spectators', coalesce((select jsonb_agg(jsonb_build_object('user_id', sp.user_id, 'name', sp.name) order by sp.last_seen)
                             from ddz_spectators sp where sp.room_id = p_room and sp.last_seen > now() - interval '60 seconds'), '[]'::jsonb)
   );
@@ -3415,7 +3453,7 @@ end $$;
 -- 前端可调用的函数；内部函数不允许前端直接调用
 grant execute on all functions in schema public to anon, authenticated;
 revoke execute on function public._hub_stat(uuid, jsonb, text[]), public._ddz_next(uuid, int, int), public._ddz_deal(uuid), public._ddz_abort(uuid, text), public._ddz_leave(uuid, uuid),
-  public._ddz_leave_all(uuid), public._ddz_finish(uuid, int), public._ddz_touch(uuid), public._ddz_in_game(uuid), public._ddz_give(uuid, uuid, uuid, int), public._hub_my_ban(), public._ddz_quit_settle(uuid, uuid), public._ddz_quit_units(public.ddz_rooms), public._ddz_rate(public.ddz_rooms), public._ddz_rate_for(public.ddz_rooms, int, int),
+  public._ddz_leave_all(uuid), public._ddz_finish(uuid, int, text), public._ddz_touch(uuid), public._ddz_in_game(uuid), public._ddz_give(uuid, uuid, uuid, int), public._hub_my_ban(), public._ddz_quit_settle(uuid, uuid), public._ddz_quit_units(public.ddz_rooms), public._ddz_rate(public.ddz_rooms), public._ddz_rate_for(public.ddz_rooms, int, int),
   public._hub_hash(text), public.hub_set_access_key(text), public.hub_add_admin(uuid), public._hub_wallet(uuid, text), public._hub_req_ip(),
   public._lls_touch(uuid), public._lls_log(uuid, jsonb), public._lls_set_phase(uuid, text, int), public._lls_night(uuid),
   public._lls_day(uuid), public._lls_finish(uuid, text), public._lls_after_deaths(uuid, text),
