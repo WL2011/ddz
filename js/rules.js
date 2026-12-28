@@ -274,7 +274,7 @@ function beatsRev(a, b) {
 export function beats(a, b, rev = false) {
   if (!b) return true;
   if (rev) return beatsRev(a, b);
-  if (b.t === 'custom') return false; // 管理员自定义出的牌谁都管不上
+  if (b.t === 'custom') return false; // 旧的「自定义出牌」：没打完的局里还可能有，谁都管不上
   const pa = power(a), pb = power(b);
   if (pa !== pb) return pa > pb;
   if (a.t === 'bomb') return a.len > b.len || (a.len === b.len && a.r > b.r);

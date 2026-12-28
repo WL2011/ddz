@@ -1042,9 +1042,7 @@ body.fx-burst #app { animation: akBurst .12s linear .55s 9; }
 .hc { color: var(--text); white-space: nowrap; }
 .hc.red { color: var(--card-red); }
 
-/* 管理员自定义出牌 */
-.admin-play { background: linear-gradient(90deg, var(--admin-1), var(--admin-2)) border-box; color: #fff; border-color: transparent; box-shadow: 0 0 14px rgba(var(--admin-glow), .35); }
-.admin-play:hover:not(:disabled) { filter: brightness(1.06); background: linear-gradient(90deg, var(--admin-1), var(--admin-2)) border-box; border-color: transparent; }
+/* 旧的「自定义出牌」：只为没打完的局还能显示 */
 .card.custom {
   display: flex; align-items: center; justify-content: center;
   background: linear-gradient(160deg, #FFF6D6 0%, #FFD86B 55%, #F2A93B 100%); border-color: #E2A93E;
@@ -1058,7 +1056,6 @@ body.fx-burst #app { animation: akBurst .12s linear .55s 9; }
   background: linear-gradient(90deg, #F2A93B, #FF4D6D); box-shadow: 0 0 14px rgba(255, 159, 67, .5);
 }
 .field-label { font-size: 13px; color: var(--muted); margin-top: 4px; }
-.cp-preview { min-height: 64px; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 10px; border-radius: 12px; background: var(--bg-2); --mw: 32px; }
 
 /* ========== 全站公告 ========== */
 @keyframes annIn { from { transform: translateY(-100%); opacity: 0; } to { transform: none; opacity: 1; } }
@@ -1354,7 +1351,6 @@ textarea#annText { height: 84px; padding: 10px 12px; resize: vertical; line-heig
   .last-hand .mini-cards { --mw: 28px; }
   .controls { gap: 7px; padding: 0 48px 0 0; }
   .controls .btn { min-width: 58px; height: 36px; padding: 0 10px; }
-  .cp-long { display: none; }
   .hand .card.sel { transform: translateY(-12px); }
   .ar-head { grid-template-columns: 1fr; }
   .ar-actions { grid-column: 1; grid-row: auto; flex-wrap: wrap; }

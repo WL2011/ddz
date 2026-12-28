@@ -640,7 +640,7 @@ language plpgsql immutable as $$
 declare pa int := public._ddz_power(a); pb int := public._ddz_power(b); ga int; gb int;
 begin
   if b is null then return true; end if;
-  -- 管理员自定义出的牌谁都管不上
+  -- 旧的「自定义出牌」：没打完的局里还可能有，谁都管不上
   if b->>'t' = 'custom' then return false; end if;
   if pa <> pb then return pa > pb; end if;
   if a->>'t' = 'bomb' then
@@ -1232,30 +1232,8 @@ end $$;
 create or replace function public.ddz_play_cards(p_room uuid, p_cards int[], p_claim jsonb) returns void
 language sql security definer set search_path = public as $$ select public._ddz_do_play(p_room, public._hub_uid(), p_cards, p_claim) $$;
 
--- 管理员自定义出牌：牌和牌型名字自己填，谁都管不上（不消耗真实手牌）
-create or replace function public.ddz_admin_custom_play(p_room uuid, p_cards text, p_name text) returns void
-language plpgsql security definer set search_path = public as $$
-declare
-  uid uuid := _hub_uid(); r ddz_rooms; me int; n int; nxt int; p jsonb;
-  labels text[]; nm text := left(btrim(coalesce(p_name, '')), 12);
-begin
-  if not _hub_is_admin() then raise exception '只有管理员可以自定义出牌'; end if;
-  select * into r from ddz_rooms where id = p_room for update;
-  if not found or r.status <> 'playing' then raise exception '现在不能出牌'; end if;
-  select seat into me from ddz_players where room_id = p_room and user_id = uid;
-  if me is null or me <> r.turn_seat then raise exception '还没轮到你'; end if;
-  labels := array(select left(x, 4) from regexp_split_to_table(btrim(coalesce(p_cards, '')), '[\s,，、]+') x where x <> '' limit 20);
-  if coalesce(array_length(labels, 1), 0) = 0 then raise exception '请填写要出的牌'; end if;
-  if nm = '' then raise exception '请填写牌型名字'; end if;
-  select count(*) into n from ddz_players where room_id = p_room;
-  p := jsonb_build_object('t', 'custom', 'name', nm, 'labels', to_jsonb(labels), 'seat', me,
-                          'r', 999, 'n', 1, 'len', array_length(labels, 1));
-  nxt := _ddz_next(p_room, me, n);
-  update ddz_players set last_action = jsonb_build_object('custom', to_jsonb(labels), 'name', nm)
-    where room_id = p_room and user_id = uid;
-  update ddz_players set last_action = null where room_id = p_room and seat = nxt;
-  update ddz_rooms set last_play = p, turn_seat = nxt, message = null, gift = false, ver = ver + 1, updated_at = now() where id = p_room;
-end $$;
+-- 管理员的「自定义出牌」已经去掉
+drop function if exists public.ddz_admin_custom_play(uuid, text, text);
 
 create or replace function public._ddz_do_pass(p_room uuid, uid uuid) returns void
 language plpgsql security definer set search_path = public as $$
