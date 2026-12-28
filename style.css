@@ -1278,11 +1278,15 @@ textarea#annText { height: 84px; padding: 10px 12px; resize: vertical; line-heig
 .mi-card { --fc: #4B3D63; width: min(300px, 78vw); padding: 22px 22px 26px; border-radius: 22px; background: var(--fc); color: #FFF9F0; text-align: center; box-shadow: 0 24px 70px rgba(20, 20, 19, .3); animation: miIn .6s var(--spring) both; }
 .mole-intro.lord .mi-card { --fc: #B9542F; }
 .mole-intro.farmer .mi-card { --fc: #3F70AE; }
+.mole-intro.skill .mi-card { --fc: #2B7299; }
+.mole-intro.skill .mi-card svg { display: block; width: 60px; margin: 2px auto 10px; fill: none; }
 .mi-card svg { width: 116px; fill: #FFF9F0; overflow: visible; }
 .mi-card svg .c { fill: var(--fc); }
 .mi-card svg .lc { fill: none; stroke: var(--fc); stroke-width: 6; stroke-linecap: round; }
 .mi-card b { display: block; font: 600 22px/1.35 var(--serif); }
+.mi-card small { font-size: 13px; opacity: .8; }
 .mi-card p { margin: 6px 0 0; font-size: 14px; line-height: 1.6; opacity: .92; text-wrap: balance; }
+.mi-card .mi-tip { margin-top: 10px; font-size: 12.5px; opacity: .8; }
 .mole-intro.out .mi-card { animation: skFade .35s both; }
 @keyframes miIn { from { opacity: 0; transform: translateY(40px) rotate(-5deg) scale(.8); } to { opacity: 1; transform: none; } }
 @keyframes skFade { to { opacity: 0; transform: scale(.9); } }

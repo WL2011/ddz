@@ -1897,6 +1897,8 @@ const FUN_ART = {
 function funText(room) {
   if (room.wild) return `这局的万能牌是 <strong>${R.rankLabel(room.wild)}</strong>，可以当 3 到 2 的任何牌`;
   if (R.TABOO[room.taboo]) return `这一局不准出 <strong class="ban">${R.TABOO[room.taboo]}</strong>`;
+  const sk = room.fun === 'skill' && !S.watching && S.st.skill, d = sk && R.SKILLS[sk.k];
+  if (d) return sk.used ? `你的技能「${d.name}」已经用掉了` : `你的技能是 <strong>${d.name}</strong>：${d.desc}，只能用一次`;
   return funMode(room).desc;
 }
 const phrases = (s) => s.match(/[^，；]+[，；]?/g).map((t) => `<span class="ph">${t}</span>`).join(''); // 换行只断在标点后面
@@ -1937,7 +1939,7 @@ function funIntro(room) {
     }
     el.classList.add('out');
   });
-  at(open + 3150, () => el.remove());
+  at(open + 3150, () => { el.remove(); if (S.st?.room.id === room.id && S.st.room.round === room.round) X.skillIntro(); });
 }
 // 乾坤大挪移：每个人一叠牌，绕着桌子转一格
 function swapFx(count) {

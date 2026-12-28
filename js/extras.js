@@ -295,6 +295,14 @@ export function skillFx(fx) {
 }
 
 // ---------- 暗地主：地主定下来以后，告诉每个人自己的身份 ----------
+// 技能牌：揭晓玩法以后，告诉每个人自己抽到什么技能、怎么用
+export function skillIntro() {
+  const sk = S.st.skill, d = sk && R.SKILLS[sk.k];
+  if (!d || sk.used || S.watching || S.st.room.fun !== 'skill') return;
+  const el = funStage('mole-intro skill', `<div class="mi-card">${SKILL_ICON[sk.k]}<small>你的技能</small><b>${d.name}</b><p>${d.desc}</p><p class="mi-tip">轮到你出牌时点下面的按钮<br>一局只能用一次</p></div>`);
+  setTimeout(() => el.classList.add('out'), 5000);
+  setTimeout(() => el.remove(), 5400);
+}
 export function moleIntro() {
   const { room, mole } = S.st, my = me();
   if (!my) return;
