@@ -1260,20 +1260,17 @@ function bindNav() {
   document.getElementById('rename').onclick = openAccount;
 }
 
-// 每分多少豆：上限和默认看房间里豆最少的人，由数据库算（rate_cap，默认是一半）；没有 rate_cap 说明数据库还没更新
-const RATES = { 1000: [1000], 5000: [1000, 5000], 10000: [1000, 10000], 50000: [10000, 50000], 100000: [10000, 100000] };
+// 每分多少豆：上限平时 50,000，房间里每个人都很有钱时更高，由数据库算（rate_cap）
 const rateCap = () => S.st.rate_cap ?? 50000;
 function rateControl(room, compact = false) {
-  const rate = Math.min(room.bean_rate ?? 100, S.st.rate_cap ?? Infinity), auto = !!S.st.rate_cap && room.rate_auto; // 自己定的数超过现在的上限时，按上限算
+  const cap = rateCap(), rate = Math.min(room.bean_rate ?? 100, cap); // 自己定的数超过现在的上限时，按上限算
   if (!isHost()) return `<div class="rate-view">${bean(16)}每分 <b>${fmt(rate)}</b> 豆</div>`;
-  const list = S.st.rate_cap ? RATES[rateCap()] || RATES[1000] : [500, 1000, 10000, 50000];
-  const custom = !auto && !list.includes(rate);
+  const list = cap > 50000 ? [500, 10000, 50000, cap] : [500, 1000, 10000, 50000], custom = !list.includes(rate);
   return `
     <div class="rate${compact ? ' compact' : ''}">
       <span class="rate-label">${bean(16)}每分</span>
       <div class="rate-opts">
-        ${S.st.rate_cap ? `<button class="${auto ? 'on' : ''}" data-rate="-1">默认 ${fmt(rateCap() / 2)}</button>` : ''}
-        ${list.map((v) => `<button class="${!auto && v === rate ? 'on' : ''}" data-rate="${v}">${fmt(v)}</button>`).join('')}
+        ${list.map((v) => `<button class="${v === rate ? 'on' : ''}" data-rate="${v}">${fmt(v)}</button>`).join('')}
         <button class="${custom ? 'on' : ''}" data-rate="custom">${custom ? fmt(rate) : '自定义'}</button>
       </div>
       <span class="rate-label unit">豆</span>
@@ -1283,7 +1280,7 @@ function rateControl(room, compact = false) {
 function rateNote(room) {
   const r = nowRate() || (room.bean_rate ?? 100);
   const why = r >= room.bean_rate ? '' : hasBot() && r === 1000 ? '（有机器人，封顶）' : '（按资产封顶）';
-  return `1 分 = ${fmt(r)} 豆${why} · 入场至少 ${fmt(S.st.rate_need ?? r * 3)} 豆${S.st.rate_cap ? `<br>按房间里豆最少的人算，现在每分最多 ${fmt(rateCap())} 豆` : ''}`;
+  return `1 分 = ${fmt(r)} 豆${why} · 入场至少 ${fmt(S.st.rate_need ?? r * 3)} 豆${rateCap() > 50000 ? `<br>大家都有 ${fmt(rateCap() * 10)} 豆以上，每分最多能设 ${fmt(rateCap())}` : ''}`;
 }
 // 特殊牌开关：房主可以在等待中、一局结束后切换
 function specialControl(on, compact = false) {
@@ -1340,16 +1337,15 @@ function bindRate() {
         v = await askRate(Math.min(S.st.room.bean_rate, rateCap()), rateCap());
         if (!v) return;
       }
-      const auto = !!S.st.rate_cap && S.st.room.rate_auto;
-      if (auto ? +v === -1 : +v === S.st.room.bean_rate) return;
-      if (await act('ddz_set_bean_rate', { p_rate: +v })) toast(+v === -1 ? '已改成默认，会跟着大家的资产变' : `已设置为每分 ${fmt(v)} 豆`);
+      if (+v === S.st.room.bean_rate) return;
+      if (await act('ddz_set_bean_rate', { p_rate: +v })) toast(`已设置为每分 ${fmt(v)} 豆`);
     };
   });
   $app.querySelectorAll('[data-beans]').forEach((b) => {
     b.onclick = async () => {
       const on = b.dataset.beans === '1';
       if (on === !noBeans(S.st.room)) return;
-      if (await act('ddz_set_bean_rate', { p_rate: !on ? 0 : S.st.rate_cap ? -1 : 500 })) toast(on ? '下一局开始算欢乐豆' : '已改成不算欢乐豆');
+      if (await act('ddz_set_bean_rate', { p_rate: on ? 500 : 0 })) toast(on ? '下一局开始算欢乐豆，每分 500 豆' : '已改成不算欢乐豆');
     };
   });
   $app.querySelectorAll('[data-special]').forEach((b) => {
