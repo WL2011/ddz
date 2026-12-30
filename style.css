@@ -1432,3 +1432,15 @@ textarea#annText { height: 84px; padding: 10px 12px; resize: vertical; line-heig
   .lobby .brand .serif { display: none; }
   .lobby .nav .uc-name { max-width: 56px; }
 }
+
+/* 注册审核 */
+.su-dot { display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin-left: 6px; padding: 0 5px; border-radius: 99px; background: var(--danger); color: #fff; font: 600 11px/1 var(--sans); }
+.su-dot[hidden] { display: none; }
+.admin-side .su-dot { margin-left: auto; }
+.su-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--border); }
+.card-title + .su-row { border-top: 0; }
+.su-info { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.su-info b { margin-right: 8px; }
+.su-info p { margin: 3px 0 0; font-size: 13.5px; color: var(--text-2); }
+.su-info .su-same { color: var(--danger); }
+.gate-card.pending p { text-wrap: balance; }

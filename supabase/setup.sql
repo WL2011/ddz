@@ -44,6 +44,23 @@ alter table public.hub_config add column if not exists rooms_lock_msg text;
 alter table public.hub_config add column if not exists names_locked boolean not null default false;   -- 禁止改名（管理员除外）
 alter table public.hub_config add column if not exists signups_locked boolean not null default false; -- 禁止注册新号（管理员除外）
 insert into public.hub_config(id) values (1) on conflict (id) do nothing;
+-- 新号要管理员同意才能进。第一次加上时直接打开；以前「禁止注册新号」的也改成要同意，反正没同意都进不来
+do $$ begin
+  if not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'hub_config' and column_name = 'signups_review') then
+    alter table public.hub_config add column signups_review boolean not null default true;
+    update public.hub_config set signups_locked = false;
+  end if;
+end $$;
+create table if not exists public.hub_signups (  -- 注册申请：同意后删掉，拒绝的留着
+  user_id uuid primary key,
+  name text not null,
+  note text,                                    -- 申请人写给管理员的话
+  ip text,
+  rejected boolean not null default false,
+  at timestamptz not null default now()
+);
+alter table public.hub_signups enable row level security;
+revoke all on public.hub_signups from anon, authenticated;
 create table if not exists public.hub_allowed_users (
   user_id uuid primary key,
   created_at timestamptz not null default now()
@@ -2287,6 +2304,7 @@ language sql stable security definer set search_path = public as $$
     'allowed', exists (select 1 from hub_allowed_users where user_id = public._hub_me()),
     'user_id', public._hub_me(),
     'name', (select name from hub_wallets where user_id = public._hub_me()),
+    'signup', (select jsonb_build_object('name', g.name, 'rejected', g.rejected) from hub_signups g where g.user_id = public._hub_me()),
     'ban', public._hub_ban_msg(),
     'ban_left', (select ceil(extract(epoch from b.until - now()))::int from public._hub_my_ban() b)) -- 还剩几秒解封，永久为空
 $$;
@@ -2339,6 +2357,7 @@ begin
   if exists (select 1 from ddz_players where user_id = me) or exists (select 1 from lls_players where user_id = me) then
     return jsonb_build_object('ok', false, 'msg', '你现在的账号还在房间里，先离开房间');
   end if;
+  delete from hub_signups where user_id = me; -- 用同步码进来了，就不用再申请
   -- 删掉才算用掉：两台设备同时输入，只有一台能成功
   delete from hub_sync_codes where code_hash = h;
   if not found then return jsonb_build_object('ok', false, 'msg', '同步码已经用过了'); end if;
@@ -2370,6 +2389,28 @@ begin
   delete from hub_links where device_id = auth.uid();
 end $$;
 
+create or replace function public._hub_needs_review(u uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select (select signups_review from hub_config where id = 1) and not exists (select 1 from hub_wallets where user_id = u) and not exists (select 1 from hub_admins where user_id = u)
+$$;
+-- 申请账号（要带着访问密钥）。被拒绝的一小时后才能再申请
+create or replace function public.hub_request_signup(p_key text, p_name text, p_note text default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare u uuid := _hub_me(); c hub_config; old hub_signups;
+begin
+  if u is null then return jsonb_build_object('ok', false, 'msg', '请先登录'); end if;
+  if _hub_ban_msg() is not null then return jsonb_build_object('ok', false, 'banned', true, 'msg', _hub_ban_msg()); end if;
+  select * into c from hub_config where id = 1;
+  if c.access_hash is null or c.access_hash is distinct from _hub_hash(p_key) then return jsonb_build_object('ok', false, 'msg', '密钥错误'); end if;
+  if c.signups_locked then return jsonb_build_object('ok', false, 'msg', '暂时不开放新账号'); end if;
+  if not _hub_needs_review(u) then return hub_verify_access(p_key); end if;
+  if nullif(btrim(coalesce(p_name, '')), '') is null then return jsonb_build_object('ok', false, 'msg', '请先起一个名字'); end if;
+  select * into old from hub_signups where user_id = u;
+  if old.rejected and old.at > now() - interval '1 hour' then return jsonb_build_object('ok', false, 'msg', '刚被拒绝过，一小时后才能再申请'); end if;
+  insert into hub_signups(user_id, name, note, ip) values (u, _hub_clean_name(p_name), left(nullif(btrim(coalesce(p_note, '')), ''), 40), _hub_req_ip())
+    on conflict (user_id) do update set name = excluded.name, note = excluded.note, ip = excluded.ip, at = now(), rejected = false;
+  return jsonb_build_object('ok', true, 'pending', true);
+end $$;
 create or replace function public.hub_verify_access(p_key text) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare u uuid := public._hub_me(); h text;
@@ -2385,6 +2426,9 @@ begin
        and not exists (select 1 from hub_admins where user_id = u) then
       return jsonb_build_object('ok', false, 'msg', '暂时不开放新账号');
     end if;
+    -- 新号要管理员同意：网页接着让他填名字，调用 hub_request_signup
+    if _hub_needs_review(u) then return jsonb_build_object('ok', false, 'review', true, 'msg', '新账号要管理员同意，请刷新网页再试'); end if;
+    delete from hub_signups where user_id = u;
     insert into hub_allowed_users(user_id, ip, last_seen) values (u, _hub_req_ip(), now())
       on conflict (user_id) do update set ip = coalesce(excluded.ip, hub_allowed_users.ip), last_seen = now();
     perform _hub_wallet(u);
@@ -2529,7 +2573,8 @@ $$;
 -- 创建房间是否被暂停
 create or replace function public.hub_room_lock() returns jsonb
 language sql stable security definer set search_path = public as $$
-  select jsonb_build_object('locked', rooms_locked, 'msg', rooms_lock_msg, 'names_locked', names_locked, 'signups_locked', signups_locked) from hub_config where id = 1
+  select jsonb_build_object('locked', rooms_locked, 'msg', rooms_lock_msg, 'names_locked', names_locked, 'signups_locked', signups_locked,
+    'signups', case when signups_locked then 'closed' when signups_review then 'review' else 'open' end) from hub_config where id = 1
 $$;
 
 create or replace function public.hub_admin_set_room_lock(p_on boolean, p_msg text default null) returns jsonb
@@ -2547,6 +2592,47 @@ language plpgsql security definer set search_path = public as $$
 begin
   if not _hub_is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
   update hub_config set names_locked = coalesce(p_names, names_locked), signups_locked = coalesce(p_signups, signups_locked) where id = 1;
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- 新号：open 有密钥就能进，review 要管理员同意，closed 不开放
+create or replace function public.hub_admin_set_signups(p_mode text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  if not _hub_is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  if p_mode is null or p_mode not in ('open', 'review', 'closed') then return jsonb_build_object('error', '没有这个选项'); end if;
+  update hub_config set signups_locked = p_mode = 'closed', signups_review = p_mode <> 'open' where id = 1;
+  return jsonb_build_object('ok', true);
+end $$;
+-- 注册申请。same：同一个网络（IP）下已经有的账号，多半是小号
+create or replace function public.hub_admin_signups() returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  if not _hub_is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  delete from hub_signups where rejected and at < now() - interval '30 days';
+  return jsonb_build_object('list', coalesce((select jsonb_agg(jsonb_build_object('id', g.user_id, 'name', g.name, 'note', g.note, 'at', g.at, 'rejected', g.rejected,
+      'same', (select jsonb_agg(coalesce(w.name, '玩家') order by w.beans desc) from hub_allowed_users a join hub_wallets w on w.user_id = a.user_id where a.ip = g.ip)) order by g.rejected, g.at)
+    from hub_signups g), '[]'::jsonb));
+end $$;
+-- 等审核的有几个、最新的是谁（不是管理员就是 0）
+create or replace function public.hub_admin_signup_count() returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object('n', count(*), 'last', (array_agg(name order by at desc))[1], 'at', max(at)) from hub_signups where not rejected and _hub_is_admin()
+$$;
+create or replace function public.hub_admin_signup(p_user uuid, p_ok boolean) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare g hub_signups;
+begin
+  if not _hub_is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  select * into g from hub_signups where user_id = p_user for update;
+  if not found then return jsonb_build_object('error', '这条申请已经处理过了'); end if;
+  if coalesce(p_ok, false) then
+    insert into hub_allowed_users(user_id, ip, last_seen) values (p_user, g.ip, now()) on conflict (user_id) do nothing;
+    insert into hub_wallets(user_id, name) values (p_user, g.name) on conflict (user_id) do nothing;
+    delete from hub_signups where user_id = p_user;
+  else
+    update hub_signups set rejected = true, at = now() where user_id = p_user;
+  end if;
   return jsonb_build_object('ok', true);
 end $$;
 
@@ -2738,6 +2824,7 @@ begin
   delete from ddz_spectators where user_id = u;
   perform _lls_leave_all(u);
   delete from hub_links where user_id = u;
+  delete from hub_signups where user_id = u;
   delete from hub_sync_codes where user_id = u;
   delete from hub_owned where user_id = u;
   delete from hub_looks where user_id = u;
@@ -3605,7 +3692,7 @@ revoke execute on function public._ddz_do_bid(uuid, uuid, int), public._ddz_do_p
   public._ddz_bot_pick(public.ddz_rooms, public.ddz_players), public._ddz_bot_bid(public.ddz_rooms, public.ddz_players)
   from public, anon, authenticated;
 
-revoke execute on function public._hub_owns(uuid, text, text), public._hub_toss(uuid), public._hub_playing(uuid), public._hub_bump(uuid), public._hub_delete_account(uuid), public._ddz_min_beans(uuid), public._hub_net_in(uuid, interval), public._hub_claim_base(uuid), public._hub_daily(int, date), public._hub_weekend(date) from public, anon, authenticated;
+revoke execute on function public._hub_owns(uuid, text, text), public._hub_toss(uuid), public._hub_playing(uuid), public._hub_bump(uuid), public._hub_delete_account(uuid), public._ddz_min_beans(uuid), public._hub_net_in(uuid, interval), public._hub_needs_review(uuid), public._hub_claim_base(uuid), public._hub_daily(int, date), public._hub_weekend(date) from public, anon, authenticated;
 
 -- 最后设置访问密钥和管理员（换成你自己的）：
 -- select public.hub_set_access_key('访问密钥');

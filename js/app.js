@@ -409,6 +409,7 @@ async function main() {
   loadAnnouncement();
   startFlow();
   setInterval(loadAnnouncement, 60000);
+  setInterval(() => { if (!document.hidden) checkSignups(); }, 20000);
   window.addEventListener('hashchange', route);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return;
@@ -497,7 +498,7 @@ async function route() {
     }
     if (data.ban) { showBanned(data.ban, data.ban_left); return; }
     if (data.user_id) S.uid = data.user_id; // 同步过来的设备：用账号的 ID，不是这台设备自己的
-    if (!data.allowed) { showGate(); return; }
+    if (!data.allowed) { if (data.signup) showPending(data.signup); else showGate(); return; }
     if (data.name) setMyName(data.name);
     S.access = true;
     const { data: adm } = await S.sb.rpc('hub_am_admin');
@@ -622,6 +623,64 @@ function keyPage({ title, subtitle, placeholder, button, footer, onSubmit }) {
   };
 }
 
+// 新号：填名字，发给管理员审核。返回要显示的错误，成功是 null
+async function applySignup(key) {
+  const v = await modal(`
+    <h3 class="serif">申请账号</h3>
+    <p class="muted">新账号要管理员同意才能进来</p>
+    <input id="suName" maxlength="12" placeholder="你的名字" value="${esc(S.name || '')}" autocomplete="off" aria-label="你的名字">
+    <input id="suNote" maxlength="40" placeholder="告诉管理员你是谁（可以不填）" autocomplete="off" aria-label="告诉管理员你是谁">
+    <div class="modal-row"><button class="btn ghost" data-x="no">取消</button><button class="btn primary" data-x="ok">提交申请</button></div>
+    <button class="gate-foot center" data-x="sync" type="button">已有账号？用同步码登录</button>`, (w, done) => {
+    const name = w.querySelector('#suName'), note = w.querySelector('#suNote');
+    setTimeout(() => name.focus(), 50);
+    const ok = () => {
+      if (!name.value.trim()) { name.classList.remove('shake'); void name.offsetWidth; name.classList.add('shake'); name.focus(); return; }
+      done({ name: name.value.trim(), note: note.value.trim() });
+    };
+    w.querySelector('[data-x=ok]').onclick = ok;
+    w.querySelector('[data-x=no]').onclick = () => done(null);
+    w.querySelector('[data-x=sync]').onclick = () => { done(null); enterSyncCode(true); };
+    w.onkeydown = (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') ok(); };
+  });
+  if (!v) return '还没有申请';
+  const { data, error } = await S.sb.rpc('hub_request_signup', { p_key: key, p_name: v.name, p_note: v.note });
+  if (error) return error.message;
+  if (data?.banned) { setTimeout(() => showBanned(data.msg), 50); return null; }
+  if (!data?.ok) return data?.msg || '申请没有发出去，再试一次';
+  setTimeout(route, 260);
+  return null;
+}
+// 等管理员审核：每 5 秒看一次，同意了自动进去
+function showPending(g) {
+  cleanup();
+  setTitle();
+  S.view = 'pending';
+  S.rendered = 'pending';
+  S.access = false;
+  $app.innerHTML = `
+    <div class="gate">
+      <div class="gate-suits" aria-hidden="true">${floatingSuits()}</div>
+      <div class="gate-corner">${themeBtn()}</div>
+      <div class="gate-card pending enter">
+        <div class="mark big">${g.rejected ? '✕' : '♠'}</div>
+        <h1 class="serif">${g.rejected ? '申请没有通过' : '等管理员同意'}</h1>
+        <p class="muted">${g.rejected ? '管理员没有同意这次申请。有疑问可以直接找管理员，一小时后也可以再申请' : `已经用「${esc(g.name)}」申请，管理员同意后这里会自动进去`}</p>
+        ${g.rejected ? '<button class="btn" id="suAgain">重新申请</button>' : '<div class="waiting-pill"><span class="pulse-dot"></span>等待审核</div>'}
+      </div>
+      <button class="btn gate-sync" id="gateSync" type="button">已有账号，用同步码登录</button>
+    </div>`;
+  document.getElementById('gateSync').onclick = () => enterSyncCode(true);
+  const again = document.getElementById('suAgain');
+  if (again) again.onclick = () => { cleanup(); showGate(); };
+  S.poll = setInterval(async () => {
+    if (document.hidden) return;
+    const { data } = await S.sb.rpc('hub_access_status');
+    if (S.view !== 'pending' || !data) return;
+    if (data.allowed || data.ban || !data.signup || data.signup.rejected !== g.rejected) route();
+  }, 5000);
+}
+
 function showGate() {
   S.view = 'gate';
   S.rendered = 'gate';
@@ -638,6 +697,7 @@ function showGate() {
       const { data, error } = await S.sb.rpc('hub_verify_access', { p_key: k });
       if (error) return error.message;
       if (data?.banned) { setTimeout(() => showBanned(data.msg), 50); return null; }
+      if (data?.review) return applySignup(k);
       if (!data?.ok) {
         if (data?.msg === '暂时不开放新账号') return '暂时不开放新账号，已有账号请用同步码登录';
         return syncMsg || data?.msg || '密钥错误';
@@ -682,7 +742,7 @@ function showHub() {
       <div class="brand"><span class="mark">✦</span><span class="serif">小游戏</span></div>
       <div class="nav-right">
         ${themeBtn()}
-        <span id="adminSlot">${S.isAdmin ? `<a class="btn sm admin-btn" href="#/admin">${ICON.shield}<span>管理员模式</span></a>` : ''}</span>
+        <span id="adminSlot">${S.isAdmin ? adminLink() : ''}</span>
         <span class="bean-chip" id="navBeans">${bean(18)}<b class="js-beans">${fmt(S.wallet?.beans)}</b></span>
         ${userChip()}
       </div>
@@ -793,7 +853,7 @@ function showLobby() {
       <a class="brand back-brand" href="#/">${ICON.back}<span class="mark">♠</span><span class="serif">斗地主</span></a>
       <div class="nav-right">
         ${themeBtn()}
-        <span id="adminSlot">${S.isAdmin ? `<a class="btn sm admin-btn" href="#/admin">${ICON.shield}<span>管理员模式</span></a>` : ''}</span>
+        <span id="adminSlot">${S.isAdmin ? adminLink() : ''}</span>
         <span class="bean-chip" id="navBeans">${bean(18)}<b class="js-beans">${fmt(S.wallet?.beans)}</b></span>
         ${userChip()}
       </div>
@@ -901,7 +961,23 @@ async function refreshAdmin() {
   const { data } = await S.sb.rpc('hub_am_admin');
   if (S.isAdmin !== !!data) { S.isAdmin = !!data; paintMyName(); }
   const slot = document.getElementById('adminSlot');
-  if (slot) slot.innerHTML = S.isAdmin ? `<a class="btn sm admin-btn" href="#/admin">${ICON.shield}<span>管理员模式</span></a>` : '';
+  if (slot) slot.innerHTML = S.isAdmin ? adminLink() : '';
+  checkSignups();
+}
+const signupDot = () => `<b class="su-dot js-signups" ${S.signups ? '' : 'hidden'}>${S.signups || ''}</b>`;
+const adminLink = () => `<a class="btn sm admin-btn" href="#/admin">${ICON.shield}<span>管理员模式</span>${signupDot()}</a>`;
+// 管理员：有人申请账号时提醒，数字标在「管理员模式」和「注册审核」上
+async function checkSignups() {
+  if (!S.isAdmin || !S.access) return;
+  const { data } = await S.sb.rpc('hub_admin_signup_count');
+  if (!data) return; // 数据库还没更新
+  const fresh = data.n && data.at !== S.signupAt;
+  if (fresh) toast(data.n > 1 ? `有 ${data.n} 个人在等你审核账号` : `「${data.last}」申请账号，等你审核`);
+  const changed = S.signups !== data.n || fresh;
+  S.signupAt = data.at;
+  S.signups = data.n;
+  document.querySelectorAll('.js-signups').forEach((e) => { e.textContent = data.n || ''; e.hidden = !data.n; });
+  if (changed && S.view === 'admin' && S.adminTab === 'signups') adminSignups(document.getElementById('adminMain'));
 }
 
 async function loadWallet() {
@@ -2539,6 +2615,7 @@ function renderAdminShell() {
     <div class="admin-wrap">
       <aside class="admin-side" id="adminTabs">
         <button data-tab="overview"><span class="ic">▦</span>概览</button>
+        <button data-tab="signups"><span class="ic">✓</span>注册审核${signupDot()}</button>
         <button data-tab="bans"><span class="ic">⊘</span>封禁管理</button>
         <button data-tab="data"><span class="ic">▤</span>数据管理</button>
         <button data-tab="settings"><span class="ic">⚙</span>设置</button>
@@ -2562,6 +2639,7 @@ function renderAdminTab() {
   if (S.adminTab === 'data') adminData(main);
   else if (S.adminTab === 'settings') adminSettings(main);
   else if (S.adminTab === 'bans') adminBans(main);
+  else if (S.adminTab === 'signups') adminSignups(main);
   else adminOverview(main);
 }
 
@@ -2571,6 +2649,36 @@ function ago(t) {
   if (s < 3600) return `${Math.floor(s / 60)} 分钟前`;
   if (s < 86400) return `${Math.floor(s / 3600)} 小时前`;
   return `${Math.floor(s / 86400)} 天前`;
+}
+
+async function adminSignups(main) {
+  const d = await adminRpc('hub_admin_signups');
+  if (!d || S.adminTab !== 'signups' || !main) return;
+  const row = (g) => `
+    <div class="su-row">
+      ${ava({ name: g.name }, 'xs')}
+      <div class="su-info">
+        <b>${esc(g.name)}</b><span class="muted small">${ago(g.at)}${g.rejected ? '拒绝' : '申请'}</span>
+        ${g.note ? `<p>${esc(g.note)}</p>` : ''}
+        ${g.same?.length ? `<p class="su-same">同一个网络下已经有：${g.same.map(esc).join('、')}，可能是小号</p>` : ''}
+      </div>
+      ${g.rejected ? '' : `<button class="btn sm" data-su="0" data-id="${g.id}">拒绝</button>`}
+      <button class="btn sm primary" data-su="1" data-id="${g.id}">同意</button>
+    </div>`;
+  const wait = d.list.filter((g) => !g.rejected), no = d.list.filter((g) => g.rejected);
+  main.innerHTML = `
+    <div class="admin-head"><h1 class="serif">注册审核</h1></div>
+    <div class="admin-card"><div class="card-title">等待审核 <span class="muted">${wait.length}</span></div>${wait.map(row).join('') || '<div class="empty small"><p>没有人在等审核</p></div>'}</div>
+    ${no.length ? `<div class="admin-card"><div class="card-title">拒绝过的 <span class="muted">${no.length}</span></div>${no.map(row).join('')}</div>` : ''}`;
+  main.querySelectorAll('[data-su]').forEach((b) => {
+    b.onclick = async () => {
+      const yes = b.dataset.su === '1';
+      b.disabled = true;
+      if (await adminRpc('hub_admin_signup', { p_user: b.dataset.id, p_ok: yes })) toast(yes ? '已同意，对方会自动进来' : '已拒绝');
+      await checkSignups();
+      if (S.view === 'admin') adminSignups(main);
+    };
+  });
 }
 
 async function adminOverview(main) {
@@ -2696,7 +2804,7 @@ async function adminOverview(main) {
 const DATA_TABLES = {
   hub_wallets: {
     label: '玩家欢乐豆', desc: '每个玩家的账号和欢乐豆余额。点带 ✎ 的格子就能直接修改；「删除」会删掉整个账号。',
-    del: ['删除', '删除账号', '会删掉整个账号：欢乐豆、买过的东西、成就和访问授权，正在打的斗地主会取消，不能撤销。对方要重新输访问密钥才能进来，从新账号开始（开着「禁止注册新号」时进不来）。'],
+    del: ['删除', '删除账号', '会删掉整个账号：欢乐豆、买过的东西、成就和访问授权，正在打的斗地主会取消，不能撤销。对方要重新输访问密钥才能进来，从新账号开始（开着注册审核的话，还要你同意）。'],
     cols: [
       { k: 'name', t: '名字', edit: 'text' }, { k: 'beans', t: '欢乐豆', edit: 'int', fmt: 'beans' },
       { k: 'last_claim', t: '上次每日领取', edit: 'date' }, { k: 'updated_at', t: '最近变动', fmt: 'ago' }, { k: 'key', t: 'UID', fmt: 'uid' },
@@ -3139,7 +3247,10 @@ async function adminSettings(main) {
     <div class="admin-card key-form rise">
       <div class="card-title">账号</div>
       <label class="check"><input type="checkbox" id="lkNames"><span>禁止改名（管理员除外）</span></label>
-      <label class="check"><input type="checkbox" id="lkSignups"><span>禁止注册新号：只有以前来过的人能进，新设备输对密钥也进不来（管理员除外）</span></label>
+      <p class="field-label">新账号</p>
+      <label class="check"><input type="radio" name="signups" value="review"><span>输对密钥后，要管理员在「注册审核」里同意才能进</span></label>
+      <label class="check"><input type="radio" name="signups" value="open"><span>输对密钥就能进</span></label>
+      <label class="check"><input type="radio" name="signups" value="closed"><span>不开放：只有以前来过的人能进</span></label>
     </div>
     <form class="admin-card key-form rise" id="fAnn">
       <div class="card-title">${ICON.megaphone}全站公告</div>
@@ -3179,18 +3290,21 @@ async function adminSettings(main) {
   };
   S.sb.rpc('hub_room_lock').then(({ data }) => {
     showLock(data);
-    const n = document.getElementById('lkNames'), g = document.getElementById('lkSignups');
+    const n = document.getElementById('lkNames');
     if (n) n.checked = !!data?.names_locked;
-    if (g) g.checked = !!data?.signups_locked;
+    main.querySelectorAll('[name=signups]').forEach((r) => { r.checked = r.value === (data?.signups || (data?.signups_locked ? 'closed' : 'open')); });
   });
-  const saveLocks = async (e) => {
-    const n = document.getElementById('lkNames'), g = document.getElementById('lkSignups');
-    if (await adminRpc('hub_admin_set_account_locks', { p_names: n.checked, p_signups: g.checked })) {
-      toast(e.target === n ? (n.checked ? '已禁止改名' : '已允许改名') : (g.checked ? '已禁止注册新号' : '已允许注册新号'));
-    } else e.target.checked = !e.target.checked;
+  const lkNames = document.getElementById('lkNames');
+  lkNames.onchange = async () => {
+    if (await adminRpc('hub_admin_set_account_locks', { p_names: lkNames.checked, p_signups: null })) toast(lkNames.checked ? '已禁止改名' : '已允许改名');
+    else lkNames.checked = !lkNames.checked;
   };
-  document.getElementById('lkNames').onchange = saveLocks;
-  document.getElementById('lkSignups').onchange = saveLocks;
+  main.querySelectorAll('[name=signups]').forEach((r) => {
+    r.onchange = async () => {
+      if (await adminRpc('hub_admin_set_signups', { p_mode: r.value })) toast({ review: '新账号要你同意才能进', open: '新账号输对密钥就能进', closed: '已不开放新账号' }[r.value]);
+      else renderAdminTab();
+    };
+  });
   document.getElementById('fLock').onsubmit = async (e) => {
     e.preventDefault();
     const msg = document.getElementById('lockMsg').value.trim();
