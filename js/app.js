@@ -7,6 +7,7 @@ import { nameFx } from './names.js';
 import { bubHtml } from './bubbles.js';
 import { showShop } from './shop.js';
 import * as X from './extras.js';
+import { openTransfer, incomingToast } from './transfer.js';
 import './skins.js';
 import { startFlow } from './flow.js';
 import { playBoom, clearBooms } from './booms.js';
@@ -700,6 +701,7 @@ function showHub() {
               <div class="wallet-num serif js-beans" data-v="${S.wallet?.beans || 0}">${fmt(S.wallet?.beans)}</div>
               <div class="wallet-relief" id="reliefNote">${reliefText()}</div>
             </div>
+            <button class="btn sm wallet-send" id="sendBeans" ${S.wallet?.transfer ? '' : 'hidden'}>转账</button>
           </div>
           <div class="wallet-actions">
             <button class="btn primary sm" id="claim" ${S.wallet && !S.wallet.can_claim ? 'disabled' : ''}>${S.wallet && !S.wallet.can_claim ? '今日已领取' : claimText()}</button>
@@ -744,6 +746,7 @@ function showHub() {
   document.getElementById('rename').onclick = openAccount;
   document.getElementById('claim').onclick = claimBeans;
   document.getElementById('achBtn').onclick = X.openAchievements;
+  document.getElementById('sendBeans').onclick = openTransfer;
   X.checkAchievements();
   document.getElementById('myUid').onclick = async () => {
     try { await navigator.clipboard.writeText(S.uid); toast('UID 已复制'); } catch { prompt('你的 UID：', S.uid); }
@@ -752,7 +755,7 @@ function showHub() {
   loadWallet();
   loadRank();
   loadHubStats();
-  S.poll = setInterval(() => { if (!document.hidden) loadHubStats(); }, 15000);
+  S.poll = setInterval(() => { if (!document.hidden) { loadHubStats(); loadWallet(); } }, 15000);
 }
 
 async function loadHubStats() {
@@ -873,7 +876,7 @@ function showLobby() {
       S.lobbyTimer = setTimeout(loadLobby, 300);
     })
     .subscribe();
-  S.poll = setInterval(() => { if (!document.hidden) loadLobby(); }, 15000);
+  S.poll = setInterval(() => { if (!document.hidden) { loadLobby(); loadWallet(); } }, 15000);
   loadLobby();
 }
 
@@ -910,7 +913,10 @@ async function loadWallet() {
   if (data.name && data.name !== S.name) setMyName(data.name);
   if (data.name_reset && data.name) toast(`你的名字已被管理员重置为「${data.name}」`);
   document.querySelectorAll('.js-beans').forEach((el) => countUp(el, data.beans));
+  incomingToast(data.incoming);
   if (data.relief) toast(`豆不到 10,000，救济金到账 +${fmt(data.relief)} 豆（7 天一次）`);
+  const sb = document.getElementById('sendBeans');
+  if (sb) sb.hidden = !data.transfer; // 数据库还没更新时先不显示
   const rl = document.getElementById('reliefNote');
   if (rl) rl.textContent = reliefText();
   const c = document.getElementById('claim');
@@ -1120,6 +1126,9 @@ async function loadRoom() {
   const prev = S.st;
   if (prev && prev.room.ver === data.room.ver && JSON.stringify(prev.hand) === JSON.stringify(data.hand)) return;
   S.st = data;
+  // 没在结算，豆却变多了：多半是别人转账，去读一下是谁
+  const rich = (st) => st?.players.find((p) => p.user_id === S.uid)?.beans ?? 0;
+  if (prev && prev.room.status === data.room.status && rich(data) > rich(prev)) loadWallet();
   const before = [...adminIds].sort().join();
   for (const pl of data.players) { if (pl.is_admin) adminIds.add(pl.user_id); else adminIds.delete(pl.user_id); }
   if (before !== [...adminIds].sort().join()) rerenderChat();

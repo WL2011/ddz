@@ -458,6 +458,18 @@ create table if not exists public.hub_looks (  -- 现在戴着什么
 alter table public.hub_looks add column if not exists nick text; -- 名字效果
 alter table public.hub_looks add column if not exists chat text; -- 聊天气泡
 alter table public.hub_owned enable row level security;
+create table if not exists public.hub_transfers (  -- 转账记录
+  id bigint generated always as identity primary key,
+  from_id uuid not null,
+  to_id uuid not null,
+  amount int not null check (amount > 0),
+  seen boolean not null default false,           -- 收的人看到到账提示了没有
+  at timestamptz not null default now()
+);
+create index if not exists hub_transfers_from on public.hub_transfers(from_id, at);
+create index if not exists hub_transfers_to on public.hub_transfers(to_id, at);
+alter table public.hub_transfers enable row level security;
+revoke all on public.hub_transfers from anon, authenticated;
 alter table public.hub_looks enable row level security;
 revoke all on public.hub_owned, public.hub_looks from anon, authenticated;
 
@@ -2018,10 +2030,20 @@ language sql stable as $$
   select v from unnest(array[1000, 5000, 10000, 20000, 30000, 50000, 100000, 200000, 300000, 500000, 1000000, 2000000, 3000000, 5000000, 10000000, 20000000, 30000000, 50000000]) v
   order by abs(v - b * case when public._hub_weekend(d) then 0.1 else 0.05 end), v desc limit 1
 $$;
+-- 这段时间里转账的净收入（负数是转出去的多）
+create or replace function public._hub_net_in(u uuid, span interval) returns bigint
+language sql stable security definer set search_path = public as $$
+  select coalesce(sum(case when to_id = u then amount else -amount end), 0)::bigint from hub_transfers where (to_id = u or from_id = u) and at > now() - span
+$$;
+-- 签到按多少资产算：24 小时内别人转来的先不算，免得一笔豆传一圈每人都拿来签到
+create or replace function public._hub_claim_base(u uuid) returns int
+language sql stable security definer set search_path = public as $$
+  select greatest(0, beans - greatest(0, _hub_net_in(u, interval '24 hours')))::int from hub_wallets where user_id = u
+$$;
 drop function if exists public.hub_my_wallet();
 create or replace function public.hub_my_wallet(p_name text default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare uid uuid := _hub_uid(); v_reset boolean; v_relief int := 0; v_spent bigint; v_last timestamptz;
+declare uid uuid := _hub_uid(); v_reset boolean; v_relief int := 0; v_spent bigint; v_last timestamptz; v_out bigint; v_in jsonb;
 begin
   perform _hub_wallet(uid, case when p_name is null or exists (select 1 from hub_wallets where user_id = uid and name is not null) then null else _hub_clean_name(p_name) end);
   update hub_allowed_users set ip = coalesce(_hub_req_ip(), ip), last_seen = now() where user_id = uid;
@@ -2031,6 +2053,12 @@ begin
   -- 救济金：亏到不足 10000 豆就发 50000，7 天最多一次；正在打算豆的局时先不发，打完再说。打开网站、回大厅、打完一局时网页都会调用这里。
   -- 7 天内在商店花掉的豆也算他的，免得故意买东西花到不够来领
   select coalesce(sum(price), 0), max(at) into v_spent, v_last from hub_owned where user_id = uid and at > now() - interval '7 days';
+  -- 7 天内转给别人的也一样
+  v_out := -_hub_net_in(uid, interval '7 days');
+  if v_out > 0 then v_spent := v_spent + v_out; v_last := greatest(v_last, (select max(at) from hub_transfers where from_id = uid)); end if;
+  -- 还没提示过的到账
+  with x as (update hub_transfers set seen = true where to_id = uid and not seen returning from_id, amount)
+    select jsonb_agg(jsonb_build_object('name', coalesce(w.name, '玩家'), 'amount', x.amount)) into v_in from x left join hub_wallets w on w.user_id = x.from_id;
   if not _hub_playing(uid) then
     update hub_wallets set beans = beans + 50000, relief_at = now(), updated_at = now()
       where user_id = uid and beans < 10000 and beans + v_spent < 10000 and (relief_at is null or relief_at <= now() - interval '7 days');
@@ -2039,7 +2067,7 @@ begin
   return (select jsonb_build_object('beans', beans,
             'relief', v_relief, 'relief_next', case when beans < 10000 then greatest(relief_at, case when beans + v_spent >= 10000 then v_last end) + interval '7 days' end,
             'can_claim', last_claim is distinct from (now() at time zone 'America/Los_Angeles')::date,
-            'daily', _hub_daily(beans), 'weekend', _hub_weekend(), 'name_reset', coalesce(v_reset, false), 'name', name, 'names_locked', public._hub_name_locked(uid),
+            'transfer', true, 'incoming', v_in, 'daily', _hub_daily(_hub_claim_base(uid)), 'weekend', _hub_weekend(), 'name_reset', coalesce(v_reset, false), 'name', name, 'names_locked', public._hub_name_locked(uid),
             'look', coalesce(_hub_look(uid), '{}'::jsonb), 'toss', _hub_toss(uid))
           from hub_wallets where user_id = uid);
 end $$;
@@ -2049,7 +2077,8 @@ language plpgsql security definer set search_path = public as $$
 declare uid uuid := _hub_uid(); today date := (now() at time zone 'America/Los_Angeles')::date; b int; v_add int;
 begin
   perform _hub_wallet(uid);
-  select _hub_daily(beans) into v_add from hub_wallets where user_id = uid for update;
+  perform 1 from hub_wallets where user_id = uid for update;
+  v_add := _hub_daily(_hub_claim_base(uid));
   update hub_wallets set beans = least(beans::bigint + v_add, greatest(beans, 2000000000)), last_claim = today, updated_at = now() -- 整数最多存 21 亿多，别领爆了
   where user_id = uid and last_claim is distinct from today
   returning beans into b;
@@ -2080,6 +2109,44 @@ begin
   update ddz_rooms set ver = ver + 1 where id in (select room_id from ddz_players where user_id = u);
   update lls_rooms set ver = ver + 1 where id in (select room_id from lls_players where user_id = u);
 end $$;
+-- ---------- 转账 ----------
+-- 能转给谁（封禁中的不列）、最近的记录
+create or replace function public.hub_transfer_info() returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := _hub_uid();
+begin
+  perform _hub_wallet(uid);
+  return jsonb_build_object('beans', (select beans from hub_wallets where user_id = uid), 'busy', _hub_playing(uid),
+    'people', coalesce((select jsonb_agg(jsonb_build_object('id', w.user_id, 'name', coalesce(w.name, '玩家'), 'beans', w.beans, 'look', _hub_look(w.user_id),
+        'admin', exists (select 1 from hub_admins a where a.user_id = w.user_id)) order by w.beans desc, w.user_id)
+      from hub_wallets w where w.user_id <> uid and not exists (select 1 from hub_bans b where b.user_id = w.user_id and (b.until is null or b.until > now()))), '[]'::jsonb),
+    'log', coalesce((select jsonb_agg(jsonb_build_object('out', t.from_id = uid, 'name', coalesce(w.name, '已删除的账号'), 'amount', t.amount, 'at', t.at) order by t.id desc)
+      from (select * from hub_transfers where from_id = uid or to_id = uid order by id desc limit 20) t
+      left join hub_wallets w on w.user_id = case when t.from_id = uid then t.to_id else t.from_id end), '[]'::jsonb));
+end $$;
+create or replace function public.hub_transfer(p_to uuid, p_amount int) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := _hub_uid(); mine int; theirs int; nm text;
+begin
+  if p_amount is null or p_amount < 1 then raise exception '至少转 1 豆'; end if;
+  if p_to is null or p_to = uid then raise exception '不能转给自己'; end if;
+  if _hub_playing(uid) then raise exception '这局还没打完，打完再转账'; end if;
+  perform _hub_wallet(uid);
+  -- 两个钱包按固定顺序锁住，互相转也不会卡死
+  perform 1 from hub_wallets where user_id in (uid, p_to) order by user_id for update;
+  select beans into mine from hub_wallets where user_id = uid;
+  select beans, coalesce(name, '玩家') into theirs, nm from hub_wallets where user_id = p_to;
+  if theirs is null then raise exception '没有这个玩家'; end if;
+  if exists (select 1 from hub_bans where user_id = p_to and (until is null or until > now())) then raise exception '「%」封禁中，不能收豆', nm; end if;
+  if mine < p_amount then raise exception '欢乐豆不够，你只有 % 豆', mine; end if;
+  if theirs::bigint + p_amount > 2000000000 then raise exception '「%」的豆太多了，收不下', nm; end if;
+  update hub_wallets set beans = beans - p_amount, updated_at = now() where user_id = uid returning beans into mine;
+  update hub_wallets set beans = beans + p_amount, updated_at = now() where user_id = p_to;
+  insert into hub_transfers(from_id, to_id, amount) values (uid, p_to, p_amount);
+  perform _hub_bump(uid); perform _hub_bump(p_to);
+  return jsonb_build_object('beans', mine);
+end $$;
+
 create or replace function public.hub_shop() returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare uid uuid := _hub_uid();
@@ -3538,7 +3605,7 @@ revoke execute on function public._ddz_do_bid(uuid, uuid, int), public._ddz_do_p
   public._ddz_bot_pick(public.ddz_rooms, public.ddz_players), public._ddz_bot_bid(public.ddz_rooms, public.ddz_players)
   from public, anon, authenticated;
 
-revoke execute on function public._hub_owns(uuid, text, text), public._hub_toss(uuid), public._hub_playing(uuid), public._hub_bump(uuid), public._hub_delete_account(uuid), public._ddz_min_beans(uuid), public._hub_daily(int, date), public._hub_weekend(date) from public, anon, authenticated;
+revoke execute on function public._hub_owns(uuid, text, text), public._hub_toss(uuid), public._hub_playing(uuid), public._hub_bump(uuid), public._hub_delete_account(uuid), public._ddz_min_beans(uuid), public._hub_net_in(uuid, interval), public._hub_claim_base(uuid), public._hub_daily(int, date), public._hub_weekend(date) from public, anon, authenticated;
 
 -- 最后设置访问密钥和管理员（换成你自己的）：
 -- select public.hub_set_access_key('访问密钥');
