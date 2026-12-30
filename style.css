@@ -362,6 +362,24 @@ button.gate-foot { border: 0; background: none; font-family: inherit; cursor: po
 .tr-row b { font-variant-numeric: tabular-nums; font-weight: 600; }
 .tr-row b.in { color: var(--green); }
 .tr-row small { width: 64px; text-align: right; }
+/* 收到转账 */
+.got { position: fixed; inset: 0; z-index: 190; display: grid; place-items: center; padding-bottom: 14vh; pointer-events: none; }
+.got > * { grid-area: 1 / 1; }
+.got-card { position: relative; min-width: 260px; max-width: min(340px, 86vw); padding: 26px 30px 22px; border-radius: 24px; text-align: center; pointer-events: auto; cursor: pointer;
+  background: linear-gradient(160deg, #FFF8EA, #FBE3CF); border: 1px solid #F1DCC3; color: #3D3D3A; box-shadow: 0 24px 70px rgba(60, 30, 10, .28); animation: gotIn .55s var(--spring) both; }
+.got-bean { height: 66px; margin-top: -58px; animation: gotGulp .3s .75s 5 both; transform-origin: 50% 100%; }
+.got-card p { margin: 10px 0 2px; font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
+.got-num { font-size: 38px; line-height: 1.2; font-weight: 600; color: #B4532F; font-variant-numeric: tabular-nums; animation: gotPop .45s 1.85s var(--spring); }
+.got-card small { font-size: 12.5px; color: #8A6F5C; }
+.got-rain { position: relative; z-index: 1; width: 0; height: 0; transform: translateY(-92px); }
+.got-rain i { position: absolute; left: 0; top: 0; opacity: 0; animation: gotFall .75s var(--d) cubic-bezier(.5, .05, .8, .6) both; }
+.got-rain i > * { display: block; margin: -12px 0 0 -12px; }
+.got.out { opacity: 0; transform: translateY(-16px); transition: opacity .3s, transform .3s; }
+@keyframes gotIn { from { opacity: 0; transform: translateY(-50px) scale(.8); } }
+@keyframes gotGulp { 0%, 100% { transform: none; } 45% { transform: scale(1.14, .88); } }
+@keyframes gotPop { 40% { transform: scale(1.14); } }
+@keyframes gotFall { 0% { opacity: 0; transform: translate(var(--x), -46vh) rotate(var(--r)); } 15% { opacity: 1; } 88% { opacity: 1; transform: translate(var(--to), 0) rotate(0); } 100% { opacity: 0; transform: translate(var(--to), 10px) scale(.4); } }
+@media (prefers-reduced-motion: reduce) { .got-rain { display: none; } .got-card, .got-bean, .got-num { animation: none; } }
 
 .current-banner {
   display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-radius: var(--r); text-decoration: none;

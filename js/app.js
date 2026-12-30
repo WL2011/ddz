@@ -7,7 +7,7 @@ import { nameFx } from './names.js';
 import { bubHtml } from './bubbles.js';
 import { showShop } from './shop.js';
 import * as X from './extras.js';
-import { openTransfer, incomingToast } from './transfer.js';
+import { openTransfer, showIncoming } from './transfer.js';
 import './skins.js';
 import { startFlow } from './flow.js';
 import { playBoom, clearBooms } from './booms.js';
@@ -913,7 +913,7 @@ async function loadWallet() {
   if (data.name && data.name !== S.name) setMyName(data.name);
   if (data.name_reset && data.name) toast(`你的名字已被管理员重置为「${data.name}」`);
   document.querySelectorAll('.js-beans').forEach((el) => countUp(el, data.beans));
-  incomingToast(data.incoming);
+  showIncoming(data.incoming);
   if (data.relief) toast(`豆不到 10,000，救济金到账 +${fmt(data.relief)} 豆（7 天一次）`);
   const sb = document.getElementById('sendBeans');
   if (sb) sb.hidden = !data.transfer; // 数据库还没更新时先不显示

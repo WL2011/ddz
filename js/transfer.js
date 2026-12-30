@@ -1,5 +1,5 @@
 // 转账：选人、填数量、确认；下面是最近的记录
-import { esc, fmt, beans, ava, nameHtml, modal, confirmBox, rpc, toast, ago, loadWallet } from './app.js';
+import { esc, fmt, bean, beans, ava, nameHtml, modal, confirmBox, rpc, toast, ago, loadWallet } from './app.js';
 
 export async function openTransfer() {
   let info;
@@ -57,9 +57,36 @@ export async function openTransfer() {
   });
 }
 
-// 别人转来的，钱包读到时提示一次
-export function incomingToast(list) {
+// 别人转来的，钱包读到时放一次：豆子掉进卡片，数字往上滚。不挡点击，点卡片可以提前收起
+export function showIncoming(list) {
   if (!list?.length) return;
   const sum = list.reduce((a, t) => a + t.amount, 0), names = [...new Set(list.map((t) => t.name))];
-  toast(`${names.length > 2 ? `${names.slice(0, 2).join('、')} 等人` : names.join('、')} 给你转了 ${fmt(sum)} 豆`);
+  const who = names.length > 2 ? `${names.slice(0, 2).join('、')} 等 ${names.length} 人` : names.join('、');
+  document.querySelector('.got')?.remove();
+  const el = document.createElement('div');
+  el.className = 'got';
+  const n = 16;
+  el.innerHTML = `
+    <div class="got-rain" aria-hidden="true">${Array.from({ length: n }, (_, i) => {
+      const x = ((i * 7) % n) / (n - 1) * 2 - 1; // 左右打散，不按顺序掉
+      return `<i style="--x:${(x * 170).toFixed(0)}px;--to:${(x * 34).toFixed(0)}px;--d:${350 + i * 75}ms;--r:${i % 2 ? 200 : -240}deg">${bean(20 + (i % 3) * 6)}</i>`;
+    }).join('')}</div>
+    <div class="got-card" role="status">
+      <div class="got-bean">${bean(64)}</div>
+      <p><b>${esc(who)}</b> 给你转了</p>
+      <div class="got-num serif" data-v="0">+0</div>
+      <small>欢乐豆已经到账</small>
+    </div>`;
+  document.body.appendChild(el);
+  const num = el.querySelector('.got-num'), t0 = performance.now() + 550, ms = 1300;
+  const tick = (t) => {
+    const k = Math.min(1, Math.max(0, (t - t0) / ms));
+    num.textContent = `+${fmt(Math.round(sum * (1 - (1 - k) ** 3)))}`;
+    if (k < 1 && el.isConnected) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+  setTimeout(() => { num.textContent = `+${fmt(sum)}`; }, 2000); // 页面在后台时动画不走，也要停在对的数
+  const close = () => { el.classList.add('out'); setTimeout(() => el.remove(), 350); };
+  el.querySelector('.got-card').onclick = close;
+  setTimeout(close, 5000);
 }
