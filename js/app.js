@@ -1260,20 +1260,30 @@ function bindNav() {
   document.getElementById('rename').onclick = openAccount;
 }
 
-const RATES = [500, 1000, 10000, 50000], MAX_RATE = 50000;
-function rateControl(rate, compact = false) {
-  rate = rate ?? 100;
+// 每分多少豆：上限和默认看房间里豆最少的人，由数据库算（rate_cap，默认是一半）；没有 rate_cap 说明数据库还没更新
+const RATES = { 1000: [1000], 5000: [1000, 5000], 10000: [1000, 10000], 50000: [10000, 50000], 100000: [10000, 100000] };
+const rateCap = () => S.st.rate_cap ?? 50000;
+function rateControl(room, compact = false) {
+  const rate = Math.min(room.bean_rate ?? 100, S.st.rate_cap ?? Infinity), auto = !!S.st.rate_cap && room.rate_auto; // 自己定的数超过现在的上限时，按上限算
   if (!isHost()) return `<div class="rate-view">${bean(16)}每分 <b>${fmt(rate)}</b> 豆</div>`;
-  const custom = !RATES.includes(rate);
+  const list = S.st.rate_cap ? RATES[rateCap()] || RATES[1000] : [500, 1000, 10000, 50000];
+  const custom = !auto && !list.includes(rate);
   return `
     <div class="rate${compact ? ' compact' : ''}">
       <span class="rate-label">${bean(16)}每分</span>
       <div class="rate-opts">
-        ${RATES.map((v) => `<button class="${v === rate ? 'on' : ''}" data-rate="${v}">${fmt(v)}</button>`).join('')}
+        ${S.st.rate_cap ? `<button class="${auto ? 'on' : ''}" data-rate="-1">默认 ${fmt(rateCap() / 2)}</button>` : ''}
+        ${list.map((v) => `<button class="${!auto && v === rate ? 'on' : ''}" data-rate="${v}">${fmt(v)}</button>`).join('')}
         <button class="${custom ? 'on' : ''}" data-rate="custom">${custom ? fmt(rate) : '自定义'}</button>
       </div>
-      <span class="rate-label">豆</span>
+      <span class="rate-label unit">豆</span>
     </div>`;
+}
+// 等待房间里的说明：现在每分多少、上限怎么来的、要多少豆才能进
+function rateNote(room) {
+  const r = nowRate() || (room.bean_rate ?? 100);
+  const why = r >= room.bean_rate ? '' : hasBot() && r === 1000 ? '（有机器人，封顶）' : '（按资产封顶）';
+  return `1 分 = ${fmt(r)} 豆${why} · 入场至少 ${fmt(S.st.rate_need ?? r * 3)} 豆${S.st.rate_cap ? `<br>按房间里豆最少的人算，现在每分最多 ${fmt(rateCap())} 豆` : ''}`;
 }
 // 特殊牌开关：房主可以在等待中、一局结束后切换
 function specialControl(on, compact = false) {
@@ -1291,7 +1301,7 @@ function specialControl(on, compact = false) {
 // 娱乐模式：房主选算不算欢乐豆，算的话再选每分多少豆
 function beansControl(room, compact = false) {
   const off = noBeans(room);
-  if (!isHost()) return off ? '<span class="chip">不算欢乐豆</span>' : rateControl(room.bean_rate, compact);
+  if (!isHost()) return off ? '<span class="chip">不算欢乐豆</span>' : rateControl(room, compact);
   return `
     <div class="rate${compact ? ' compact' : ''}">
       <span class="rate-label">${bean(16)}欢乐豆</span>
@@ -1299,9 +1309,9 @@ function beansControl(room, compact = false) {
         <button class="${off ? 'on' : ''}" data-beans="0">不算</button>
         <button class="${off ? '' : 'on'}" data-beans="1">算</button>
       </div>
-    </div>${off ? '' : rateControl(room.bean_rate, compact)}`;
+    </div>${off ? '' : rateControl(room, compact)}`;
 }
-function askRate(cur, max = MAX_RATE) {
+function askRate(cur, max) {
   return modal(`
     <h3 class="serif">自定义每分欢乐豆</h3>
     <p class="muted">每局结算时，1 分换多少个欢乐豆（1 - ${fmt(max)}）</p>
@@ -1327,18 +1337,19 @@ function bindRate() {
     b.onclick = async () => {
       let v = b.dataset.rate;
       if (v === 'custom') {
-        v = await askRate(S.st.room.bean_rate);
+        v = await askRate(Math.min(S.st.room.bean_rate, rateCap()), rateCap());
         if (!v) return;
       }
-      if (+v === S.st.room.bean_rate) return;
-      if (await act('ddz_set_bean_rate', { p_rate: +v })) toast(`已设置为每分 ${fmt(v)} 豆`);
+      const auto = !!S.st.rate_cap && S.st.room.rate_auto;
+      if (auto ? +v === -1 : +v === S.st.room.bean_rate) return;
+      if (await act('ddz_set_bean_rate', { p_rate: +v })) toast(+v === -1 ? '已改成默认，会跟着大家的资产变' : `已设置为每分 ${fmt(v)} 豆`);
     };
   });
   $app.querySelectorAll('[data-beans]').forEach((b) => {
     b.onclick = async () => {
       const on = b.dataset.beans === '1';
       if (on === !noBeans(S.st.room)) return;
-      if (await act('ddz_set_bean_rate', { p_rate: on ? 500 : 0 })) toast(on ? '下一局开始算欢乐豆，每分 500 豆' : '已改成不算欢乐豆');
+      if (await act('ddz_set_bean_rate', { p_rate: !on ? 0 : S.st.rate_cap ? -1 : 500 })) toast(on ? '下一局开始算欢乐豆' : '已改成不算欢乐豆');
     };
   });
   $app.querySelectorAll('[data-special]').forEach((b) => {
@@ -1367,7 +1378,6 @@ function bindBots() {
 
 function renderWaiting() {
   const { room, players } = S.st;
-  const shownRate = nowRate() || (room.bean_rate ?? 100);
   const n = players.length;
   const seats = [];
   for (let s = 0; s < room.max_players; s++) {
@@ -1403,9 +1413,9 @@ function renderWaiting() {
         </div>
         ${isFun(room) ? `<div class="rate-card"><p>每局随机抽一种玩法，开局揭晓${X.modesHelp()}</p>
           <div class="sp-line">${beansControl(room)}</div>
-          <p class="muted small">${noBeans(room) ? '输赢只记房间里的分，豆不够也能玩' : !nowRate() ? '有机器人，现在的人数不算欢乐豆，豆不够也能玩' : `不翻倍，每局结算时 1 分 = ${fmt(shownRate)} 个欢乐豆${shownRate < room.bean_rate ? '（有机器人，封顶）' : ''} · 入场至少要有 ${fmt(shownRate * 3)} 豆`}</p></div>` : `<div class="rate-card">
-          ${rateControl(room.bean_rate)}
-          <p class="muted small">${isHost() ? '房主可以修改，' : ''}每局结算时 1 分 = ${fmt(shownRate)} 个欢乐豆${shownRate < room.bean_rate ? '（有机器人，封顶）' : ''} · 入场至少要有 ${fmt(shownRate * 3)} 豆</p>
+          <p class="muted small">${noBeans(room) ? '输赢只记房间里的分，豆不够也能玩' : !nowRate() ? '有机器人，现在的人数不算欢乐豆，豆不够也能玩' : `不翻倍，${rateNote(room)}`}</p></div>` : `<div class="rate-card">
+          ${rateControl(room)}
+          <p class="muted small">${rateNote(room)}</p>
           <div class="sp-line">${specialControl(room.allow_special)}</div>
         </div>`}
         <div class="seats">${seats.join('')}</div>
@@ -2220,7 +2230,7 @@ function renderTable() {
         <div class="result-sub">${giveup}${result.winner === 'landlord' ? '地主' : '农民'}获胜${result.spring ? ' · <b>春天</b>' : ''} · ${resultInfo}</div>
         <div class="result-delta">${freeGame ? scoreDelta(result, my.seat) : beanDelta(d, 26)}</div>
         ${moleLine(result)}${lastHand(room, result)}
-        ${isFun(room) ? `<div class="result-rate fun">${beansControl(room, true)}</div>` : `<div class="result-rate">${rateControl(room.bean_rate, true)}</div>
+        ${isFun(room) ? `<div class="result-rate fun">${beansControl(room, true)}</div>` : `<div class="result-rate">${rateControl(room, true)}</div>
         <div class="result-rate">${specialControl(room.allow_special, true)}</div>`}
         ${isHost()
           ? `<button class="btn primary" id="again" ${n >= room.min_players ? '' : 'disabled'}>再来一局</button>${canAddBot() && n < room.min_players ? '<button class="btn" data-addbot>＋ 机器人补位</button>' : ''}${n < room.min_players ? `<p class="muted small">人数不足 ${room.min_players} 人</p>` : ''}`

@@ -240,6 +240,9 @@ create table if not exists public.ddz_rooms (
 );
 
 alter table public.ddz_rooms alter column bean_rate set default 500;
+alter table public.ddz_rooms add column if not exists rate_auto boolean not null default false; -- 每分豆数用默认的（跟着大家的资产变），还是房主自己定的
+alter table public.ddz_rooms alter column rate_auto set default true; -- 已经开着的房间保持原来的数，新房间用默认的
+alter table public.ddz_rooms add column if not exists play_rate int; -- 正在打的这局每分多少豆，开局时定好，中途资产变了也不变
 alter table public.ddz_rooms add column if not exists fun text; -- 娱乐模式这一局的玩法，见 _ddz_deal
 alter table public.ddz_rooms add column if not exists wild int; -- 「万能牌」这一局哪个点数是万能牌
 alter table public.ddz_rooms add column if not exists fx jsonb; -- 「技能牌」「赢家送礼」最近一次谁对谁做了什么，只用来放动画
@@ -782,18 +785,51 @@ language sql stable security definer set search_path = public as $$
   limit 1
 $$;
 
--- 这一局实际每分多少豆，0 = 不算豆。没有机器人就是房主设的数；
--- 三人房和娱乐模式里，2 个真人 + 1 个机器人也算豆，每分最多 1000（娱乐模式要房主开了「算」）；其他有机器人的局不算
-create or replace function public._ddz_rate_for(r public.ddz_rooms, people int, bots int) returns int
+-- 每分最多多少豆，看房间里豆最少的真人：100 万以上最多 100000，50 万以上 50000，10 万以上 10000，5 万以上 5000，其他 1000。默认是上限的一半
+create or replace function public._ddz_cap(b int) returns int
 language sql immutable as $$
-  select case when bots <= 0 then coalesce(r.bean_rate, 100)
-    when (r.max_players = 3 or r.decks = 14) and people = 2 and bots = 1 then least(coalesce(r.bean_rate, 100), 1000)
-    else 0 end
+  select case when b >= 1000000 then 100000 when b >= 500000 then 50000 when b >= 100000 then 10000 when b >= 50000 then 5000 else 1000 end
+$$;
+create or replace function public._ddz_min_beans(rid uuid) returns int
+language sql stable security definer set search_path = public as $$
+  select coalesce(min(coalesce(w.beans, 10000)), 10000) from ddz_players p left join hub_wallets w using (user_id) where p.room_id = rid and not p.bot
+$$;
+-- 房主自己定了每分多少豆时，要有多少豆才能进来
+create or replace function public._ddz_need(rate int) returns int
+language sql immutable as $$
+  select case when rate <= 1000 then rate * 3 when rate <= 5000 then 50000 when rate <= 10000 then 100000 when rate <= 50000 then 500000 else 1000000 end
+$$;
+
+-- 实际每分多少豆，0 = 不算豆。没有机器人就是默认的或房主定的数，不超过 cap（按资产算的上限，null = 不管）；
+-- 三人房和娱乐模式里，2 个真人 + 1 个机器人也算豆，每分最多 1000（娱乐模式要房主开了「算」）；其他有机器人的局不算
+drop function if exists public._ddz_rate_for(public.ddz_rooms, int, int);
+create or replace function public._ddz_rate_for(r public.ddz_rooms, people int, bots int, cap int) returns int
+language sql immutable as $$
+  select case when bots <= 0 then x when (r.max_players = 3 or r.decks = 14) and people = 2 and bots = 1 then least(x, 1000) else 0 end
+  from (select case when r.rate_auto and r.bean_rate > 0 and cap is not null then cap / 2 else least(coalesce(r.bean_rate, 100), cap) end x) t
 $$;
 create or replace function public._ddz_rate(r public.ddz_rooms) returns int
 language sql stable security definer set search_path = public as $$
-  select _ddz_rate_for(r, (count(*) filter (where not bot))::int, (count(*) filter (where bot))::int) from ddz_players where room_id = r.id
+  select case when r.status in ('bidding', 'playing') then coalesce(r.play_rate, _ddz_rate_for(r, people, bots, null))
+    else _ddz_rate_for(r, people, bots, _ddz_cap(_ddz_min_beans(r.id))) end
+  from (select (count(*) filter (where not bot))::int people, (count(*) filter (where bot))::int bots from ddz_players where room_id = r.id) t
 $$;
+
+-- 没开局时，用默认的房间跟着大家的资产更新每分豆数（大厅里也看得到）；直接改表格里的 bean_rate 就算自己定的
+create or replace function public._ddz_sync_rate() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare d int; changed boolean := new.bean_rate is distinct from old.bean_rate;
+begin
+  if new.status in ('bidding', 'playing') then
+    if changed then new.rate_auto := false; new.play_rate := null; end if;
+  elsif new.rate_auto and new.bean_rate > 0 then
+    d := _ddz_cap(_ddz_min_beans(new.id)) / 2;
+    if changed and new.bean_rate <> d then new.rate_auto := false; else new.bean_rate := d; end if;
+  end if;
+  return new;
+end $$;
+drop trigger if exists ddz_sync_rate on public.ddz_rooms;
+create trigger ddz_sync_rate before update on public.ddz_rooms for each row execute function public._ddz_sync_rate();
 
 -- 中途退出判负，按现在的底分和倍数赔几分：
 -- 农民连队友的一起赔给地主；地主赔给每个农民；还在叫分就赔给每个人。都是「总人数 - 1」份
@@ -941,7 +977,7 @@ begin
   insert into ddz_rooms(name, host, decks, min_players, max_players, allow_special, bean_rate)
   values (coalesce(nullif(left(btrim(coalesce(p_room_name, '')), 20), ''), nm || '的房间'), uid,
           case when fun then 14 when multi then 2 else 1 end, case when multi then 4 else 3 end, case when multi or fun then 6 else 3 end,
-          fun or coalesce(p_special, true), case when fun then 0 else 500 end)
+          fun or coalesce(p_special, true), case when fun then 0 else _ddz_cap((select beans from hub_wallets where user_id = uid)) / 2 end)
   returning id into rid;
   insert into ddz_players(room_id, user_id, seat, name) values (rid, uid, 0, nm);
   return rid;
@@ -949,7 +985,7 @@ end $$;
 
 create or replace function public.ddz_join_room(p_room uuid, p_name text) returns void
 language plpgsql security definer set search_path = public as $$
-declare uid uuid := _hub_uid(); r ddz_rooms; n int; s int; nb int;
+declare uid uuid := _hub_uid(); r ddz_rooms; n int; s int; nb int; b int; need int;
 begin
   if exists (select 1 from ddz_players where room_id = p_room and user_id = uid) then
     return;
@@ -957,9 +993,13 @@ begin
   select * into r from ddz_rooms where id = p_room;
   select count(*), count(*) filter (where bot) into n, nb from ddz_players where room_id = p_room;
   -- 按坐下以后的真人、机器人数看这局算不算豆，不算就不用看够不够
-  if r.id is not null then r.bean_rate := _ddz_rate_for(r, n - nb + 1, nb - case when n >= r.max_players then 1 else 0 end); end if;
-  if r.id is not null and coalesce((select beans from hub_wallets where user_id = uid), 10000) < _ddz_stake(r.bean_rate) then
-    raise exception '欢乐豆不够，这个房间至少需要 % 豆', _ddz_stake(r.bean_rate);
+  if r.id is not null then
+    b := coalesce((select beans from hub_wallets where user_id = uid), 10000);
+    -- 用默认的：他进来以后会自动降到合适的数；房主自己定的：要够得上这个数对应的资产
+    need := _ddz_need(_ddz_rate_for(r, n - nb + 1, nb - case when n >= r.max_players then 1 else 0 end,
+      _ddz_cap(case when r.rate_auto then least(b, _ddz_min_beans(p_room)) else _ddz_min_beans(p_room) end)));
+    if r.rate_auto then need := least(need, 1500); end if;
+    if b < need then raise exception '欢乐豆不够，这个房间至少需要 % 豆', need; end if;
   end if;
   if _ddz_in_game(uid) is not null then raise exception '你还有一局斗地主没打完'; end if;
   perform _ddz_leave_all(uid);
@@ -1030,15 +1070,18 @@ end $$;
 
 create or replace function public.ddz_set_bean_rate(p_room uuid, p_rate int) returns void
 language plpgsql security definer set search_path = public as $$
-declare r ddz_rooms;
+declare r ddz_rooms; cap int;
 begin
   select * into r from ddz_rooms where id = p_room for update;
   if not found then raise exception '房间不存在'; end if;
   if r.host <> _hub_uid() then raise exception '只有房主可以设置'; end if;
   if r.status in ('bidding', 'playing') then raise exception '对局进行中，不能修改'; end if;
-  -- 娱乐模式可以设成 0：不算欢乐豆
-  if p_rate is null or p_rate < (case when r.decks = 14 then 0 else 1 end) or p_rate > 50000 then raise exception '每分欢乐豆需要在 1 到 50000 之间'; end if;
-  update ddz_rooms set bean_rate = p_rate, ver = ver + 1, updated_at = now() where id = p_room;
+  cap := _ddz_cap(_ddz_min_beans(p_room));
+  -- -1 = 用默认的；娱乐模式可以设成 0：不算欢乐豆
+  if p_rate = -1 then update ddz_rooms set rate_auto = true, bean_rate = cap / 2, ver = ver + 1, updated_at = now() where id = p_room; return; end if;
+  if p_rate is null or p_rate < (case when r.decks = 14 then 0 else 1 end) or p_rate > 100000 then raise exception '每分欢乐豆需要在 1 到 100000 之间'; end if;
+  if p_rate > cap then raise exception '现在每分最多 % 豆（按房间里豆最少的人算）', cap; end if;
+  update ddz_rooms set rate_auto = p_rate = 0, bean_rate = p_rate, ver = ver + 1, updated_at = now() where id = p_room;
 end $$;
 
 -- 斗地主入场门槛：至少要有「每分豆数 × 3」个欢乐豆（叫满 3 分输一局的量）
@@ -1063,6 +1106,7 @@ begin
   if poor is not null then raise exception '欢乐豆不够这局的门槛（% 豆）：%', _ddz_stake(r.bean_rate), poor; end if;
   with o as (select user_id, (row_number() over (order by seat) - 1)::int as s from ddz_players where room_id = p_room)
   update ddz_players p set seat = o.s from o where p.room_id = p_room and p.user_id = o.user_id;
+  update ddz_rooms set play_rate = r.bean_rate where id = p_room;
   perform _ddz_deal(p_room);
 end $$;
 
@@ -1867,6 +1911,8 @@ begin
   return jsonb_build_object(
     'room', (select to_jsonb(r) from ddz_rooms r where r.id = p_room),
     'rate', (select _ddz_rate(r) from ddz_rooms r where r.id = p_room), -- 这局实际每分多少豆
+    'rate_cap', _ddz_cap(_ddz_min_beans(p_room)), -- 按资产最多能设多少
+    'rate_need', (select case when r.rate_auto then 1500 else _ddz_need(_ddz_rate(r)) end from ddz_rooms r where r.id = p_room), -- 要多少豆才能进来
     'all_hands', case when see_all or exists (select 1 from ddz_rooms where id = p_room and fun = 'open' and status in ('bidding', 'playing')) then
       coalesce((select jsonb_object_agg(p.seat::text, to_jsonb(h.cards))
                 from ddz_players p join ddz_hands h on h.room_id = p.room_id and h.user_id = p.user_id
@@ -2601,7 +2647,7 @@ begin
   if v is null and p_col in ('name', 'text', 'beans', 'bean_rate', 'score') then return jsonb_build_object('error', '不能为空'); end if;
   begin
     if p_col = 'beans' and v::int < 0 then return jsonb_build_object('error', '欢乐豆不能是负数'); end if;
-    if p_col = 'bean_rate' and (v::int < 1 or v::int > 50000) then return jsonb_build_object('error', '每分欢乐豆需要在 1 到 50000 之间'); end if;
+    if p_col = 'bean_rate' and (v::int < 1 or v::int > 100000) then return jsonb_build_object('error', '每分欢乐豆需要在 1 到 100000 之间'); end if;
     if p_table = 'ddz_players' then
       execute format('update ddz_players set %I = $1::%s where room_id = $2::uuid and user_id = $3::uuid', p_col, typ)
         using v, split_part(p_key, ':', 1), split_part(p_key, ':', 2);
@@ -3491,7 +3537,7 @@ end $$;
 -- 前端可调用的函数；内部函数不允许前端直接调用
 grant execute on all functions in schema public to anon, authenticated;
 revoke execute on function public._hub_stat(uuid, jsonb, text[]), public._ddz_next(uuid, int, int), public._ddz_deal(uuid), public._ddz_abort(uuid, text), public._ddz_leave(uuid, uuid),
-  public._ddz_leave_all(uuid), public._ddz_finish(uuid, int, text), public._ddz_touch(uuid), public._ddz_in_game(uuid), public._ddz_give(uuid, uuid, uuid, int), public._hub_my_ban(), public._ddz_quit_settle(uuid, uuid), public._ddz_quit_units(public.ddz_rooms), public._ddz_rate(public.ddz_rooms), public._ddz_rate_for(public.ddz_rooms, int, int),
+  public._ddz_leave_all(uuid), public._ddz_finish(uuid, int, text), public._ddz_touch(uuid), public._ddz_in_game(uuid), public._ddz_give(uuid, uuid, uuid, int), public._hub_my_ban(), public._ddz_quit_settle(uuid, uuid), public._ddz_quit_units(public.ddz_rooms), public._ddz_rate(public.ddz_rooms), public._ddz_rate_for(public.ddz_rooms, int, int, int),
   public._hub_hash(text), public.hub_set_access_key(text), public.hub_add_admin(uuid), public._hub_wallet(uuid, text), public._hub_req_ip(),
   public._lls_touch(uuid), public._lls_log(uuid, jsonb), public._lls_set_phase(uuid, text, int), public._lls_night(uuid),
   public._lls_day(uuid), public._lls_finish(uuid, text), public._lls_after_deaths(uuid, text),
@@ -3504,7 +3550,7 @@ revoke execute on function public._ddz_do_bid(uuid, uuid, int), public._ddz_do_p
   public._ddz_bot_pick(public.ddz_rooms, public.ddz_players), public._ddz_bot_bid(public.ddz_rooms, public.ddz_players)
   from public, anon, authenticated;
 
-revoke execute on function public._hub_owns(uuid, text, text), public._hub_toss(uuid), public._hub_playing(uuid), public._hub_bump(uuid), public._hub_delete_account(uuid), public._hub_daily(int, date), public._hub_weekend(date) from public, anon, authenticated;
+revoke execute on function public._hub_owns(uuid, text, text), public._hub_toss(uuid), public._hub_playing(uuid), public._hub_bump(uuid), public._hub_delete_account(uuid), public._ddz_min_beans(uuid), public._hub_daily(int, date), public._hub_weekend(date) from public, anon, authenticated;
 
 -- 最后设置访问密钥和管理员（换成你自己的）：
 -- select public.hub_set_access_key('访问密钥');

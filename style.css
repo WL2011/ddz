@@ -476,7 +476,7 @@ button.gate-foot { border: 0; background: none; font-family: inherit; cursor: po
 .room-actions p { margin: 0; }
 
 .rate-card { display: flex; flex-direction: column; align-items: center; gap: 8px; }
-.rate-card p { margin: 0; }
+.rate-card p { margin: 0; text-align: center; text-wrap: balance; }
 .rate { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: center; padding: 8px 12px; border-radius: 14px; background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-sm); }
 .rate-label { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--text-2); white-space: nowrap; }
 .rate-opts { display: inline-flex; flex-wrap: wrap; justify-content: center; gap: 2px; padding: 3px; border-radius: 10px; background: var(--bg-3); }
@@ -487,7 +487,7 @@ button.gate-foot { border: 0; background: none; font-family: inherit; cursor: po
 .rate-opts button:hover { color: var(--text); }
 .rate-opts button:active { transform: scale(.95); }
 .rate-opts button.on { background: var(--accent); color: var(--on-accent); box-shadow: 0 2px 6px rgba(var(--accent-rgb), .3); }
-@media (max-width: 440px) { .rate-opts button { padding: 0 7px; } }
+@media (max-width: 440px) { .rate-opts button { padding: 0 7px; } .rate-label.unit { display: none; } }
 .rate-view { display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border-radius: 99px; background: #FFF6E5; border: 1px solid #F3DDB0; color: #8A5A14; font-size: 14px; }
 .rate-view b { font-variant-numeric: tabular-nums; }
 .rate.compact { padding: 6px 8px; gap: 6px; box-shadow: none; background: var(--bg-2); }
