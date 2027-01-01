@@ -1454,11 +1454,15 @@ textarea#annText { height: 84px; padding: 10px 12px; resize: vertical; line-heig
 .turn-clock.hurry b { color: var(--danger); }
 
 /* 管理员：看牌 */
-.hv textarea { width: 100%; height: auto; min-height: 96px; padding: 10px 12px; font: 14px/1.6 ui-monospace, "SF Mono", Menlo, monospace; resize: vertical; }
-.hv-bar { display: flex; align-items: center; gap: 10px; margin: 18px 0 10px; }
+#hvBody { display: grid; gap: 16px; }
+.hv-pick { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 16px; }
+.hv-pick:last-child { margin-bottom: 0; }
+.hv-pick button { display: grid; gap: 1px; padding: 8px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; font-size: 14px; text-align: left; cursor: pointer; transition: border-color .15s, background .15s; }
+.hv-pick button span { color: var(--muted); font-size: 12px; }
+.hv-pick button:hover { border-color: var(--accent); }
+.hv-pick button[aria-pressed=true] { border-color: var(--accent); background: rgba(var(--accent-rgb), .1); box-shadow: inset 0 0 0 1px var(--accent); }
+.hv-bar { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; }
 .hv-bar span { flex: 1; }
-.hv-warn { margin: 0 0 10px; color: var(--danger); font-size: 14px; }
-.hv-warn:empty { display: none; }
 .hv-hand { display: flex; flex-wrap: wrap; gap: 8px; }
 .hv-card { position: relative; display: flex; align-items: flex-start; width: 58px; height: 80px; padding: 6px 8px; border: 1px solid #DEDACF; border-radius: 8px; background: #fff; color: #1F1E1B; font: 600 20px/1.1 var(--sans); text-align: left; cursor: pointer; transition: transform .15s, opacity .15s; }
 .hv-card.red { color: #B84A36; }
@@ -1466,4 +1470,3 @@ textarea#annText { height: 84px; padding: 10px 12px; resize: vertical; line-heig
 .hv-card s { position: absolute; right: 6px; bottom: 5px; color: #7A766D; font: 11px/1 ui-monospace, Menlo, monospace; text-decoration: none; }
 .hv-card:hover { transform: translateY(-4px); border-color: var(--accent); }
 .hv-card.off { opacity: .35; border-style: dashed; }
-.hv-text { margin: 14px 0 0; padding: 12px 16px; border-radius: 10px; background: var(--bg-2); user-select: all; }
