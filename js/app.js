@@ -8,6 +8,7 @@ import { bubHtml } from './bubbles.js';
 import { showShop } from './shop.js';
 import * as X from './extras.js';
 import { openTransfer, showIncoming } from './transfer.js';
+import { adminHand } from './handview.js';
 import './skins.js';
 import { startFlow } from './flow.js';
 import { playBoom, clearBooms } from './booms.js';
@@ -425,6 +426,7 @@ async function main() {
 
 function cleanup() {
   clearTimeout(S.botTimer);
+  clearInterval(S.clock);
   document.querySelectorAll('.fun-fx, .draw-fly, .skill-fx, .modes-pop, .sk-modal').forEach((e) => e.remove());
   X.clearThrows();
   clearBooms();
@@ -868,6 +870,7 @@ function showLobby() {
         <div class="sec-head">
           <h2 class="serif">开一局</h2>
           <label class="check sp-check"><input type="checkbox" id="allowSpecial" ${localStorage.getItem('ddz_special') === '0' ? '' : 'checked'}><span>允许特殊牌</span></label>
+          <label class="check sp-check"><input type="checkbox" id="useTimer" ${localStorage.getItem('ddz_timer') === '0' ? '' : 'checked'}><span>20 秒倒计时</span></label>
           <input id="roomname" class="room-name" maxlength="20" placeholder="房间名（可选）" autocomplete="off">
         </div>
         <div class="tiles">
@@ -924,6 +927,8 @@ function showLobby() {
   document.querySelectorAll('.mode-tile').forEach((b) => { b.onclick = () => createRoom(b.dataset.mode, b); });
   const spc = document.getElementById('allowSpecial');
   if (spc) spc.onchange = () => localStorage.setItem('ddz_special', spc.checked ? '1' : '0');
+  const tmr = document.getElementById('useTimer');
+  tmr.onchange = () => localStorage.setItem('ddz_timer', tmr.checked ? '1' : '0');
   refreshAdmin().then(loadRoomLock);
   loadWallet();
   document.querySelectorAll('#tabs button').forEach((b) => {
@@ -1057,6 +1062,7 @@ async function createRoom(mode, btn) {
     const id = await rpc('ddz_create_room', {
       p_name: S.name, p_room_name: document.getElementById('roomname').value, p_mode: mode,
       p_special: document.getElementById('allowSpecial')?.checked !== false,
+      ...(document.getElementById('useTimer')?.checked === false ? { p_timer: false } : {}), // 默认就是开，数据库没更新时也能照常开房
     });
     location.hash = `#/ddz/room/${id}`;
   } catch {
@@ -1202,6 +1208,7 @@ async function loadRoom() {
   const prev = S.st;
   if (prev && prev.room.ver === data.room.ver && JSON.stringify(prev.hand) === JSON.stringify(data.hand)) return;
   S.st = data;
+  S.turnEnd = data.turn_left == null ? 0 : Date.now() + data.turn_left * 1000;
   // 没在结算，豆却变多了：多半是别人转账，去读一下是谁
   const rich = (st) => st?.players.find((p) => p.user_id === S.uid)?.beans ?? 0;
   if (prev && prev.room.status === data.room.status && rich(data) > rich(prev)) loadWallet();
@@ -1317,8 +1324,38 @@ function driveBot() {
   S.botTimer = setTimeout(step, (first ? (isFun(room) ? 5200 : 1800) : Math.max(dealing + 300, 1000 + Math.random() * 900)) + at * 2500);
 }
 
+// 出牌倒计时：刚轮到时动画没放完，最多显示 20。到时间由房间里的人叫数据库自动不要：先是他自己，没反应别人接着叫
+const clockNum = () => Math.min(20, Math.max(0, Math.ceil((S.turnEnd - Date.now()) / 1000)));
+const clockHtml = () => (S.turnEnd ? `<div class="turn-clock${clockNum() <= 5 ? ' hurry' : ''}" role="timer" aria-label="剩余时间" style="--p:${clockNum() * 5}%"><b>${clockNum()}</b></div>` : '');
+function driveClock() {
+  clearInterval(S.clock);
+  const { room, players } = S.st;
+  if (!inGame() || !S.turnEnd) return;
+  const turn = bySeat(room.turn_seat)?.user_id;
+  const others = players.filter((p) => !p.bot && p.user_id !== turn).map((p) => p.user_id);
+  const at = turn === S.uid ? 0 : 1 + (S.watching ? others.length : Math.max(0, others.indexOf(S.uid)));
+  let next = S.turnEnd + 200 + at * 1500;
+  S.clock = setInterval(() => {
+    if (S.view !== 'room' || S.roomId !== room.id) { clearInterval(S.clock); return; }
+    const el = document.querySelector('.turn-clock'), n = clockNum();
+    if (el && el.textContent !== String(n)) {
+      el.firstChild.textContent = n;
+      el.style.setProperty('--p', `${n * 5}%`);
+      el.classList.toggle('hurry', n <= 5);
+    }
+    if (Date.now() < next) return;
+    next = Date.now() + 3000; // 没走成（断网之类），过会儿再叫
+    S.sb.rpc('ddz_turn_timeout', { p_room: room.id, p_ver: room.ver }).then(({ data }) => {
+      if (S.view !== 'room' || S.roomId !== room.id) return;
+      if (data && turn === S.uid && !S.watching) { S.selected.clear(); toast(data === 'play' ? '时间到，自动出了最小的一张' : data === 'bid' ? '时间到，自动不叫' : '时间到，自动不要'); }
+      loadRoom();
+    });
+  }, 250);
+}
+
 function renderRoom() {
   driveBot();
+  driveClock();
   document.getElementById('chat')?.classList.toggle('in-game', S.st.room.status !== 'waiting');
   if (S.st.room.status === 'waiting') renderWaiting();
   else renderTable();
@@ -1380,6 +1417,19 @@ function specialControl(on, compact = false) {
       </div>
     </div>`;
 }
+// 出牌倒计时开关
+function timerControl(room, compact = false) {
+  if (!('timer' in room)) return ''; // 数据库还没更新
+  if (!isHost()) return `<span class="chip${room.timer ? ' accent' : ''}">倒计时：${room.timer ? '20 秒' : '关闭'}</span>`;
+  return `
+    <div class="rate${compact ? ' compact' : ''}">
+      <span class="rate-label">倒计时</span>
+      <div class="rate-opts">
+        <button class="${room.timer ? 'on' : ''}" data-timer="1">20 秒</button>
+        <button class="${room.timer ? '' : 'on'}" data-timer="0">关闭</button>
+      </div>
+    </div>`;
+}
 // 娱乐模式：房主选算不算欢乐豆，算的话再选每分多少豆
 function beansControl(room, compact = false) {
   const off = noBeans(room);
@@ -1431,6 +1481,13 @@ function bindRate() {
       const on = b.dataset.beans === '1';
       if (on === !noBeans(S.st.room)) return;
       if (await act('ddz_set_bean_rate', { p_rate: on ? 500 : 0 })) toast(on ? '下一局开始算欢乐豆，每分 500 豆' : '已改成不算欢乐豆');
+    };
+  });
+  $app.querySelectorAll('[data-timer]').forEach((b) => {
+    b.onclick = async () => {
+      const on = b.dataset.timer === '1';
+      if (on === S.st.room.timer) return;
+      if (await act('ddz_set_timer', { p_on: on })) toast(on ? '20 秒没出牌会自动不要' : '已关闭倒计时');
     };
   });
   $app.querySelectorAll('[data-special]').forEach((b) => {
@@ -1494,10 +1551,11 @@ function renderWaiting() {
         </div>
         ${isFun(room) ? `<div class="rate-card"><p>每局随机抽一种玩法，开局揭晓${X.modesHelp()}</p>
           <div class="sp-line">${beansControl(room)}</div>
+          <div class="sp-line">${timerControl(room)}</div>
           <p class="muted small">${noBeans(room) ? '输赢只记房间里的分，豆不够也能玩' : !nowRate() ? '有机器人，现在的人数不算欢乐豆，豆不够也能玩' : `不翻倍，${rateNote(room)}`}</p></div>` : `<div class="rate-card">
           ${rateControl(room)}
           <p class="muted small">${rateNote(room)}</p>
-          <div class="sp-line">${specialControl(room.allow_special)}</div>
+          <div class="sp-line">${specialControl(room.allow_special)}${timerControl(room)}</div>
         </div>`}
         <div class="seats">${seats.join('')}</div>
         ${hasBot() ? `<p class="muted small bot-note">${botNote()}</p>` : ''}
@@ -1861,7 +1919,7 @@ function actionHtml(p, anim, got = null) {
   const a = p.last_action;
   if (!a) return '';
   if (a.pass && a.draw && got) return `<div class="say${anim ? ' pop' : ''}">不要</div><div class="drew${anim ? ' late' : ''}">摸到 ${got.map((c) => cardHtml(c, 'mini')).join('')}</div>`;
-  if (a.pass) return `<div class="say${anim ? ' pop' : ''}">不要${a.draw ? '<small>摸了 1 张</small>' : ''}</div>`;
+  if (a.pass) return `<div class="say${anim ? ' pop' : ''}">不要${a.late ? '<small>超时</small>' : ''}${a.draw ? '<small>摸了 1 张</small>' : ''}</div>`;
   if (a.skip) return `<div class="say skip${anim ? ' pop' : ''}">被定住了</div>`;
   if (a.bid !== undefined) return `<div class="say${anim ? ' pop' : ''}${a.bid ? ' bid' : ''}">${a.bid ? a.bid + ' 分' : '不叫'}</div>`;
   if (a.custom) { // 管理员的「自定义出牌」已经去掉，这里只为没打完的局还能显示
@@ -2313,6 +2371,7 @@ function renderTable() {
         ${moleLine(result)}${lastHand(room, result)}
         ${isFun(room) ? `<div class="result-rate fun">${beansControl(room, true)}</div>` : `<div class="result-rate">${rateControl(room, true)}</div>
         <div class="result-rate">${specialControl(room.allow_special, true)}</div>`}
+        <div class="result-rate">${timerControl(room, true)}</div>
         ${isHost()
           ? `<button class="btn primary" id="again" ${n >= room.min_players ? '' : 'disabled'}>再来一局</button>${canAddBot() && n < room.min_players ? '<button class="btn" data-addbot>＋ 机器人补位</button>' : ''}${n < room.min_players ? `<p class="muted small">人数不足 ${room.min_players} 人</p>` : ''}`
           : '<div class="waiting-pill"><span class="pulse-dot"></span>等待房主开始下一局</div>'}
@@ -2354,7 +2413,7 @@ function renderTable() {
           ${topPods ? `<div class="top-pods">${topPods}</div>` : ''}
         </div>
         <div class="b-left">${leftPod}</div>
-        <div class="b-center">${resultHtml || `<div class="table-status${myTurn ? ' my-turn' : ''}">${status}</div>`}</div>
+        <div class="b-center">${resultHtml || `<div class="table-status${myTurn ? ' my-turn' : ''}">${status}</div>${clockHtml()}`}</div>
         <div class="b-right">${rightPod}</div>
         <div class="b-mine"><div class="my-act"${skinAttr(my)}>${myAct}</div></div>
       </div>
@@ -2618,6 +2677,7 @@ function renderAdminShell() {
         <button data-tab="signups"><span class="ic">✓</span>注册审核${signupDot()}</button>
         <button data-tab="bans"><span class="ic">⊘</span>封禁管理</button>
         <button data-tab="data"><span class="ic">▤</span>数据管理</button>
+        <button data-tab="hand"><span class="ic">♠</span>看牌</button>
         <button data-tab="settings"><span class="ic">⚙</span>设置</button>
       </aside>
       <main class="admin-main" id="adminMain"></main>
@@ -2640,6 +2700,7 @@ function renderAdminTab() {
   else if (S.adminTab === 'settings') adminSettings(main);
   else if (S.adminTab === 'bans') adminBans(main);
   else if (S.adminTab === 'signups') adminSignups(main);
+  else if (S.adminTab === 'hand') adminHand(main);
   else adminOverview(main);
 }
 

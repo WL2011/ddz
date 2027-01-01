@@ -267,6 +267,9 @@ do $$ begin
   end if;
 end $$;
 drop function if exists public._ddz_sync_rate();
+alter table public.ddz_rooms add column if not exists timer boolean not null default false; -- 出牌倒计时：20 秒没动就自动不要
+alter table public.ddz_rooms alter column timer set default true; -- 已经开着的房间先不开，新房间默认开
+alter table public.ddz_rooms add column if not exists turn_at timestamptz not null default now(); -- 轮到现在这个人是从什么时候开始的
 alter table public.ddz_rooms add column if not exists fun text; -- 娱乐模式这一局的玩法，见 _ddz_deal
 alter table public.ddz_rooms add column if not exists wild int; -- 「万能牌」这一局哪个点数是万能牌
 alter table public.ddz_rooms add column if not exists fx jsonb; -- 「技能牌」「赢家送礼」最近一次谁对谁做了什么，只用来放动画
@@ -852,6 +855,28 @@ language sql stable security definer set search_path = public as $$
     case when r.status in ('bidding', 'playing') then null else _ddz_cap(_ddz_min_beans(r.id)) end) from ddz_players where room_id = r.id
 $$;
 
+-- 换人、出牌、开局时重新计时；刚发牌、刚翻底牌时多留几秒，等动画放完
+create or replace function public._ddz_turn_clock() returns trigger
+language plpgsql set search_path = public as $$
+begin
+  if new.status in ('bidding', 'playing') and (new.status, new.round, new.turn_seat, new.bid_count, new.last_play)
+      is distinct from (old.status, old.round, old.turn_seat, old.bid_count, old.last_play) then
+    new.turn_at := now() + case
+      when new.status = 'bidding' and new.bid_count = 0 then case when new.decks = 14 then interval '8 seconds' else interval '3 seconds' end
+      when new.status <> old.status then interval '3 seconds' else interval '0' end;
+  end if;
+  return new;
+end $$;
+drop trigger if exists ddz_turn_clock on public.ddz_rooms;
+create trigger ddz_turn_clock before update on public.ddz_rooms for each row execute function public._ddz_turn_clock();
+-- 现在轮到的人还剩几秒；null = 不计时（没开倒计时、管理员、机器人）
+create or replace function public._ddz_turn_left(r public.ddz_rooms) returns numeric
+language sql stable security definer set search_path = public as $$
+  select round(extract(epoch from r.turn_at + interval '20 seconds' - now())::numeric, 1) from ddz_players p
+  where r.timer and r.status in ('bidding', 'playing') and p.room_id = r.id and p.seat = r.turn_seat and not p.bot
+    and not exists (select 1 from hub_admins a where a.user_id = p.user_id)
+$$;
+
 -- 中途退出判负，按现在的底分和倍数赔几分：
 -- 农民连队友的一起赔给地主；地主赔给每个农民；还在叫分就赔给每个人。都是「总人数 - 1」份
 -- 暗地主局少一份（暗地主不算农民）；暗地主自己退出也按农民算，免得从数字看出身份
@@ -980,7 +1005,8 @@ end $$;
 
 -- ========== 对外调用的函数（RPC） ==========
 drop function if exists public.ddz_create_room(text, text, text);
-create or replace function public.ddz_create_room(p_name text, p_room_name text, p_mode text, p_special boolean default true) returns uuid
+drop function if exists public.ddz_create_room(text, text, text, boolean);
+create or replace function public.ddz_create_room(p_name text, p_room_name text, p_mode text, p_special boolean default true, p_timer boolean default true) returns uuid
 language plpgsql security definer set search_path = public as $$
 declare uid uuid := _hub_uid(); rid uuid; nm text := _hub_name_for(uid, p_name); multi boolean := p_mode = 'multi'; fun boolean := p_mode = 'fun'; lk hub_config;
 begin
@@ -995,10 +1021,10 @@ begin
   delete from ddz_spectators where user_id = uid;
   perform _hub_wallet(uid, nm);
   delete from ddz_rooms where updated_at < now() - interval '6 hours';
-  insert into ddz_rooms(name, host, decks, min_players, max_players, allow_special, bean_rate)
+  insert into ddz_rooms(name, host, decks, min_players, max_players, allow_special, timer, bean_rate)
   values (coalesce(nullif(left(btrim(coalesce(p_room_name, '')), 20), ''), nm || '的房间'), uid,
           case when fun then 14 when multi then 2 else 1 end, case when multi then 4 else 3 end, case when multi or fun then 6 else 3 end,
-          fun or coalesce(p_special, true), case when fun then 0 else 500 end)
+          fun or coalesce(p_special, true), coalesce(p_timer, true), case when fun then 0 else 500 end)
   returning id into rid;
   insert into ddz_players(room_id, user_id, seat, name) values (rid, uid, 0, nm);
   return rid;
@@ -1084,6 +1110,18 @@ begin
   if r.status in ('bidding', 'playing') then raise exception '对局进行中，不能修改'; end if;
   if r.decks = 14 then raise exception '娱乐模式一直开启特殊牌'; end if;
   update ddz_rooms set allow_special = coalesce(p_on, true), ver = ver + 1, updated_at = now() where id = p_room;
+end $$;
+
+-- 房主开关出牌倒计时
+create or replace function public.ddz_set_timer(p_room uuid, p_on boolean) returns void
+language plpgsql security definer set search_path = public as $$
+declare r ddz_rooms;
+begin
+  select * into r from ddz_rooms where id = p_room for update;
+  if not found then raise exception '房间不存在'; end if;
+  if r.host <> _hub_uid() then raise exception '只有房主可以设置'; end if;
+  if r.status in ('bidding', 'playing') then raise exception '对局进行中，不能修改'; end if;
+  update ddz_rooms set timer = coalesce(p_on, true), ver = ver + 1, updated_at = now() where id = p_room;
 end $$;
 
 create or replace function public.ddz_set_bean_rate(p_room uuid, p_rate int) returns void
@@ -1847,6 +1885,34 @@ begin
 end $$;
 
 -- 让机器人走一步。房间里的人（或观战的人）看到轮到机器人就会叫它；ver 对不上说明别人已经叫过了
+-- 到时间了还没动：叫分算不叫，能不要就不要；轮到他先出（不能不要）就出最小的一张。
+-- 房间里谁的网页叫都行，时间由数据库算，带着 ver 只会走一次
+create or replace function public.ddz_turn_timeout(p_room uuid, p_ver int) returns text
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := _hub_uid(); r ddz_rooms; p ddz_players; c int; act text;
+begin
+  if not exists (select 1 from ddz_players where room_id = p_room and user_id = uid)
+     and not exists (select 1 from ddz_spectators where room_id = p_room and user_id = uid) then return null; end if;
+  select * into r from ddz_rooms where id = p_room for update;
+  if not found or r.ver is distinct from p_ver or coalesce(_ddz_turn_left(r), 1) > 0 then return null; end if;
+  select * into p from ddz_players where room_id = p_room and seat = r.turn_seat;
+  if r.status = 'bidding' then
+    perform _ddz_do_bid(p_room, p.user_id, 0);
+    act := 'bid';
+  elsif r.last_play is not null and (r.last_play->>'seat')::int <> p.seat then
+    perform _ddz_do_pass(p_room, p.user_id);
+    act := 'pass';
+  else
+    -- 「倒反天罡」里点数越大越小；万能牌尽量留着
+    select q into c from ddz_hands h, unnest(h.cards) q where h.room_id = p_room and h.user_id = p.user_id
+      order by ddz_card_rank(q) is not distinct from r.wild, case when r.fun = 'reverse' then -ddz_card_rank(q) else ddz_card_rank(q) end limit 1;
+    perform _ddz_do_play(p_room, p.user_id, array[c], jsonb_build_object('t', 'single', 'r', ddz_card_rank(c), 'n', 1));
+    act := 'play';
+  end if;
+  update ddz_players set last_action = last_action || '{"late": true}' where room_id = p_room and user_id = p.user_id;
+  return act;
+end $$;
+
 create or replace function public.ddz_bot_step(p_room uuid, p_ver int) returns text
 language plpgsql security definer set search_path = public as $$
 declare
@@ -1927,6 +1993,7 @@ declare uid uuid := _hub_uid();
 begin
   return jsonb_build_object(
     'room', (select to_jsonb(r) from ddz_rooms r where r.id = p_room),
+    'turn_left', (select _ddz_turn_left(r) from ddz_rooms r where r.id = p_room),
     'rate', (select _ddz_rate(r) from ddz_rooms r where r.id = p_room), -- 这局实际每分多少豆
     'rate_cap', _ddz_cap(_ddz_min_beans(p_room)), -- 按资产最多能设多少
     'rate_need', (select _ddz_need(_ddz_rate(r)) from ddz_rooms r where r.id = p_room), -- 要多少豆才能进来
@@ -3692,7 +3759,7 @@ revoke execute on function public._ddz_do_bid(uuid, uuid, int), public._ddz_do_p
   public._ddz_bot_pick(public.ddz_rooms, public.ddz_players), public._ddz_bot_bid(public.ddz_rooms, public.ddz_players)
   from public, anon, authenticated;
 
-revoke execute on function public._hub_owns(uuid, text, text), public._hub_toss(uuid), public._hub_playing(uuid), public._hub_bump(uuid), public._hub_delete_account(uuid), public._ddz_min_beans(uuid), public._hub_net_in(uuid, interval), public._hub_needs_review(uuid), public._hub_claim_base(uuid), public._hub_daily(int, date), public._hub_weekend(date) from public, anon, authenticated;
+revoke execute on function public._hub_owns(uuid, text, text), public._hub_toss(uuid), public._hub_playing(uuid), public._hub_bump(uuid), public._hub_delete_account(uuid), public._ddz_min_beans(uuid), public._hub_net_in(uuid, interval), public._hub_needs_review(uuid), public._ddz_turn_left(public.ddz_rooms), public._hub_claim_base(uuid), public._hub_daily(int, date), public._hub_weekend(date) from public, anon, authenticated;
 
 -- 最后设置访问密钥和管理员（换成你自己的）：
 -- select public.hub_set_access_key('访问密钥');
