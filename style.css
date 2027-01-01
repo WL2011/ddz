@@ -1461,6 +1461,16 @@ textarea#annText { height: 84px; padding: 10px 12px; resize: vertical; line-heig
 .hv-pick button span { color: var(--muted); font-size: 12px; }
 .hv-pick button:hover { border-color: var(--accent); }
 .hv-pick button[aria-pressed=true] { border-color: var(--accent); background: rgba(var(--accent-rgb), .1); box-shadow: inset 0 0 0 1px var(--accent); }
+.hv-games { margin: 0 0 16px; }
+.hv-games button { padding: 8px 20px; }
+.hv-words { text-align: right; color: var(--muted); font-size: 14px; } .hv-words b { color: var(--text); }
+.hv-roles { list-style: none; margin: 0; padding: 0; }
+.hv-roles li { display: flex; align-items: center; gap: 12px; padding: 11px 4px; border-top: 1px solid var(--border); } .hv-roles li:first-child { border-top: 0; }
+.hv-roles i { width: 24px; color: var(--muted); font-style: normal; text-align: center; font-variant-numeric: tabular-nums; }
+.hv-roles div { flex: 1; min-width: 0; } .hv-roles div span { margin-left: 8px; color: var(--muted); font-size: 12px; }
+.hv-roles strong { font-size: 16px; font-weight: 600; }
+.hv-roles em { min-width: 92px; font-style: normal; text-align: right; color: var(--text-2); } .hv-roles .bad em { color: var(--danger); font-weight: 600; }
+.hv-roles .out b, .hv-roles .out strong, .hv-roles .out em { opacity: .5; }
 .hv-bar { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; }
 .hv-bar span { flex: 1; }
 .hv-hand { display: flex; flex-wrap: wrap; gap: 8px; }
