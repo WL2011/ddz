@@ -62,9 +62,9 @@ export function showIncoming(list) {
   if (!list?.length) return;
   const sum = list.reduce((a, t) => a + t.amount, 0), names = [...new Set(list.map((t) => t.name))];
   const who = names.length > 2 ? `${names.slice(0, 2).join('、')} 等 ${names.length} 人` : names.join('、');
-  document.querySelector('.got')?.remove();
+  document.querySelector('.tr-in')?.remove();
   const el = document.createElement('div');
-  el.className = 'got';
+  el.className = 'tr-in';
   const n = 16;
   el.innerHTML = `
     <div class="got-rain" aria-hidden="true">${Array.from({ length: n }, (_, i) => {

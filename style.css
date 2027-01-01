@@ -363,8 +363,8 @@ button.gate-foot { border: 0; background: none; font-family: inherit; cursor: po
 .tr-row b.in { color: var(--green); }
 .tr-row small { width: 64px; text-align: right; }
 /* 收到转账 */
-.got { position: fixed; inset: 0; z-index: 190; display: grid; place-items: center; padding-bottom: 14vh; pointer-events: none; }
-.got > * { grid-area: 1 / 1; }
+.tr-in { position: fixed; inset: 0; z-index: 190; display: grid; place-items: center; padding-bottom: 14vh; pointer-events: none; }
+.tr-in > * { grid-area: 1 / 1; }
 .got-card { position: relative; min-width: 260px; max-width: min(340px, 86vw); padding: 26px 30px 22px; border-radius: 24px; text-align: center; pointer-events: auto; cursor: pointer;
   background: linear-gradient(160deg, #FFF8EA, #FBE3CF); border: 1px solid #F1DCC3; color: #3D3D3A; box-shadow: 0 24px 70px rgba(60, 30, 10, .28); animation: gotIn .55s var(--spring) both; }
 .got-bean { height: 66px; margin-top: -58px; animation: gotGulp .3s .75s 5 both; transform-origin: 50% 100%; }
@@ -374,7 +374,7 @@ button.gate-foot { border: 0; background: none; font-family: inherit; cursor: po
 .got-rain { position: relative; z-index: 1; width: 0; height: 0; transform: translateY(-92px); }
 .got-rain i { position: absolute; left: 0; top: 0; opacity: 0; animation: gotFall .75s var(--d) cubic-bezier(.5, .05, .8, .6) both; }
 .got-rain i > * { display: block; margin: -12px 0 0 -12px; }
-.got.out { opacity: 0; transform: translateY(-16px); transition: opacity .3s, transform .3s; }
+.tr-in.out { opacity: 0; transform: translateY(-16px); transition: opacity .3s, transform .3s; }
 @keyframes gotIn { from { opacity: 0; transform: translateY(-50px) scale(.8); } }
 @keyframes gotGulp { 0%, 100% { transform: none; } 45% { transform: scale(1.14, .88); } }
 @keyframes gotPop { 40% { transform: scale(1.14); } }
