@@ -1,6 +1,6 @@
 -- 小游戏合集（斗地主 + 狼人杀）Supabase 初始化脚本
 -- 在 Supabase 控制台 SQL Editor 中整段运行即可（可重复运行：进行中的房间、账号、欢乐豆、封禁、管理员都会保留）
--- 命名：hub_ 是两个游戏共用的（账号、欢乐豆、封禁、管理员、设置），ddz_ 是斗地主，lls_ 是狼人杀
+-- 命名：hub_ 是几个游戏共用的（账号、欢乐豆、封禁、管理员、设置），ddz_ 是斗地主，lls_ 是狼人杀，spy_ 是谁是卧底
 
 -- 以后给已有的表加列：create table 里加上之后，还要在表后面写一句 alter table ... add column if not exists（带默认值），
 -- 因为表已经存在时 create table if not exists 什么都不做
@@ -418,6 +418,10 @@ language sql immutable as $$
     ('rich10',  '千万富翁',      '资产达到 10,000,000 豆',     'rich10', 1, 4, 28),
     ('fun100',  '快乐星球',      '打 100 局娱乐模式',          'fun', 100, 3, 29),
     ('lls50',   '月下常客',      '玩 50 局狼人杀',             'lls_play', 50, 3, 30),
+    ('spy',     '话里有话',      '玩 10 局谁是卧底',           'spy_play', 10, 1, 31),
+    ('spyciv',  '火眼金睛',      '当平民赢 10 局谁是卧底',     'spy_win_civ', 10, 2, 32),
+    ('spywin',  '深藏不露',      '当卧底赢 5 局谁是卧底',      'spy_win_spy', 5, 3, 33),
+    ('spyblank','无中生有',      '当白板赢 1 局谁是卧底',      'spy_win_blank', 1, 3, 34),
     ('shop5',   '剁手党',        '在商店买 5 件东西',          'shop', 5, 2, 41),
     ('lux',     '挥金如土',      '买下一件 1,000,000 豆以上的东西', 'lux', 1, 4, 42)
   ) x(k, name, descr, stat, need, tier, ord)
@@ -1016,7 +1020,9 @@ begin
     raise exception '%', coalesce(nullif(btrim(coalesce(lk.rooms_lock_msg, '')), ''), '管理员暂时关闭了创建房间');
   end if;
   if _ddz_in_game(uid) is not null then raise exception '你还有一局斗地主没打完'; end if;
+  if _spy_busy(uid) then raise exception '你还有一局谁是卧底没打完'; end if;
   perform _ddz_leave_all(uid);
+  perform _spy_leave_all(uid);
   perform _lls_leave_all(uid);
   delete from ddz_spectators where user_id = uid;
   perform _hub_wallet(uid, nm);
@@ -1046,7 +1052,9 @@ begin
     if b < need then raise exception '欢乐豆不够，这个房间至少需要 % 豆', need; end if;
   end if;
   if _ddz_in_game(uid) is not null then raise exception '你还有一局斗地主没打完'; end if;
+  if _spy_busy(uid) then raise exception '你还有一局谁是卧底没打完'; end if;
   perform _ddz_leave_all(uid);
+  perform _spy_leave_all(uid);
   select * into r from ddz_rooms where id = p_room for update;
   if not found then raise exception '房间不存在'; end if;
   if r.status in ('bidding', 'playing') then raise exception '游戏进行中，无法加入'; end if;
@@ -1096,6 +1104,9 @@ begin
   end loop;
   for x in update lls_players set name = _hub_clean_name(p_name) where user_id = uid returning room_id loop
     perform _lls_touch(x);
+  end loop;
+  for x in update spy_players set name = _hub_clean_name(p_name) where user_id = uid returning room_id loop
+    perform _spy_touch(x);
   end loop;
 end $$;
 
@@ -2184,7 +2195,8 @@ begin
   return exists (select 1 from ddz_players p join ddz_rooms r on r.id = p.room_id where p.user_id = u
       and r.status in ('bidding', 'playing') and r.bean_rate > 0 and r.updated_at > now() - interval '10 minutes')
     or exists (select 1 from lls_players p join lls_rooms r on r.id = p.room_id where p.user_id = u
-      and r.status = 'playing' and r.updated_at > now() - interval '10 minutes');
+      and r.status = 'playing' and r.updated_at > now() - interval '10 minutes')
+    or _spy_busy(u);
 end $$;
 -- 让我在的房间刷新一下，别人马上看到新打扮
 create or replace function public._hub_bump(u uuid) returns void
@@ -2192,6 +2204,7 @@ language plpgsql security definer set search_path = public as $$
 begin
   update ddz_rooms set ver = ver + 1 where id in (select room_id from ddz_players where user_id = u);
   update lls_rooms set ver = ver + 1 where id in (select room_id from lls_players where user_id = u);
+  update spy_rooms set ver = ver + 1 where id in (select room_id from spy_players where user_id = u);
 end $$;
 -- ---------- 转账 ----------
 -- 能转给谁（封禁中的不列）、最近的记录
@@ -2317,6 +2330,7 @@ begin
     on conflict (user_id) do update set title = excluded.title, title_set = true;
   update ddz_rooms set ver = ver + 1 where id in (select room_id from ddz_players where user_id = uid);
   update lls_rooms set ver = ver + 1 where id in (select room_id from lls_players where user_id = uid);
+  update spy_rooms set ver = ver + 1 where id in (select room_id from spy_players where user_id = uid);
 end $$;
 
 create or replace function public.hub_bean_rank() returns jsonb
@@ -2421,7 +2435,8 @@ begin
   select user_id into target from hub_sync_codes where code_hash = h;
   if target is null then return jsonb_build_object('ok', false, 'msg', '同步码不对，或者已经用过、过期了'); end if;
   if target = me then return jsonb_build_object('ok', false, 'msg', '这台设备已经是这个账号了'); end if;
-  if exists (select 1 from ddz_players where user_id = me) or exists (select 1 from lls_players where user_id = me) then
+  if exists (select 1 from ddz_players where user_id = me) or exists (select 1 from lls_players where user_id = me)
+     or exists (select 1 from spy_players where user_id = me) then
     return jsonb_build_object('ok', false, 'msg', '你现在的账号还在房间里，先离开房间');
   end if;
   delete from hub_signups where user_id = me; -- 用同步码进来了，就不用再申请
@@ -2522,9 +2537,10 @@ begin
   if not _hub_is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
   return jsonb_build_object(
     'stats', jsonb_build_object(
-      'rooms', (select count(*) from ddz_rooms) + (select count(*) from lls_rooms),
-      'players', (select count(*) from ddz_players where not bot) + (select count(*) from lls_players),
-      'playing', (select count(*) from ddz_rooms where status in ('bidding', 'playing')) + (select count(*) from lls_rooms where status = 'playing'),
+      'rooms', (select count(*) from ddz_rooms) + (select count(*) from lls_rooms) + (select count(*) from spy_rooms),
+      'players', (select count(*) from ddz_players where not bot) + (select count(*) from lls_players) + (select count(*) from spy_players),
+      'playing', (select count(*) from ddz_rooms where status in ('bidding', 'playing')) + (select count(*) from lls_rooms where status = 'playing')
+        + (select count(*) from spy_rooms where status = 'playing'),
       'allowed', (select count(*) from hub_allowed_users),
       'admins', (select count(*) from hub_admins),
       'banned', (select count(*) from hub_bans where until is null or until > now()),
@@ -2543,7 +2559,14 @@ begin
         'host', r.host, 'bean_rate', r.bean_rate, 'updated_at', r.updated_at,
         'players', coalesce((select jsonb_agg(jsonb_build_object('user_id', p.user_id, 'name', p.name, 'seat', p.seat,
                     'alive', p.alive) order by p.seat) from lls_players p where p.room_id = r.id), '[]'::jsonb)
-      ) order by r.updated_at desc) from lls_rooms r), '[]'::jsonb)
+      ) order by r.updated_at desc) from lls_rooms r), '[]'::jsonb),
+    'spy_rooms', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', r.id, 'name', r.name, 'status', r.status, 'phase', r.phase, 'day', r.day, 'round', r.round,
+        'host', r.host, 'bean_rate', r.bean_rate, 'updated_at', r.updated_at,
+        'players', coalesce((select jsonb_agg(jsonb_build_object('user_id', p.user_id, 'name', p.name, 'seat', p.seat,
+                    'alive', p.alive) order by p.seat) from spy_players p where p.room_id = r.id), '[]'::jsonb)
+      ) order by r.updated_at desc) from spy_rooms r), '[]'::jsonb)
   );
 end $$;
 
@@ -2568,14 +2591,16 @@ end $$;
 
 create or replace function public.hub_admin_cleanup(p_hours int) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare n int; m int;
+declare n int; m int; k int;
 begin
   if not _hub_is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
   delete from ddz_rooms where p_hours <= 0 or updated_at < now() - make_interval(hours => p_hours);
   get diagnostics n = row_count;
   delete from lls_rooms where p_hours <= 0 or updated_at < now() - make_interval(hours => p_hours);
   get diagnostics m = row_count;
-  return jsonb_build_object('ok', true, 'deleted', n + m);
+  delete from spy_rooms where p_hours <= 0 or updated_at < now() - make_interval(hours => p_hours);
+  get diagnostics k = row_count;
+  return jsonb_build_object('ok', true, 'deleted', n + m + k);
 end $$;
 
 create or replace function public.hub_admin_revoke_access() returns jsonb
@@ -2757,10 +2782,12 @@ begin
   -- 把被封的人踢出房间（封 IP 时，同 IP 的其他设备也一起）
   perform _ddz_leave_all(p_user);
   perform _lls_leave_all(p_user);
+  perform _spy_leave_all(p_user);
   if p_ip and v_ip is not null then
     for x in select user_id from hub_allowed_users where ip = v_ip and user_id <> p_user loop
       perform _ddz_leave_all(x);
       perform _lls_leave_all(x);
+      perform _spy_leave_all(x);
     end loop;
   end if;
   return jsonb_build_object('ok', true, 'ip', case when p_ip then v_ip end);
@@ -2887,9 +2914,11 @@ begin
   if exists (select 1 from lls_players p join lls_rooms r on r.id = p.room_id where p.user_id = u and r.status = 'playing' and r.updated_at > now() - interval '10 minutes') then
     raise exception '「%」正在打狼人杀，等打完或者先解散房间再删', nm;
   end if;
+  if _spy_busy(u) then raise exception '「%」正在玩谁是卧底，等打完或者先解散房间再删', nm; end if;
   perform _ddz_leave_all(u);
   delete from ddz_spectators where user_id = u;
   perform _lls_leave_all(u);
+  perform _spy_leave_all(u);
   delete from hub_links where user_id = u;
   delete from hub_signups where user_id = u;
   delete from hub_sync_codes where user_id = u;
@@ -3424,8 +3453,10 @@ begin
     raise exception '欢乐豆不够，至少需要 100 豆';
   end if;
   if _ddz_in_game(uid) is not null then raise exception '你还有一局斗地主没打完'; end if;
+  if _spy_busy(uid) then raise exception '你还有一局谁是卧底没打完'; end if;
   perform _lls_leave_all(uid);
   perform _ddz_leave_all(uid);
+  perform _spy_leave_all(uid);
   perform _hub_wallet(uid, nm);
   delete from lls_rooms where updated_at < now() - interval '6 hours';
   insert into lls_rooms(name, host, size, roles)
@@ -3448,8 +3479,10 @@ begin
   end if;
   if _lls_busy(uid) then raise exception '你还有一局狼人杀没打完'; end if;
   if _ddz_in_game(uid) is not null then raise exception '你还有一局斗地主没打完'; end if;
+  if _spy_busy(uid) then raise exception '你还有一局谁是卧底没打完'; end if;
   perform _lls_leave_all(uid);
   perform _ddz_leave_all(uid);
+  perform _spy_leave_all(uid);
   select * into r from lls_rooms where id = p_room for update;
   if not found then raise exception '房间不存在'; end if;
   if r.status = 'playing' then raise exception '游戏进行中，无法加入'; end if;
@@ -3743,6 +3776,691 @@ begin
   return jsonb_build_object('ok', true);
 end $$;
 
+-- =====================================================================
+-- ========== 谁是卧底（spy_）：每人一个词，有人的词不一样 ==========
+-- =====================================================================
+-- 谁都不会被告知自己是平民还是卧底，只能看到自己的词；身份和词在结束前只有服务器知道
+
+create table if not exists public.spy_rooms (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  host uuid not null,
+  spies int not null default 0,               -- 卧底人数，0 = 按人数自动
+  blank boolean not null default false,       -- 有没有白板（没有词的人）
+  speak_secs int not null default 45,         -- 每人描述多少秒
+  bean_rate int not null default 100,         -- 每局输赢多少欢乐豆
+  status text not null default 'waiting',     -- waiting / playing / finished
+  phase text,                                 -- deal 看词 / speak 描述 / vote 投票 / reveal 公布结果
+  day int not null default 0,                 -- 第几轮
+  speaker int,                                -- 正在描述的座位
+  queue int[] not null default '{}',          -- 后面还有谁要描述
+  first_seat int,                             -- 这一轮从谁开始
+  pk int[],                                   -- 平票加赛的座位；空 = 正常的一轮
+  cfg jsonb,                                  -- 开局时的人数 {"n":5,"spy":1,"blank":0}
+  phase_ends timestamptz,
+  log jsonb not null default '[]'::jsonb,     -- 公开的记录：描述、投票、谁出局
+  result jsonb,
+  message text,
+  ver int not null default 0,
+  round int not null default 0,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.spy_players (
+  room_id uuid not null references public.spy_rooms(id) on delete cascade,
+  user_id uuid not null,
+  seat int not null,
+  name text not null,
+  alive boolean not null default true,
+  joined_at timestamptz not null default now(),
+  primary key (room_id, user_id),
+  unique (room_id, seat)
+);
+create index if not exists spy_players_user_idx on public.spy_players(user_id);
+
+create table if not exists public.spy_spectators (
+  room_id uuid not null references public.spy_rooms(id) on delete cascade,
+  user_id uuid not null,
+  name text not null,
+  last_seen timestamptz not null default now(),
+  primary key (room_id, user_id)
+);
+
+-- 以下四张表谁都不能直接读，只能通过 spy_get_state 过滤后拿到
+create table if not exists public.spy_words (
+  id serial primary key,
+  a text not null,
+  b text not null,
+  unique (a, b)
+);
+create table if not exists public.spy_roles (
+  room_id uuid not null references public.spy_rooms(id) on delete cascade,
+  user_id uuid not null,
+  role text not null,                         -- civ 平民 / spy 卧底 / blank 白板
+  word text,                                  -- 白板没有词
+  primary key (room_id, user_id)
+);
+create table if not exists public.spy_secret (
+  room_id uuid primary key references public.spy_rooms(id) on delete cascade,
+  data jsonb not null default '{}'::jsonb     -- 这局的两个词、这个房间用过的词
+);
+create table if not exists public.spy_actions (
+  room_id uuid not null references public.spy_rooms(id) on delete cascade,
+  day int not null,
+  pk boolean not null default false,          -- 是不是加赛的那次投票
+  user_id uuid not null,
+  target int,                                 -- 空 = 弃票
+  at timestamptz not null default now(),
+  primary key (room_id, day, pk, user_id)
+);
+
+create table if not exists public.spy_messages (
+  id bigserial primary key,
+  room_id uuid not null references public.spy_rooms(id) on delete cascade,
+  user_id uuid not null,
+  name text not null,
+  channel text not null default 'all',        -- all 所有人 / dead 出局的人和观战
+  day int not null default 0,
+  text text not null,
+  bub text,                                   -- 聊天气泡
+  created_at timestamptz not null default now()
+);
+create index if not exists spy_messages_room_idx on public.spy_messages(room_id, id);
+
+alter table public.spy_rooms enable row level security;
+alter table public.spy_players enable row level security;
+alter table public.spy_spectators enable row level security;
+alter table public.spy_words enable row level security;
+alter table public.spy_roles enable row level security;
+alter table public.spy_secret enable row level security;
+alter table public.spy_actions enable row level security;
+alter table public.spy_messages enable row level security;
+revoke all on public.spy_rooms, public.spy_players, public.spy_spectators, public.spy_words, public.spy_roles,
+  public.spy_secret, public.spy_actions, public.spy_messages from anon, authenticated;
+grant select on public.spy_rooms, public.spy_players, public.spy_spectators, public.spy_messages to anon, authenticated;
+
+-- 谁能看到哪个频道的聊天
+create or replace function public._spy_can_read(p_room uuid, p_channel text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select case
+    when p_channel = 'all' then true
+    when (select status from spy_rooms where id = p_room) = 'finished' then true
+    when p_channel = 'dead' then not exists (select 1 from spy_players where room_id = p_room and user_id = public._hub_me() and alive)
+    else false end
+$$;
+
+drop policy if exists spy_rooms_read on public.spy_rooms;
+create policy spy_rooms_read on public.spy_rooms for select using (public._hub_allowed());
+drop policy if exists spy_players_read on public.spy_players;
+create policy spy_players_read on public.spy_players for select using (public._hub_allowed());
+drop policy if exists spy_spectators_read on public.spy_spectators;
+create policy spy_spectators_read on public.spy_spectators for select using (public._hub_allowed());
+drop policy if exists spy_messages_read on public.spy_messages;
+create policy spy_messages_read on public.spy_messages for select
+  using (public._hub_allowed() and public._spy_can_read(room_id, channel));
+
+do $$ begin
+  if not exists (select 1 from pg_publication_tables
+                 where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'spy_rooms') then
+    alter publication supabase_realtime add table public.spy_rooms;
+  end if;
+  if not exists (select 1 from pg_publication_tables
+                 where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'spy_messages') then
+    alter publication supabase_realtime add table public.spy_messages;
+  end if;
+end $$;
+
+-- ---------- 词库：哪个词给平民是随机的 ----------
+insert into public.spy_words(a, b) values
+  -- 吃的喝的
+  ('火锅','麻辣烫'),('奶茶','果茶'),('拿铁','卡布奇诺'),('可乐','雪碧'),('豆浆','牛奶'),('包子','馒头'),('饺子','馄饨'),('汤圆','年糕'),
+  ('油条','麻花'),('煎饼果子','手抓饼'),('肉夹馍','汉堡'),('披萨','馅饼'),('寿司','饭团'),('拉面','方便面'),('米线','粉丝'),('炒饭','盖浇饭'),
+  ('薯条','薯片'),('炸鸡','烤鸭'),('烤肉','铁板烧'),('小龙虾','大闸蟹'),('冰淇淋','刨冰'),('蛋糕','面包'),('蛋挞','泡芙'),('布丁','果冻'),
+  ('巧克力','奶糖'),('棉花糖','爆米花'),('口香糖','薄荷糖'),('西瓜','哈密瓜'),('草莓','樱桃'),('橙子','柚子'),('苹果','梨子'),('香蕉','芒果'),
+  ('葡萄','蓝莓'),('榴莲','菠萝蜜'),('土豆','红薯'),('黄瓜','苦瓜'),('辣椒','花椒'),('香菜','大葱'),('臭豆腐','螺蛳粉'),('酱油','老陈醋'),
+  ('番茄炒蛋','蒸鸡蛋'),('月饼','粽子'),('糖葫芦','棒棒糖'),('皮蛋','咸鸭蛋'),('柠檬水','酸梅汤'),('瓜子','花生'),
+  -- 用的穿的
+  ('牙刷','梳子'),('毛巾','纸巾'),('洗发水','沐浴露'),('雨伞','雨衣'),('口罩','面具'),('眼镜','放大镜'),('手表','闹钟'),('枕头','抱枕'),
+  ('被子','睡袋'),('拖鞋','凉鞋'),('高跟鞋','靴子'),('书包','行李箱'),('钥匙','门禁卡'),('空调','电风扇'),('冰箱','保险柜'),('微波炉','烤箱'),
+  ('洗衣机','洗碗机'),('吸尘器','扫地机器人'),('电梯','扶梯'),('镜子','窗户'),('蜡烛','台灯'),('剪刀','指甲刀'),('胶水','胶带'),('铅笔','圆珠笔'),
+  ('橡皮','涂改液'),('充电宝','插线板'),('耳机','音箱'),('键盘','钢琴'),('遥控器','鼠标'),('沙发','摇椅'),('吊床','秋千'),('红包','优惠券'),
+  ('身份证','驾驶证'),('气球','风筝'),('拼图','积木'),('魔方','数独'),('扑克牌','麻将'),('飞行棋','跳棋'),('玩偶','手办'),('口红','指甲油'),
+  ('香水','花露水'),('项链','手链'),('帽子','头盔'),('袜子','手套'),('羽绒服','棉被'),('校服','西装'),('婚纱','晚礼服'),
+  -- 地方
+  ('图书馆','书店'),('电影院','KTV'),('健身房','游泳馆'),('超市','便利店'),('机场','高铁站'),('医院','药店'),('酒店','民宿'),('游乐园','动物园'),
+  ('沙滩','沙漠'),('博物馆','美术馆'),('停车场','加油站'),('理发店','宠物店'),('食堂','自助餐'),('故宫','长城'),('厨房','阳台'),('夜市','菜市场'),
+  -- 人
+  ('老师','教练'),('医生','兽医'),('消防员','救生员'),('厨师','美食博主'),('外卖员','快递员'),('演员','主播'),('魔术师','小丑'),('导游','翻译'),
+  ('程序员','设计师'),('律师','法官'),('记者','侦探'),('化妆师','发型师'),('班长','课代表'),('同桌','室友'),('宇航员','飞行员'),('裁判','评委'),
+  -- 动物
+  ('猫咪','兔子'),('哈士奇','野狼'),('老虎','狮子'),('熊猫','考拉'),('企鹅','北极熊'),('乌龟','蜗牛'),('青蛙','袋鼠'),('蝴蝶','蜻蜓'),
+  ('蜜蜂','蚊子'),('海豚','鲨鱼'),('章鱼','水母'),('鹦鹉','猫头鹰'),('鸭子','天鹅'),('松鼠','仓鼠'),('骆驼','羊驼'),('蜘蛛','螃蟹'),
+  -- 网上和平时
+  ('微信','QQ'),('抖音','B站'),('微博','小红书'),('淘宝','拼多多'),('直播','短视频'),('表情包','颜文字'),('自拍','证件照'),('密码','验证码'),
+  ('点赞','收藏'),('群聊','朋友圈'),('加班','补课'),('考试','面试'),('请假','迟到'),('生日','纪念日'),('相亲','家长会'),('减肥','健身'),
+  ('熬夜','失眠'),('打喷嚏','打哈欠'),('做梦','发呆'),('抢红包','抽奖'),('搬家','大扫除'),
+  -- 运动
+  ('跑步','跳绳'),('篮球','排球'),('足球','橄榄球'),('羽毛球','网球'),('乒乓球','台球'),('滑雪','滑板'),('瑜伽','太极拳'),('潜水','冲浪'),
+  ('钓鱼','捞金鱼'),('拔河','拳击'),('爬山','爬楼梯'),('捉迷藏','老鹰捉小鸡'),('广场舞','芭蕾舞'),
+  -- 游戏、动画、电影
+  ('王者荣耀','英雄联盟'),('斗地主','狼人杀'),('俄罗斯方块','消消乐'),('我的世界','乐高'),('马里奥','索尼克'),('皮卡丘','哆啦A梦'),('孙悟空','哪吒'),
+  ('猪八戒','沙和尚'),('喜羊羊','灰太狼'),('蜘蛛侠','蝙蝠侠'),('钢铁侠','变形金刚'),('哈利波特','柯南'),('白雪公主','灰姑娘'),('圣诞老人','财神爷'),
+  ('僵尸','吸血鬼'),('奥特曼','超人'),('恐龙','鳄鱼'),
+  -- 自然和交通
+  ('太阳','月亮'),('彩虹','极光'),('闪电','烟花'),('下雪','冰雹'),('星星','萤火虫'),('玫瑰','向日葵'),('仙人掌','刺猬'),('雪人','稻草人'),
+  ('瀑布','喷泉'),('地铁','公交车'),('自行车','电动车'),('飞机','热气球'),('出租车','顺风车'),('过山车','跳楼机'),('摩天轮','旋转木马')
+on conflict do nothing;
+
+-- ---------- 小工具 ----------
+create or replace function public._spy_touch(p_room uuid) returns void
+language sql security definer set search_path = public as $$
+  update spy_rooms set ver = ver + 1, updated_at = now() where id = p_room
+$$;
+
+create or replace function public._spy_log(p_room uuid, p_entry jsonb) returns void
+language sql security definer set search_path = public as $$
+  update spy_rooms set log = log || jsonb_build_array(p_entry) where id = p_room
+$$;
+
+create or replace function public._spy_set_phase(p_room uuid, p_phase text, p_secs int) returns void
+language sql security definer set search_path = public as $$
+  update spy_rooms set phase = p_phase, phase_ends = now() + make_interval(secs => p_secs),
+    ver = ver + 1, updated_at = now() where id = p_room
+$$;
+
+-- 自动的卧底人数：3-6 人 1 个，7-9 人 2 个，10 人 3 个
+create or replace function public._spy_auto(p_n int) returns int
+language sql immutable as $$
+  select case when p_n <= 6 then 1 when p_n <= 9 then 2 else 3 end
+$$;
+
+-- 比较描述用：去掉空格和标点，不分大小写（「火 锅！」也算说了「火锅」）
+create or replace function public._spy_plain(p_text text) returns text
+language sql immutable as $$
+  select lower(regexp_replace(coalesce(p_text, ''), '[[:space:][:punct:]，。！？、；：…—·～“”‘’（）《》【】「」]+', '', 'g'))
+$$;
+
+-- 判断胜负：卧底和白板都出局 → 平民赢；活着的卧底加白板不比平民少 → 卧底赢
+create or replace function public._spy_winner(p_room uuid) returns text
+language sql stable security definer set search_path = public as $$
+  select case when bad = 0 then 'civ' when bad >= good then 'spy' end from (
+    select count(*) filter (where r.role <> 'civ') as bad, count(*) filter (where r.role = 'civ') as good
+    from spy_players p join spy_roles r using (room_id, user_id) where p.room_id = p_room and p.alive) t
+$$;
+
+create or replace function public._spy_finish(p_room uuid, p_winner text) returns void
+language plpgsql security definer set search_path = public as $$
+declare r spy_rooms; pl record; win boolean; d int; nb int; who jsonb := '[]'; s jsonb;
+begin
+  select * into r from spy_rooms where id = p_room for update;
+  select data into s from spy_secret where room_id = p_room;
+  for pl in select p.user_id, p.seat, p.name, p.alive, x.role, x.word from spy_players p join spy_roles x using (room_id, user_id)
+            where p.room_id = p_room order by p.seat loop
+    win := (pl.role = 'civ') = (p_winner = 'civ');
+    perform _hub_wallet(pl.user_id);
+    select beans into nb from hub_wallets where user_id = pl.user_id for update;
+    d := case when win then r.bean_rate else -least(r.bean_rate, coalesce(nb, 0)) end;
+    update hub_wallets set beans = beans + d, updated_at = now() where user_id = pl.user_id;
+    perform _hub_stat(pl.user_id, jsonb_build_object('spy_play', 1) || case when win then jsonb_build_object('spy_win_' || pl.role, 1) else '{}'::jsonb end);
+    who := who || jsonb_build_object('user_id', pl.user_id, 'seat', pl.seat, 'name', pl.name, 'alive', pl.alive,
+      'role', pl.role, 'word', pl.word, 'win', win, 'beans', d);
+  end loop;
+  update spy_rooms set status = 'finished', phase = null, phase_ends = null, speaker = null, queue = '{}', pk = null,
+    result = jsonb_build_object('winner', p_winner, 'words', jsonb_build_object('civ', s->>'civ', 'spy', s->>'spy'),
+      'players', who, 'bean_rate', r.bean_rate),
+    ver = ver + 1, updated_at = now() where id = p_room;
+end $$;
+
+-- 取消这一局，回到等待状态，欢乐豆不变
+create or replace function public._spy_abort(p_room uuid, p_msg text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  update spy_rooms set status = 'waiting', phase = null, phase_ends = null, day = 0, speaker = null, queue = '{}', pk = null,
+    log = '[]', result = null, message = p_msg, ver = ver + 1, updated_at = now() where id = p_room;
+  update spy_players set alive = true where room_id = p_room;
+  delete from spy_roles where room_id = p_room;
+  delete from spy_actions where room_id = p_room;
+end $$;
+
+-- 轮到下一个人描述；都说完了就投票
+create or replace function public._spy_turn(p_room uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare r spy_rooms; s int; rest int[];
+begin
+  select * into r from spy_rooms where id = p_room;
+  rest := r.queue;
+  loop
+    s := rest[1]; rest := rest[2:];
+    exit when s is null or exists (select 1 from spy_players where room_id = p_room and seat = s and alive);
+  end loop;
+  update spy_rooms set speaker = s, queue = coalesce(rest, '{}') where id = p_room;
+  if s is null then perform _spy_set_phase(p_room, 'vote', 90);
+  else perform _spy_set_phase(p_room, 'speak', r.speak_secs); end if;
+end $$;
+
+-- 新的一轮：第一轮从开局抽到的人开始，以后每轮往后挪一位（跳过出局的）
+create or replace function public._spy_round(p_room uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare r spy_rooms; f int;
+begin
+  select * into r from spy_rooms where id = p_room;
+  if r.day = 0 then f := r.first_seat;
+  else
+    select seat into f from spy_players where room_id = p_room and alive order by (seat <= r.first_seat), seat limit 1;
+  end if;
+  update spy_rooms set day = day + 1, first_seat = f, pk = null,
+    queue = array(select seat from spy_players where room_id = p_room and alive order by (seat < f), seat) where id = p_room;
+  perform _spy_turn(p_room);
+end $$;
+
+-- 数票：弃票（没投也算）的人比投票的人多就无效；第一次平票，平票的人加赛；加赛还平，没人出局
+create or replace function public._spy_tally(p_room uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare r spy_rooms; a record; votes jsonb := '{}'; voted int := 0; blank int := 0; tops int[]; ex int; v_role text;
+begin
+  select * into r from spy_rooms where id = p_room;
+  for a in select p.seat, t.seat as target from spy_players p
+             left join spy_actions x on x.room_id = p.room_id and x.user_id = p.user_id and x.day = r.day and x.pk = (r.pk is not null)
+             left join spy_players t on t.room_id = p.room_id and t.seat = x.target and t.alive
+           where p.room_id = p_room and p.alive order by p.seat loop
+    votes := votes || jsonb_build_object(a.seat::text, a.target);
+    if a.target is null then blank := blank + 1; else voted := voted + 1; end if;
+  end loop;
+  if voted > 0 and blank <= voted then
+    select array_agg(s order by s) into tops from (
+      select v.value::int as s, rank() over (order by count(*) desc) as k from jsonb_each_text(votes) v where v.value is not null group by v.value) t
+    where k = 1;
+    if array_length(tops, 1) = 1 then ex := tops[1]; tops := null; end if;
+  end if;
+  if ex is not null then
+    update spy_players set alive = false where room_id = p_room and seat = ex;
+    select x.role into v_role from spy_roles x join spy_players p using (room_id, user_id) where p.room_id = p_room and p.seat = ex;
+  end if;
+  perform _spy_log(p_room, jsonb_build_object('kind', 'vote', 'day', r.day, 'pk', r.pk is not null, 'votes', votes, 'voted', voted, 'blank', blank,
+    'out', ex, 'role', v_role, 'tie', to_jsonb(tops)));
+  perform _spy_set_phase(p_room, 'reveal', case when ex is null then 5 else 7 end);
+end $$;
+
+-- 推进到下一步（时间到了，或者大家都投完了）
+create or replace function public._spy_next(p_room uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare r spy_rooms; w text; last jsonb; tie int[]; idle int; n int;
+begin
+  select * into r from spy_rooms where id = p_room for update;
+  if r.status <> 'playing' then return; end if;
+  if r.phase = 'deal' then
+    perform _spy_round(p_room);
+  elsif r.phase = 'speak' then
+    perform _spy_log(p_room, jsonb_build_object('kind', 'say', 'day', r.day, 'pk', r.pk is not null, 'seat', r.speaker, 'text', null, 'voice', false));
+    perform _spy_turn(p_room);
+  elsif r.phase = 'vote' then
+    perform _spy_tally(p_room);
+  elsif r.phase = 'reveal' then
+    w := _spy_winner(p_room);
+    last := r.log -> -1;
+    if w is not null then perform _spy_finish(p_room, w); return; end if;
+    if r.pk is null and jsonb_typeof(last->'tie') = 'array' then
+      -- 加赛：平票的人按发言顺序再说一次，然后只在他们里面投
+      select array_agg(seat order by (seat < r.first_seat), seat) into tie from spy_players
+        where room_id = p_room and alive and seat in (select value::int from jsonb_array_elements_text(last->'tie'));
+      update spy_rooms set pk = tie, queue = tie where id = p_room;
+      perform _spy_turn(p_room);
+      return;
+    end if;
+    -- 这一轮超过一半的人既没描述也没投票，都在挂机，不能让剩下的人一直耗着
+    select count(*), count(*) filter (where
+        not exists (select 1 from jsonb_array_elements(r.log) e where e->>'kind' = 'say' and (e->>'day')::int = r.day
+                    and (e->>'seat')::int = p.seat and (e->>'text' is not null or (e->>'voice')::boolean))
+        and not exists (select 1 from spy_actions x where x.room_id = p_room and x.day = r.day and x.user_id = p.user_id))
+      into n, idle from spy_players p where p.room_id = p_room and p.alive;
+    if idle * 2 > n then perform _spy_abort(p_room, '超过一半的人没有操作，这一局取消了，欢乐豆不变'); return; end if;
+    perform _spy_round(p_room);
+  end if;
+end $$;
+
+-- 时间到了就推进（任何在房间里的人都可以调用；锁住以后再看一次时间，两个人同时调用也只推进一步）
+create or replace function public.spy_tick(p_room uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := _hub_uid(); r spy_rooms;
+begin
+  if not exists (select 1 from spy_rooms where id = p_room and status = 'playing' and phase_ends <= now()) then return; end if;
+  select * into r from spy_rooms where id = p_room for update;
+  if r.status = 'playing' and r.phase_ends <= now() then perform _spy_next(p_room); end if;
+end $$;
+
+-- ---------- 大厅 / 房间 ----------
+-- 是否还在一局进行中的谁是卧底里（10 分钟没人动的对局算作已放弃，不再挡着）
+create or replace function public._spy_busy(p_user uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from spy_players p join spy_rooms r on r.id = p.room_id
+                 where p.user_id = p_user and r.status = 'playing' and r.updated_at > now() - interval '10 minutes')
+$$;
+
+create or replace function public._spy_leave_all(p_user uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare x record;
+begin
+  for x in select p.room_id, r.host from spy_players p join spy_rooms r on r.id = p.room_id
+           where p.user_id = p_user and (r.status <> 'playing' or r.updated_at < now() - interval '10 minutes') loop
+    delete from spy_players where room_id = x.room_id and user_id = p_user;
+    if not exists (select 1 from spy_players where room_id = x.room_id) then
+      delete from spy_rooms where id = x.room_id;
+    else
+      if x.host = p_user then
+        update spy_rooms set host = (select user_id from spy_players where room_id = x.room_id order by seat limit 1) where id = x.room_id;
+      end if;
+      perform _spy_touch(x.room_id);
+    end if;
+  end loop;
+  delete from spy_spectators where user_id = p_user;
+end $$;
+
+-- 进房前检查：别的游戏没打完不能进
+create or replace function public._spy_enter(p_user uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if _spy_busy(p_user) then raise exception '你还有一局谁是卧底没打完'; end if;
+  if _lls_busy(p_user) then raise exception '你还有一局狼人杀没打完'; end if;
+  if _ddz_in_game(p_user) is not null then raise exception '你还有一局斗地主没打完'; end if;
+  perform _spy_leave_all(p_user);
+  perform _lls_leave_all(p_user);
+  perform _ddz_leave_all(p_user);
+end $$;
+
+create or replace function public.spy_create_room(p_name text, p_room_name text) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := _hub_uid(); rid uuid; nm text := _hub_name_for(uid, p_name); lk hub_config;
+begin
+  select * into lk from hub_config where id = 1;
+  if lk.rooms_locked and not _hub_is_admin() then
+    raise exception '%', coalesce(nullif(btrim(coalesce(lk.rooms_lock_msg, '')), ''), '管理员暂时关闭了创建房间');
+  end if;
+  if coalesce((select beans from hub_wallets where user_id = uid), 10000) < 100 then
+    raise exception '欢乐豆不够，至少需要 100 豆';
+  end if;
+  perform _spy_enter(uid);
+  perform _hub_wallet(uid, nm);
+  delete from spy_rooms where updated_at < now() - interval '6 hours';
+  insert into spy_rooms(name, host)
+  values (coalesce(nullif(left(btrim(coalesce(p_room_name, '')), 20), ''), nm || '的谁是卧底'), uid) returning id into rid;
+  insert into spy_players(room_id, user_id, seat, name) values (rid, uid, 0, nm);
+  insert into spy_secret(room_id) values (rid);
+  return rid;
+end $$;
+
+create or replace function public.spy_join_room(p_room uuid, p_name text) returns void
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := _hub_uid(); r spy_rooms; s int;
+begin
+  if exists (select 1 from spy_players where room_id = p_room and user_id = uid) then return; end if;
+  select * into r from spy_rooms where id = p_room;
+  if not found then raise exception '房间不存在'; end if;
+  if r.status = 'playing' then raise exception '游戏进行中，无法加入'; end if;
+  if coalesce((select beans from hub_wallets where user_id = uid), 10000) < r.bean_rate then
+    raise exception '欢乐豆不够，这个房间至少需要 % 豆', r.bean_rate;
+  end if;
+  perform _spy_enter(uid);
+  select * into r from spy_rooms where id = p_room for update;
+  if not found then raise exception '房间不存在'; end if;
+  if r.status = 'playing' then raise exception '游戏进行中，无法加入'; end if;
+  select min(g) into s from generate_series(0, 9) g where g not in (select seat from spy_players where room_id = p_room);
+  if s is null then raise exception '房间已满，最多 10 个人'; end if;
+  insert into spy_players(room_id, user_id, seat, name) values (p_room, uid, s, _hub_name_for(uid, p_name));
+  perform _hub_wallet(uid, _hub_clean_name(p_name));
+  perform _spy_touch(p_room);
+end $$;
+
+create or replace function public.spy_leave_room(p_room uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := _hub_uid();
+begin
+  if exists (select 1 from spy_rooms where id = p_room and status = 'playing' and updated_at > now() - interval '10 minutes')
+     and exists (select 1 from spy_players where room_id = p_room and user_id = uid) then
+    raise exception '对局中不能离开';
+  end if;
+  delete from spy_spectators where room_id = p_room and user_id = uid;
+  perform _spy_leave_all(uid);
+end $$;
+
+create or replace function public.spy_kick(p_room uuid, p_user uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare r spy_rooms;
+begin
+  select * into r from spy_rooms where id = p_room for update;
+  if not found then raise exception '房间不存在'; end if;
+  if r.host <> _hub_uid() then raise exception '只有房主可以移出玩家'; end if;
+  if r.status = 'playing' then raise exception '对局中不能移出玩家'; end if;
+  delete from spy_players where room_id = p_room and user_id = p_user and user_id <> r.host;
+  perform _spy_touch(p_room);
+end $$;
+
+-- 房主设置，传哪个改哪个：spies 卧底人数（0 自动）、blank 白板、secs 每人描述秒数、rate 每局欢乐豆
+create or replace function public.spy_set_options(p_room uuid, p_opts jsonb) returns void
+language plpgsql security definer set search_path = public as $$
+declare r spy_rooms; bad int;
+begin
+  select * into r from spy_rooms where id = p_room for update;
+  if not found then raise exception '房间不存在'; end if;
+  if r.host <> _hub_uid() then raise exception '只有房主可以设置'; end if;
+  if r.status = 'playing' then raise exception '对局进行中，不能修改'; end if;
+  begin
+    r.spies := coalesce((p_opts->>'spies')::int, r.spies);
+    r.blank := coalesce((p_opts->>'blank')::boolean, r.blank);
+    r.speak_secs := coalesce((p_opts->>'secs')::int, r.speak_secs);
+    r.bean_rate := coalesce((p_opts->>'rate')::int, r.bean_rate);
+  exception when others then raise exception '设置不对'; end;
+  if r.spies not between 0 and 4 then raise exception '卧底最多 4 个'; end if;
+  if r.speak_secs not in (30, 45, 60) then raise exception '描述时间只能选 30、45、60 秒'; end if;
+  if r.bean_rate not between 1 and 10000 then raise exception '每局欢乐豆需要在 1 到 10000 之间'; end if;
+  bad := r.spies + r.blank::int;
+  if bad * 2 >= 10 then raise exception '卧底太多了，平民要比卧底和白板加起来多'; end if;
+  update spy_rooms set spies = r.spies, blank = r.blank, speak_secs = r.speak_secs, bean_rate = r.bean_rate where id = p_room;
+  perform _spy_touch(p_room);
+end $$;
+
+create or replace function public.spy_start_game(p_room uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare r spy_rooms; n int; k int; b int; poor text; used jsonb; w spy_words; civ text; spy text; f int;
+begin
+  select * into r from spy_rooms where id = p_room for update;
+  if not found then raise exception '房间不存在'; end if;
+  if r.host <> _hub_uid() then raise exception '只有房主可以开始'; end if;
+  if r.status = 'playing' then raise exception '游戏已经开始'; end if;
+  select count(*) into n from spy_players where room_id = p_room;
+  if n < 3 then raise exception '至少要 3 个人才能开始（现在 % 人）', n; end if;
+  k := case when r.spies > 0 then r.spies else _spy_auto(n) end;
+  b := r.blank::int;
+  if b = 1 and n < 5 then raise exception '有白板的局至少要 5 个人'; end if;
+  if (k + b) * 2 >= n then raise exception '平民要比卧底和白板加起来多，现在这样至少要 % 个人', (k + b) * 2 + 1; end if;
+  select string_agg(p.name, '、') into poor from spy_players p left join hub_wallets h using (user_id)
+    where p.room_id = p_room and coalesce(h.beans, 0) < r.bean_rate;
+  if poor is not null then raise exception '欢乐豆不够这局的赌注（% 豆）：%', r.bean_rate, poor; end if;
+
+  -- 座位重新排成 0..n-1
+  with o as (select user_id, (row_number() over (order by seat) - 1)::int as s from spy_players where room_id = p_room)
+  update spy_players p set seat = o.s + 1000 from o where p.room_id = p_room and p.user_id = o.user_id;
+  update spy_players set seat = seat - 1000, alive = true where room_id = p_room;
+  delete from spy_roles where room_id = p_room;
+  delete from spy_actions where room_id = p_room;
+  delete from spy_messages where room_id = p_room;
+
+  -- 抽一对这个房间没用过的词；全用过了就重新来
+  select coalesce(data->'used', '[]') into used from spy_secret where room_id = p_room;
+  used := coalesce(used, '[]');
+  select * into w from spy_words where not used @> to_jsonb(id) order by random() limit 1;
+  if not found then
+    select * into w from spy_words where to_jsonb(id) is distinct from used->-1 order by random() limit 1;
+    used := '[]';
+  end if;
+  if random() < .5 then civ := w.a; spy := w.b; else civ := w.b; spy := w.a; end if;
+  insert into spy_secret(room_id, data) values (p_room, jsonb_build_object('civ', civ, 'spy', spy, 'used', used || to_jsonb(w.id)))
+    on conflict (room_id) do update set data = excluded.data;
+
+  insert into spy_roles(room_id, user_id, role, word)
+  select p_room, x.user_id, case when i <= k then 'spy' when i <= k + b then 'blank' else 'civ' end,
+    case when i <= k then spy when i <= k + b then null else civ end
+  from (select user_id, row_number() over (order by random()) as i from spy_players where room_id = p_room) x;
+  -- 谁先说是随机的，但不会让白板第一个说（什么都没听到，没法编）
+  select p.seat into f from spy_players p join spy_roles x using (room_id, user_id)
+    where p.room_id = p_room and x.role <> 'blank' order by random() limit 1;
+  update spy_rooms set status = 'playing', day = 0, first_seat = f, speaker = null, queue = '{}', pk = null, log = '[]', result = null,
+    message = null, round = round + 1, cfg = jsonb_build_object('n', n, 'spy', k, 'blank', b) where id = p_room;
+  perform _spy_set_phase(p_room, 'deal', 10);
+end $$;
+
+-- ---------- 操作：say 描述并说完了 / vote 投票 / abstain 弃票 ----------
+create or replace function public.spy_act(p_room uuid, p_kind text, p_target int default null, p_text text default null, p_voice boolean default false) returns void
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := _hub_uid(); r spy_rooms; me spy_players; t text := btrim(regexp_replace(coalesce(p_text, ''), '\s+', ' ', 'g')); w text;
+begin
+  select * into r from spy_rooms where id = p_room for update;
+  if not found or r.status <> 'playing' then raise exception '现在不能操作'; end if;
+  select * into me from spy_players where room_id = p_room and user_id = uid;
+  if not found then raise exception '你不在这局里'; end if;
+  if not me.alive then raise exception '你已经出局了'; end if;
+
+  if p_kind = 'say' then
+    if r.phase <> 'speak' or r.speaker is distinct from me.seat then raise exception '还没轮到你描述'; end if;
+    if r.phase_ends <= now() then raise exception '时间到了'; end if;
+    if t = '' and not coalesce(p_voice, false) then raise exception '先写一句，或者开麦说'; end if;
+    if char_length(t) > 40 then raise exception '描述最多 40 个字'; end if;
+    if t <> '' then
+      select word into w from spy_roles where room_id = p_room and user_id = uid;
+      if w is not null and position(_spy_plain(w) in _spy_plain(t)) > 0 then raise exception '不能直接说出你的词'; end if;
+      if _spy_plain(t) = '' then raise exception '写点能看懂的'; end if;
+      if exists (select 1 from jsonb_array_elements(r.log) e where e->>'kind' = 'say' and _spy_plain(e->>'text') = _spy_plain(t)) then
+        raise exception '这句已经有人说过了，换一句';
+      end if;
+    end if;
+    perform _spy_log(p_room, jsonb_build_object('kind', 'say', 'day', r.day, 'pk', r.pk is not null, 'seat', me.seat,
+      'text', nullif(t, ''), 'voice', coalesce(p_voice, false)));
+    perform _spy_turn(p_room);
+
+  elsif p_kind in ('vote', 'abstain') then
+    if r.phase <> 'vote' then raise exception '现在不是投票时间'; end if;
+    if r.phase_ends <= now() then raise exception '投票已经结束了'; end if;
+    if p_kind = 'abstain' then p_target := null;
+    else
+      if p_target is null or not exists (select 1 from spy_players where room_id = p_room and seat = p_target and alive) then raise exception '只能投还在场的玩家'; end if;
+      if p_target = me.seat then raise exception '不能投自己'; end if;
+      if r.pk is not null and not p_target = any (r.pk) then raise exception '加赛只能投平票的人'; end if;
+    end if;
+    insert into spy_actions(room_id, day, pk, user_id, target) values (p_room, r.day, r.pk is not null, uid, p_target)
+      on conflict (room_id, day, pk, user_id) do update set target = excluded.target, at = now();
+    perform _spy_touch(p_room);
+    -- 都投完了就提前公布
+    if not exists (select 1 from spy_players p where p.room_id = p_room and p.alive and not exists (
+        select 1 from spy_actions x where x.room_id = p_room and x.day = r.day and x.pk = (r.pk is not null) and x.user_id = p.user_id)) then
+      perform _spy_next(p_room);
+    end if;
+  else
+    raise exception '操作不对';
+  end if;
+end $$;
+
+-- ---------- 聊天 ----------
+create or replace function public.spy_send_message(p_room uuid, p_text text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := _hub_uid(); r spy_rooms; me spy_players; t text := btrim(coalesce(p_text, '')); ch text; nm text; m spy_messages;
+begin
+  if t = '' then raise exception '说点什么吧'; end if;
+  if char_length(t) > 100 then raise exception '一条消息最多 100 个字'; end if;
+  select * into r from spy_rooms where id = p_room;
+  if not found then raise exception '房间不存在'; end if;
+  select * into me from spy_players where room_id = p_room and user_id = uid;
+  if found then nm := me.name;
+  else
+    select name into nm from spy_spectators where room_id = p_room and user_id = uid;
+    if nm is null then raise exception '你不在这个房间'; end if;
+  end if;
+  if r.status <> 'playing' then ch := 'all';
+  elsif me.user_id is null or not me.alive then ch := 'dead';
+  elsif r.phase in ('vote', 'reveal') then ch := 'all';
+  else raise exception '描述的时候不能聊天，投票时再讨论'; end if;
+  if not _hub_is_admin() and (select count(*) from spy_messages where user_id = uid and created_at > now() - interval '10 seconds') >= 5 then
+    raise exception '发太快了，歇一会儿';
+  end if;
+  insert into spy_messages(room_id, user_id, name, channel, day, text, bub) values (p_room, uid, nm, ch, r.day, t, _hub_look(uid)->>'c') returning * into m;
+  delete from spy_messages where room_id = p_room and id < (select id from spy_messages where room_id = p_room order by id desc offset 300 limit 1);
+  return to_jsonb(m);
+end $$;
+
+-- ---------- 观战 ----------
+create or replace function public.spy_spectate(p_room uuid, p_name text) returns text
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := _hub_uid();
+begin
+  if not exists (select 1 from spy_rooms where id = p_room) then raise exception '房间不存在'; end if;
+  if exists (select 1 from spy_players where room_id = p_room and user_id = uid) then return 'player'; end if;
+  delete from spy_spectators where user_id = uid and room_id <> p_room;
+  delete from spy_spectators where last_seen < now() - interval '10 minutes';
+  insert into spy_spectators(room_id, user_id, name) values (p_room, uid, _hub_name_for(uid, p_name))
+    on conflict (room_id, user_id) do update set name = excluded.name, last_seen = now();
+  return 'watch';
+end $$;
+
+-- ---------- 状态 ----------
+-- 对局中只给自己的词（不说是平民还是卧底）；出局的人公布身份但不公布词；管理员观战能看到全部；结束后所有人都能看
+create or replace function public.spy_get_state(p_room uuid) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare uid uuid := _hub_uid(); r spy_rooms; me spy_players; my spy_roles; act spy_actions; see_all boolean;
+begin
+  select * into r from spy_rooms where id = p_room;
+  if not found then return null; end if;
+  select * into me from spy_players where room_id = p_room and user_id = uid;
+  select * into my from spy_roles where room_id = p_room and user_id = me.user_id;
+  select * into act from spy_actions where room_id = p_room and day = r.day and pk = (r.pk is not null) and user_id = me.user_id;
+  see_all := r.status = 'finished' or (r.status = 'playing' and me.user_id is null and _hub_is_admin());
+  return jsonb_build_object(
+    'room', to_jsonb(r),
+    'now', now(),
+    'players', coalesce((select jsonb_agg(jsonb_build_object(
+        'user_id', p.user_id, 'seat', p.seat, 'name', p.name, 'alive', p.alive, 'beans', coalesce(w.beans, 10000),
+        'title', _hub_title(p.user_id), 'look', _hub_look(p.user_id), 'is_admin', exists (select 1 from hub_admins a where a.user_id = p.user_id),
+        'role', case when see_all or not p.alive then x.role end,
+        'word', case when see_all then x.word end,
+        'acted', case when r.phase = 'vote' then exists (select 1 from spy_actions a where a.room_id = p_room
+                   and a.day = r.day and a.pk = (r.pk is not null) and a.user_id = p.user_id) end)
+      order by p.seat) from spy_players p left join hub_wallets w using (user_id)
+        left join spy_roles x on x.room_id = p.room_id and x.user_id = p.user_id where p.room_id = p_room), '[]'::jsonb),
+    'spectators', coalesce((select jsonb_agg(jsonb_build_object('user_id', x.user_id, 'name', x.name) order by x.name)
+      from spy_spectators x where x.room_id = p_room and x.last_seen > now() - interval '60 seconds'), '[]'::jsonb),
+    'me', case when me.user_id is not null then jsonb_build_object('seat', me.seat, 'alive', me.alive,
+      'word', my.word, 'blank', coalesce(my.role = 'blank', false)) end,
+    'mine', case when act.user_id is not null and r.phase = 'vote' then jsonb_build_object('target', act.target) end,
+    'see_all', see_all and r.status = 'playing');
+end $$;
+
+-- ---------- 管理员 ----------
+create or replace function public.spy_admin_room_action(p_room uuid, p_action text, p_user uuid default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare r spy_rooms;
+begin
+  if not _hub_is_admin() then return jsonb_build_object('error', '你不是管理员'); end if;
+  select * into r from spy_rooms where id = p_room for update;
+  if p_action = 'dissolve' then
+    delete from spy_rooms where id = p_room;
+  elsif p_action = 'reset' then
+    perform _spy_abort(p_room, '管理员重置了这一局');
+  elsif p_action = 'kick' then
+    delete from spy_players where room_id = p_room and user_id = p_user;
+    if not exists (select 1 from spy_players where room_id = p_room) then
+      delete from spy_rooms where id = p_room;
+    else
+      if r.host = p_user then
+        update spy_rooms set host = (select user_id from spy_players where room_id = p_room order by seat limit 1) where id = p_room;
+      end if;
+      perform _spy_touch(p_room);
+      -- 对局中少了一个人，可能直接分出胜负
+      if r.status = 'playing' and _spy_winner(p_room) is not null then perform _spy_finish(p_room, _spy_winner(p_room)); end if;
+    end if;
+  else
+    return jsonb_build_object('error', '未知操作');
+  end if;
+  return jsonb_build_object('ok', true);
+end $$;
+
 -- 前端可调用的函数；内部函数不允许前端直接调用
 grant execute on all functions in schema public to anon, authenticated;
 revoke execute on function public._hub_stat(uuid, jsonb, text[]), public._ddz_next(uuid, int, int), public._ddz_deal(uuid), public._ddz_abort(uuid, text), public._ddz_leave(uuid, uuid),
@@ -3760,6 +4478,11 @@ revoke execute on function public._ddz_do_bid(uuid, uuid, int), public._ddz_do_p
   from public, anon, authenticated;
 
 revoke execute on function public._hub_owns(uuid, text, text), public._hub_toss(uuid), public._hub_playing(uuid), public._hub_bump(uuid), public._hub_delete_account(uuid), public._ddz_min_beans(uuid), public._hub_net_in(uuid, interval), public._hub_needs_review(uuid), public._ddz_turn_left(public.ddz_rooms), public._hub_claim_base(uuid), public._hub_daily(int, date), public._hub_weekend(date) from public, anon, authenticated;
+-- 谁是卧底的内部函数
+revoke execute on function public._spy_touch(uuid), public._spy_log(uuid, jsonb), public._spy_set_phase(uuid, text, int), public._spy_winner(uuid),
+  public._spy_finish(uuid, text), public._spy_abort(uuid, text), public._spy_turn(uuid), public._spy_round(uuid), public._spy_tally(uuid),
+  public._spy_next(uuid), public._spy_busy(uuid), public._spy_leave_all(uuid), public._spy_enter(uuid)
+  from public, anon, authenticated;
 
 -- 最后设置访问密钥和管理员（换成你自己的）：
 -- select public.hub_set_access_key('访问密钥');

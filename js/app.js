@@ -2,6 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from '../config.js';
 import * as R from './rules.js';
 import * as LLS from './lls.js';
+import * as SPY from './spy.js';
 import { frameHtml } from './frames.js';
 import { nameFx } from './names.js';
 import { bubHtml } from './bubbles.js';
@@ -488,7 +489,7 @@ async function loadAnnouncement() {
 function setTitle(h = '') {
   const watch = /\/watch\//.test(h) ? '-观战' : '';
   document.title = h.startsWith('#/admin') && S.isAdmin ? '小游戏-管理员后台'
-    : h.startsWith('#/shop') ? '小游戏-商店' : h.startsWith('#/lls') ? '狼人杀' + watch
+    : h.startsWith('#/shop') ? '小游戏-商店' : h.startsWith('#/lls') ? '狼人杀' + watch : h.startsWith('#/spy') ? '谁是卧底' + watch
       : /^#\/(ddz|room|watch)/.test(h) ? '斗地主' + watch : '小游戏';
 }
 
@@ -526,6 +527,9 @@ async function route() {
   else if ((m = h.match(new RegExp('^#/(?:ddz/)?watch/' + id, 'i')))) enterRoom(m[1], true);
   else if ((m = h.match(new RegExp('^#/lls/room/' + id, 'i')))) LLS.enterRoom(m[1]);
   else if ((m = h.match(new RegExp('^#/lls/watch/' + id, 'i')))) LLS.enterRoom(m[1], true);
+  else if ((m = h.match(new RegExp('^#/spy/room/' + id, 'i')))) SPY.enterRoom(m[1]);
+  else if ((m = h.match(new RegExp('^#/spy/watch/' + id, 'i')))) SPY.enterRoom(m[1], true);
+  else if (h.startsWith('#/spy')) SPY.showLobby();
   else if (h.startsWith('#/shop')) showShop();
   else if (h.startsWith('#/lls')) LLS.showLobby();
   else if (h.startsWith('#/ddz')) showLobby();
@@ -758,7 +762,7 @@ function showHub() {
       <div class="hero-row">
         <section class="hero">
           <h1 class="serif"><span class="spark">✻</span>${greet()}，<span class="js-myname">${esc(S.name)}</span></h1>
-          <p class="muted">挑一个游戏，和朋友来一局。两个游戏共用一个欢乐豆钱包。</p>
+          <p class="muted">挑一个游戏，和朋友来一局。所有游戏共用一个欢乐豆钱包。</p>
         </section>
         <section class="wallet" id="wallet">
           <div class="wallet-top">
@@ -800,6 +804,15 @@ function showHub() {
               </div>
               <span class="tile-go">进入 ${ICON.arrow}</span>
             </a>
+            <a class="game-tile spy" href="#/spy" ${localStorage.getItem('hub_spy') ? '' : 'hidden'}>
+              <div class="gt-art">${SPY.SPY_ART}</div>
+              <div class="gt-body">
+                <div class="gt-title serif">谁是卧底</div>
+                <div class="gt-desc">3-10 人 · 每人一个词，有人的词不太一样 · 轮流描述，投票找出他</div>
+                <div class="gt-stat" id="stat-spy">&nbsp;</div>
+              </div>
+              <span class="tile-go">进入 ${ICON.arrow}</span>
+            </a>
           </div>
         </section>
         <aside class="rank-sec">
@@ -826,11 +839,13 @@ function showHub() {
 }
 
 async function loadHubStats() {
-  const [d, l, dp, lp] = await Promise.all([
+  const [d, l, dp, lp, y, yp] = await Promise.all([
     S.sb.from('ddz_rooms').select('id,status'),
     S.sb.from('lls_rooms').select('id,name,status'),
     S.sb.from('ddz_players').select('room_id').eq('user_id', S.uid),
     S.sb.from('lls_players').select('room_id').eq('user_id', S.uid),
+    S.sb.from('spy_rooms').select('id,status'),
+    S.sb.from('spy_players').select('room_id').eq('user_id', S.uid),
   ]);
   if (S.view !== 'hub') return;
   const stat = (rows, live) => {
@@ -841,11 +856,15 @@ async function loadHubStats() {
   const sd = document.getElementById('stat-ddz'), sl = document.getElementById('stat-lls');
   if (sd) sd.innerHTML = stat(d.data, ['bidding', 'playing']);
   if (sl) sl.innerHTML = stat(l.data, ['playing']);
+  // 数据库还没更新时没有这张表，先不显示入口
+  const sy = document.getElementById('stat-spy');
+  if (sy && y.data) { sy.innerHTML = stat(y.data, ['playing']); sy.closest('.game-tile').hidden = false; localStorage.setItem('hub_spy', '1'); }
   const cur = document.getElementById('current');
   if (!cur) return;
   const banners = [];
   if (dp.data?.length) banners.push(`<a class="current-banner" href="#/ddz/room/${dp.data[0].room_id}"><span class="pulse-dot"></span><span>你在一个<b>斗地主</b>房间里</span><span class="cb-go">回到房间 ${ICON.arrow}</span></a>`);
   if (lp.data?.length) banners.push(`<a class="current-banner" href="#/lls/room/${lp.data[0].room_id}"><span class="pulse-dot"></span><span>你在一个<b>狼人杀</b>房间里</span><span class="cb-go">回到房间 ${ICON.arrow}</span></a>`);
+  if (yp.data?.length) banners.push(`<a class="current-banner" href="#/spy/room/${yp.data[0].room_id}"><span class="pulse-dot"></span><span>你在一个<b>谁是卧底</b>房间里</span><span class="cb-go">回到房间 ${ICON.arrow}</span></a>`);
   cur.innerHTML = banners.join('');
 }
 
@@ -2816,6 +2835,28 @@ async function adminOverview(main) {
             </span>`).join('') || '<span class="muted">没有玩家</span>'}
           </div>
         </div>`).join('')}</div>` : '<div class="empty small"><p>没有狼人杀房间</p></div>'}
+    </div>
+    <div class="admin-card rise" style="--i:5">
+      <div class="card-title">谁是卧底房间 <span class="muted">${(d.spy_rooms || []).length}</span></div>
+      ${(d.spy_rooms || []).length ? `<div class="admin-rooms">${d.spy_rooms.map((r) => `
+        <div class="ar">
+          <div class="ar-head">
+            <div class="ar-title"><b>${esc(r.name)}</b><span class="status ${r.status === 'playing' ? 'live' : r.status === 'finished' ? 'done' : 'open'}"><i></i>${r.status === 'playing' ? `第 ${Math.max(1, r.day)} 轮` : r.status === 'finished' ? '已结束' : '等待中'}</span></div>
+            <div class="ar-meta muted">每局 ${fmt(r.bean_rate)} 豆 · ${r.players.length} 人 · 第 ${r.round} 局 · ${ago(r.updated_at)}活动</div>
+            <div class="ar-actions">
+              <a class="btn sm" href="#/spy/watch/${r.id}">观战</a>
+              <button class="btn sm" data-g="spy" data-la="reset" data-room="${r.id}" ${r.status === 'playing' ? '' : 'disabled'}>重置本局</button>
+              <button class="btn sm danger" data-g="spy" data-la="dissolve" data-room="${r.id}">解散</button>
+            </div>
+          </div>
+          <div class="ar-players">${r.players.map((p) => `
+            <span class="ap${p.alive ? '' : ' muted'}">
+              <span class="avatar xs">${initial(p.name)}</span>${p.seat + 1}号 ${esc(p.name)}${p.user_id === r.host ? ' <span class="chip accent">房主</span>' : ''}
+              <button class="ap-kick" data-g="spy" data-la="kick" data-room="${r.id}" data-user="${p.user_id}" title="移出">×</button>
+              <button class="ap-kick ban" data-ban="${p.user_id}" data-name="${esc(p.name)}" title="封禁">${ICON.ban}</button>
+            </span>`).join('') || '<span class="muted">没有玩家</span>'}
+          </div>
+        </div>`).join('')}</div>` : '<div class="empty small"><p>没有谁是卧底房间</p></div>'}
     </div>`;
   document.getElementById('ovReload').onclick = () => adminOverview(main);
   main.querySelectorAll('[data-la]').forEach((b) => {
@@ -2823,7 +2864,7 @@ async function adminOverview(main) {
       const a = b.dataset.la;
       const t = { dissolve: ['解散房间', '房间和正在进行的对局都会被删除。', '解散'], reset: ['重置本局', '当前对局作废，回到等待状态，欢乐豆不变。', '重置'], kick: ['移出玩家', '把这名玩家移出房间。', '移出'] }[a];
       if (!(await confirmBox(t[0], t[1], t[2], true))) return;
-      if (await adminRpc('lls_admin_room_action', { p_room: b.dataset.room, p_action: a, p_user: b.dataset.user || null })) adminOverview(main);
+      if (await adminRpc(`${b.dataset.g || 'lls'}_admin_room_action`, { p_room: b.dataset.room, p_action: a, p_user: b.dataset.user || null })) adminOverview(main);
     };
   });
   main.querySelectorAll('[data-q]').forEach((b) => {

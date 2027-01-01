@@ -6,6 +6,7 @@ import {
 import { createVoice } from './voice.js';
 import { titleTag, checkAchievements } from './extras.js';
 import { BUBBLES, bubHtml } from './bubbles.js';
+import { paint } from './paint.js';
 
 const RATES = [10, 50, 100, 200, 500, 1000, 10000], MAX_RATE = 10000; // 狼人杀每局赌多少豆（斗地主的是每分，另算）
 
@@ -279,20 +280,6 @@ function tickClock() {
 const me = () => L.st.players.find((p) => p.user_id === S.uid);
 const isHost = () => L.st.room.host === S.uid;
 
-// 换页面内容，但聊天框一直是同一个，不拆掉重建：
-// 中文输入法拼到一半时输入框要是被换掉，拼音就断了
-function paint(html) {
-  const page = $app.querySelector(':scope > .page'), chat = page?.querySelector(':scope > #lchat');
-  if (!chat) { $app.innerHTML = html; return; }
-  const t = document.createElement('template');
-  t.innerHTML = html.trim();
-  const next = t.content.firstElementChild;
-  next.querySelector(':scope > #lchat').remove();
-  if (page.className !== next.className) page.className = next.className;
-  for (const c of [...page.childNodes]) if (c !== chat) c.remove();
-  chat.before(...next.childNodes);
-}
-
 function render() {
   if (L.st.room.status === 'waiting') renderWaiting();
   else renderGame();
@@ -388,7 +375,7 @@ function renderWaiting() {
         <p class="muted small">神职每种最多 1 个；狼要比好人少；总共 4-16 人。房里已经坐下的人数不能超过总人数。</p>
       </div>`
     : `<div class="lt-roles">${compChips(cfg)}</div>`;
-  paint(`
+  paint($app, `
   <div class="page lls-page night room${enterCls('lls-wait:' + room.id)}">
     <div class="lls-sky" aria-hidden="true"><div class="lls-moon">${MOON}</div><div class="stars"></div><div class="fog"></div></div>
     ${roomNav()}
@@ -414,7 +401,7 @@ function renderWaiting() {
       </div>
     </main>
     ${chatShell()}
-  </div>`);
+  </div>`, ['lchat']);
   bindRoomNav();
   $app.querySelectorAll('[data-kick]').forEach((b) => { b.onclick = () => roomAct('lls_kick', { p_user: b.dataset.kick }); });
   $app.querySelectorAll('[data-size]').forEach((b) => { b.onclick = () => roomAct('lls_set_options', { p_size: +b.dataset.size, p_rate: null, p_roles: null }); });
@@ -594,7 +581,7 @@ function renderGame() {
         ${isHost() && !L.watching ? '<button class="btn primary" id="again">再来一局</button>' : '<div class="waiting-pill"><span class="pulse-dot"></span>等待房主开始下一局</div>'}
       </div>
     </div>` : '';
-  paint(`
+  paint($app, `
   <div class="page lls-page lls-game ${fin ? 'over' : night ? 'night' : 'day'} room${enterCls('lls-game:' + room.id + ':' + room.round)}">
     <div class="lls-sky" aria-hidden="true"><div class="lls-moon">${MOON}</div><div class="lls-sun"></div><div class="stars"></div><div class="fog"></div></div>
     ${roomNav()}
@@ -617,7 +604,7 @@ function renderGame() {
       </div>
     </main>
     ${chatShell()}
-  </div>`);
+  </div>`, ['lchat']);
   bindRoomNav();
   if (ui.pick) {
     $app.querySelectorAll('.lcard.pickable').forEach((b) => {
