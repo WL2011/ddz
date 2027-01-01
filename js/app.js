@@ -25,6 +25,11 @@ const S = {
   chat: null, bubbles: {}, watching: false, ping: null,
 };
 
+// 中文输入法里按回车是选字，不是提交；Safari 在选完字之后才报这个回车，只能靠 229 认出来
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && (e.isComposing || e.keyCode === 229)) e.stopImmediatePropagation();
+}, true);
+
 // ---------- 工具 ----------
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const initial = (n) => esc(String(n || '?').slice(0, 1));
